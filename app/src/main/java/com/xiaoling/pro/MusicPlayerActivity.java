@@ -59,10 +59,16 @@ public class MusicPlayerActivity extends AppCompatActivity {
         ivBackdrop = findViewById(R.id.ivBackdrop);
         Icons.set(ivBigCover, "album", 0x99F0D6C6);
         lyricView.setOnSeekListener(ms -> {
+            long target = Math.max(0, ms - Math.max(0, lyricView.getOffset()));
             Intent si = new Intent(this, MusicService.class);
             si.setAction("SEEK");
-            si.putExtra("pos", Math.max(0, ms - Math.max(0, lyricView.getOffset())));
+            si.putExtra("pos", target);
             startService(si);
+            // 立刻把进度条和歌词拨过去，不用等 500ms 广播，视觉上才是“跳”过去了
+            seekBar.setProgress((int) target);
+            tvPos.setText(fmt(target));
+            lyricView.setPosition(target, true);
+            Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
         });
         lyricView.setOnOffsetListener(this::showOffsetDialog);
         lyricView.setOnRetryListener(this::forceReloadLyric);
@@ -85,13 +91,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         if (a == null || b == null) return false;
                         float dx = b.getX() - a.getX();
                         float dy = b.getY() - a.getY();
-                        if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 110) {
+                        if (Math.abs(dy) > Math.abs(dx) * 1.4f && Math.abs(dy) > 180
+                                && Math.abs(vy) > 900) {
                             if (dy < 0) send("NEXT");
                             else finish();
-                            return true;
-                        }
-                        if (Math.abs(dx) > 130) {
-                            send(dx < 0 ? "NEXT" : "PREV");
                             return true;
                         }
                         return false;
@@ -271,16 +274,37 @@ public class MusicPlayerActivity extends AppCompatActivity {
     /** 长按歌词：校时 + 字号 */
     private void showOffsetDialog(int currentOffset) {
         final String rid = boundRid;
-        String[] items = {"歌词快了，往后挪 0.5 秒", "歌词慢了，往前挪 0.5 秒", "恢复同步",
-                "字号变大", "字号变小"};
+        String[] items = {"复制这句歌词", "分享这句歌词", "歌词快了，往后挪 0.5 秒",
+                "歌词慢了，往前挪 0.5 秒", "恢复同步", "字号变大", "字号变小"};
         new android.app.AlertDialog.Builder(this)
                 .setTitle("歌词微调")
                 .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        String line = lyricView.currentText();
+                        if (line.isEmpty()) {
+                            Toast.makeText(this, "还没有歌词可以复制", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("lyric", line));
+                        Toast.makeText(this, "已复制：" + line, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (which == 1) {
+                        String line = lyricView.currentText();
+                        if (line.isEmpty()) return;
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("text/plain");
+                        share.putExtra(Intent.EXTRA_TEXT, line + "\n—— " + currentName + "《" + currentName + "》");
+                        startActivity(Intent.createChooser(share, "分享歌词"));
+                        return;
+                    }
                     int off = lyricView.getOffset();
-                    if (which == 0) off += 500;
-                    else if (which == 1) off -= 500;
-                    else if (which == 2) off = 0;
-                    else if (which == 3) {
+                    if (which == 2) off += 500;
+                    else if (which == 3) off -= 500;
+                    else if (which == 4) off = 0;
+                    else if (which == 5) {
                         lyricView.setScale(lyricView.getScale() + 0.1f);
                         return;
                     } else {

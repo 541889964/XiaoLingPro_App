@@ -52,7 +52,7 @@ public class GlassDrawable extends Drawable {
         ColorMatrix cm = new ColorMatrix();
         cm.setSaturation(1.18f);
         backdropPaint.setColorFilter(new ColorMatrixColorFilter(cm));
-        backdropPaint.setAlpha(236);
+        backdropPaint.setAlpha(248);
     }
 
     @Override
@@ -92,6 +92,13 @@ public class GlassDrawable extends Drawable {
                 new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
+        // 斜向流光：一条很淡的宽带扫过表面，才有液态的湿润感
+        sheen.setShader(new LinearGradient(b.left - b.height() * 0.2f, b.top,
+                b.left + b.width() * 0.55f, b.bottom,
+                new int[]{0x00FFFFFF, 0x1FFFFFFF, 0x0AFFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.32f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(rect, sheen);
+
         // 底部内阴影，做出厚度
         fill.setShader(new LinearGradient(b.left, b.bottom - b.height() * 0.5f, b.left, b.bottom,
                 0x00000000, 0x38000000, Shader.TileMode.CLAMP));
@@ -101,9 +108,9 @@ public class GlassDrawable extends Drawable {
 
         // 外描边：左上亮 → 右下几乎透明
         edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(1.15f);
+        edge.setStrokeWidth(1.3f);
         edge.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                0x8CFFFFFF, 0x1FFFFFFF, Shader.TileMode.CLAMP));
+                0xA6FFFFFF, 0x24FFFFFF, Shader.TileMode.CLAMP));
         c.drawRoundRect(rect, radius, radius, edge);
 
         // 内高光：贴边再画一圈更细的白线，玻璃边缘会更“脆”
@@ -136,9 +143,9 @@ public class GlassDrawable extends Drawable {
         float cx = b.centerX();
         float cy = b.centerY();
         matrix.reset();
-        matrix.setScale(sx * 1.06f, sy * 1.06f);
-        matrix.postTranslate(-loc[0] * sx * 1.06f - cx * 0.06f * sx,
-                -loc[1] * sy * 1.06f - cy * 0.06f * sy);
+        matrix.setScale(sx * 1.11f, sy * 1.11f);
+        matrix.postTranslate(-loc[0] * sx * 1.11f - cx * 0.11f * sx,
+                -loc[1] * sy * 1.11f - cy * 0.11f * sy);
 
         c.drawBitmap(BACKDROP, matrix, backdropPaint);
         return true;

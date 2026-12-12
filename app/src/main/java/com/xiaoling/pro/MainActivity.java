@@ -765,6 +765,22 @@ public class MainActivity extends AppCompatActivity {
         }
         meList.addView(hist, blockLp(8));
 
+        meList.addView(sectionTitle("听歌数据", "spark"));
+        LinearLayout stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        Glass.apply(stats, 20);
+        stats.setPadding(Icons.dp(this, 8), Icons.dp(this, 14),
+                Icons.dp(this, 8), Icons.dp(this, 14));
+        List<String[]> favList = MusicStore.favorites(this);
+        List<String[]> hisList = MusicStore.history(this);
+        stats.addView(statCell(String.valueOf(hisList.size()), "听过"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stats.addView(statCell(String.valueOf(favList.size()), "收藏"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stats.addView(statCell(topSinger(hisList), "最常听"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        meList.addView(stats, blockLp(8));
+
         meList.addView(sectionTitle("设置", "settings"));
 
         LinearLayout rows = new LinearLayout(this);
@@ -773,6 +789,7 @@ public class MainActivity extends AppCompatActivity {
         rows.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
                 Icons.dp(this, 6), Icons.dp(this, 4));
 
+        rows.addView(featureRow("shuffle", "随机来一首", "从收藏和最近播放里抽", v -> playRandom()));
         rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
         rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));
         rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v ->
@@ -791,6 +808,62 @@ public class MainActivity extends AppCompatActivity {
         }));
 
         meList.addView(rows, blockLp(8));
+    }
+
+    /** 统计格子：大数字 + 小标签 */
+    private View statCell(String value, String label) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        TextView v = new TextView(this);
+        v.setText(value);
+        v.setTextSize(21);
+        v.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        v.setTextColor(Icons.CYAN);
+        v.setGravity(Gravity.CENTER);
+        box.addView(v);
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(11);
+        l.setTextColor(0x99F0D6C6);
+        l.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Icons.dp(this, 4);
+        box.addView(l, lp);
+        return box;
+    }
+
+    private String topSinger(List<String[]> history) {
+        java.util.HashMap<String, Integer> map = new java.util.HashMap<>();
+        for (String[] h : history) {
+            String key = h.length > 2 ? h[2] : "";
+            if (key == null || key.isEmpty()) continue;
+            Integer c = map.get(key);
+            map.put(key, c == null ? 1 : c + 1);
+        }
+        String best = "—";
+        int max = 0;
+        for (java.util.Map.Entry<String, Integer> e : map.entrySet()) {
+            if (e.getValue() > max) {
+                max = e.getValue();
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
+    /** 随机来一首：优先收藏，其次最近播放 */
+    private void playRandom() {
+        List<String[]> pool = new ArrayList<>(MusicStore.favorites(this));
+        if (pool.isEmpty()) pool = new ArrayList<>(MusicStore.history(this));
+        if (pool.isEmpty()) {
+            toast("先去搜几首歌吧");
+            return;
+        }
+        int i = (int) (Math.random() * pool.size());
+        playFrom(pool, i);
+        toast("随机播放：" + pool.get(i)[1]);
     }
 
     private LinearLayout.LayoutParams blockLp(int bottom) {

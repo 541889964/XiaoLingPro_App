@@ -145,6 +145,13 @@ public class LyricView extends View {
         invalidate();
     }
 
+    /** 当前高亮那句歌词，长按菜单里用来复制/分享 */
+    public String currentText() {
+        if (lines.isEmpty()) return "";
+        int i = current < 0 ? 0 : Math.min(current, lines.size() - 1);
+        return lines.get(i)[1];
+    }
+
     public void setOffset(int ms) {
         offsetMs = ms;
         invalidate();

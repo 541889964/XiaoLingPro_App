@@ -103,6 +103,13 @@ public class LyricService extends Service {
         locked = sp.getBoolean("lock", false);
 
         buildPanel();
+        try {
+            int idx = sp.getInt("fs", 1);
+            float size = idx == 0 ? 14f : (idx == 1 ? 16f : 18f);
+            if (tvCurrent != null) tvCurrent.setTextSize(size);
+            if (tvNext != null) tvNext.setTextSize(Math.max(10f, size - 4f));
+        } catch (Exception ignored) {
+        }
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -124,6 +131,7 @@ public class LyricService extends Service {
             stopSelf();
             return;
         }
+        panel.post(this::clampPosition);
 
         IntentFilter uiFilter = new IntentFilter(XLApp.ACTION_UI);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -198,7 +206,9 @@ public class LyricService extends Service {
                 - Icons.dp(this, 96);
         tvCurrent.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
         tvCurrent.setSingleLine(false);
-        tvCurrent.setMaxLines(2);
+        tvCurrent.setMaxLines(3);
+        tvCurrent.setEllipsize(null);
+        tvCurrent.setHorizontallyScrolling(false);
         texts.addView(tvCurrent);
 
         tvNext = new TextView(this);
@@ -209,6 +219,8 @@ public class LyricService extends Service {
         tvNext.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
         tvNext.setSingleLine(false);
         tvNext.setMaxLines(2);
+        tvNext.setEllipsize(null);
+        tvNext.setHorizontallyScrolling(false);
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nextLp.topMargin = Icons.dp(this, 3);
@@ -248,6 +260,7 @@ public class LyricService extends Service {
         panel.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
             int startX, startY;
+            long lastTap = 0;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
@@ -269,13 +282,56 @@ public class LyricService extends Service {
                     case MotionEvent.ACTION_UP:
                         panel.animate().scaleX(1f).scaleY(1f).alpha(1f)
                                 .setDuration(160).start();
+                        clampPosition();
                         sp.edit().putInt("x", params.x).putInt("y", params.y).apply();
+                        if (Math.abs(e.getRawX() - downX) < 8 && Math.abs(e.getRawY() - downY) < 8) {
+                            long now = System.currentTimeMillis();
+                            if (now - lastTap < 320) {
+                                cycleFontSize();
+                                lastTap = 0;
+                            } else {
+                                lastTap = now;
+                                // 单击浮窗直接进播放页
+                                try {
+                                    Intent open = new Intent(LyricService.this, MusicPlayerActivity.class);
+                                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    startActivity(open);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
                         return true;
                     default:
                         return false;
                 }
             }
         });
+    }
+
+    /** 窗口不能跑出屏幕，否则右边被切掉——这就是“歌词显示不全”的另一个原因 */
+    private void clampPosition() {
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            int w = panel.getWidth() > 0 ? panel.getWidth() : sw - Icons.dp(this, 24);
+            int h = panel.getHeight() > 0 ? panel.getHeight() : Icons.dp(this, 80);
+            if (params.x < 0) params.x = 0;
+            if (params.y < 0) params.y = Icons.dp(this, 40);
+            if (params.x + w > sw) params.x = Math.max(0, sw - w);
+            if (params.y + h > sh) params.y = Math.max(0, sh - h - Icons.dp(this, 24));
+            safeUpdate();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 双击浮窗切字号：14 / 16 / 18 */
+    private void cycleFontSize() {
+        int idx = sp.getInt("fs", 1);
+        idx = (idx + 1) % 3;
+        sp.edit().putInt("fs", idx).apply();
+        float size = idx == 0 ? 14f : (idx == 1 ? 16f : 18f);
+        tvCurrent.setTextSize(size);
+        tvNext.setTextSize(Math.max(10f, size - 4f));
     }
 
     private void safeUpdate() {
