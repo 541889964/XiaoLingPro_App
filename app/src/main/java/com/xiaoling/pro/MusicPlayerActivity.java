@@ -923,6 +923,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
         getSharedPreferences("lyric_off", MODE_PRIVATE).edit().putInt(rid, off).apply();
     }
 
+    private int offsetOf(String rid) {
+        if (rid == null || rid.isEmpty()) return 0;
+        return getSharedPreferences("lyric_off", MODE_PRIVATE).getInt(rid, 0);
+    }
+
     /** 用专辑封面做一张虚化底图，整页跟着歌换气氛 */
     private void applyBackdrop(final String url) {
         new Thread(() -> {
