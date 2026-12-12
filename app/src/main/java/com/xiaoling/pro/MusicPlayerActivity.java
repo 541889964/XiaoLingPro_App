@@ -40,11 +40,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private FrameLayout folia;
     private com.google.android.exoplayer2.ui.PlayerView foliaVideo;
     private com.google.android.exoplayer2.ExoPlayer bgPlayer;
-    private VinylView foliaDisc;
     private VinylView normalDisc;
     private FrameLayout normalCoverFrame;
     private ImageView foliaPlay, foliaMode, foliaDl;
-    private LyricView foliaLyric;
+    private FoliaStageView foliaLyric;
+    private ImageView foliaCover;
+    private ImageView foliaThumb;
     private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
     private SeekBar foliaSeek;
     private android.animation.ObjectAnimator squareAnim;
@@ -237,6 +238,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         float density = getResources().getDisplayMetrics().density;
 
+        // 0) 模糊封面铺底：没有视频的时候也有 Folia 那种整屏氛围
+        foliaCover = new ImageView(this);
+        foliaCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        foliaCover.setAlpha(0.92f);
+        folia.addView(foliaCover, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         // 1) 视频铺底
         foliaVideo = new com.google.android.exoplayer2.ui.PlayerView(this);
         foliaVideo.setUseController(false);
@@ -249,7 +257,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         // 2) 上下压暗，保证字压得住视频
         View scrim = new View(this);
         GradientDrawable sg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xE60C0807, 0x330C0807, 0x6A0C0807, 0xF00A0706});
+                new int[]{0x99080605, 0x33080605, 0x66080605, 0xF2080605});
         scrim.setBackground(sg);
         folia.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -276,17 +284,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
         // 4) Folia 3D 歌词舞台：歌词悬在空间里，当前句压在最前
-        foliaLyric = new LyricView(this);
+        foliaLyric = new FoliaStageView(this);
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        llp.topMargin = dp(92);
-        llp.bottomMargin = dp(192);
+        llp.topMargin = dp(84);
+        llp.bottomMargin = dp(150);
         folia.addView(foliaLyric, llp);
-        foliaLyric.setStage3d(true);
-        foliaLyric.setDisplayScale(1.18f);
-        foliaLyric.setOnSeekListener(this::seekTo);
-        foliaLyric.setOnOffsetListener(this::showOffsetDialog);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
+        foliaLyric.setOnTapListener(() -> send("TOGGLE"));
 
         TextView wordmark = new TextView(this);
         wordmark.setText("F O L I A");
@@ -299,86 +304,105 @@ public class MusicPlayerActivity extends AppCompatActivity {
         wlp.topMargin = dp(48);
         folia.addView(wordmark, wlp);
 
-        // 6) 底部信息与控制
+        // 6) 底部胶囊控制条：Folia 只有这一条，不抢歌词的戏
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(dp(22), 0, dp(22), dp(28));
+        bottom.setPadding(dp(14), 0, dp(14), dp(22));
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(9), dp(9), dp(12), dp(9));
+        GradientDrawable pg = new GradientDrawable();
+        pg.setColor(0x52000000);
+        pg.setCornerRadius(dp(30));
+        pg.setStroke(dp(1), 0x22FFFFFF);
+        pill.setBackground(pg);
+
+        foliaThumb = new ImageView(this);
+        foliaThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable thumbBg = new GradientDrawable();
+        thumbBg.setShape(GradientDrawable.OVAL);
+        thumbBg.setColor(0x26FFFFFF);
+        foliaThumb.setBackground(thumbBg);
+        foliaThumb.setClipToOutline(true);
+        pill.addView(foliaThumb, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+        meta.setPadding(dp(10), 0, dp(10), 0);
+        pill.addView(meta, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         foliaTitle = new TextView(this);
-        foliaTitle.setTextSize(21);
+        foliaTitle.setTextSize(14.5f);
         foliaTitle.setTextColor(0xFFFDF8F4);
         foliaTitle.setTypeface(android.graphics.Typeface.create(
                 android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
         foliaTitle.setSingleLine(true);
         foliaTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         foliaTitle.setText("未在播放");
-        bottom.addView(foliaTitle);
+        meta.addView(foliaTitle);
 
         foliaSinger = new TextView(this);
-        foliaSinger.setTextSize(12);
-        foliaSinger.setTextColor(0xA6FFFFFF);
-        foliaSinger.setPadding(0, dp(3), 0, dp(10));
-        bottom.addView(foliaSinger);
+        foliaSinger.setTextSize(10.5f);
+        foliaSinger.setTextColor(0x99FFFFFF);
+        foliaSinger.setSingleLine(true);
+        meta.addView(foliaSinger);
 
         LinearLayout seekRow = new LinearLayout(this);
         seekRow.setOrientation(LinearLayout.HORIZONTAL);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        seekRow.setPadding(0, dp(3), 0, 0);
         foliaPos = new TextView(this);
-        foliaPos.setTextSize(10.5f);
-        foliaPos.setTextColor(0x99FFFFFF);
+        foliaPos.setTextSize(8.5f);
+        foliaPos.setTextColor(0x80FFFFFF);
         foliaPos.setText("00:00");
         seekRow.addView(foliaPos);
         foliaSeek = new SeekBar(this);
+        foliaSeek.setPadding(0, 0, 0, 0);
+        foliaSeek.setMinimumHeight(dp(18));
+        foliaSeek.setSplitTrack(false);
+        GradientDrawable thumbDot = new GradientDrawable();
+        thumbDot.setShape(GradientDrawable.OVAL);
+        thumbDot.setColor(0xFFFFC9A5);
+        thumbDot.setSize(dp(8), dp(8));
+        foliaSeek.setThumb(thumbDot);
+        foliaSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFC9A5));
+        foliaSeek.setProgressBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        slp.leftMargin = dp(8);
-        slp.rightMargin = dp(8);
+        slp.leftMargin = dp(6);
+        slp.rightMargin = dp(6);
         seekRow.addView(foliaSeek, slp);
         foliaDur = new TextView(this);
-        foliaDur.setTextSize(10.5f);
-        foliaDur.setTextColor(0x99FFFFFF);
+        foliaDur.setTextSize(8.5f);
+        foliaDur.setTextColor(0x80FFFFFF);
         foliaDur.setText("00:00");
         seekRow.addView(foliaDur);
-        bottom.addView(seekRow);
+        meta.addView(seekRow);
 
-        LinearLayout ctrl = new LinearLayout(this);
-        ctrl.setOrientation(LinearLayout.HORIZONTAL);
-        ctrl.setGravity(Gravity.CENTER_VERTICAL);
-        ctrl.setPadding(0, dp(8), 0, 0);
-        ImageView prev = iconButton("prev", Icons.TEXT);
-        prev.setOnClickListener(v -> send("PREV"));
-        ctrl.addView(prev, new LinearLayout.LayoutParams(dp(46), dp(46)));
         foliaPlay = new ImageView(this);
-        Icons.set(foliaPlay, "play", 0xFF5A2A34);
-        foliaPlay.setPadding(dp(21), dp(21), dp(21), dp(21));
-        foliaPlay.setBackground(getResources().getDrawable(R.drawable.bg_avatar_btn, getTheme()));
+        Icons.set(foliaPlay, "play", 0xFF3A1E12);
+        foliaPlay.setPadding(dp(11), dp(11), dp(11), dp(11));
+        GradientDrawable playBg = new GradientDrawable();
+        playBg.setShape(GradientDrawable.OVAL);
+        playBg.setColor(0xFFFFC9A5);
+        foliaPlay.setBackground(playBg);
         Icons.press(foliaPlay);
         foliaPlay.setOnClickListener(v -> send("TOGGLE"));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(70), dp(70));
-        plp.leftMargin = dp(14);
-        plp.rightMargin = dp(14);
-        ctrl.addView(foliaPlay, plp);
-        ImageView next = iconButton("next", Icons.TEXT);
-        next.setOnClickListener(v -> send("NEXT"));
-        ctrl.addView(next, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        pill.addView(foliaPlay, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-        View spacer2 = new View(this);
-        ctrl.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1f));
+        bottom.addView(pill, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        ImageView videoBtn = iconButton("video", Icons.TEXT);
-        videoBtn.setOnClickListener(v -> pickVideo());
-        ctrl.addView(videoBtn, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        ImageView favBtn = iconButton("heart", 0xFF8FB6CB);
-        favBtn.setOnClickListener(v -> {
-            if (currentRid.isEmpty()) return;
-            boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
-            Icons.set(favBtn, "heart", added ? 0xFFFF5C8A : 0xFF8FB6CB);
-            Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        flp.leftMargin = dp(8);
-        ctrl.addView(favBtn, flp);
-        bottom.addView(ctrl);
+        ImageView more = iconButton("spark", Icons.TEXT);
+        more.setOnClickListener(v -> showModeSheet());
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        mlp.gravity = Gravity.END;
+        mlp.topMargin = dp(10);
+        bottom.addView(more, mlp);
 
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -403,6 +427,32 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 startService(i);
             }
         });
+    }
+
+    /** 从封面里提一个暖一点的主色，当歌词高亮的颜色 */
+    private static int accentOf(Bitmap b) {
+        if (b == null) return 0xFFFFC9A5;
+        int w = b.getWidth(), h = b.getHeight();
+        if (w <= 0 || h <= 0) return 0xFFFFC9A5;
+        long r = 0, g = 0, bl = 0, n = 0;
+        int stepX = Math.max(1, w / 18), stepY = Math.max(1, h / 18);
+        for (int y = h / 4; y < h * 3 / 4; y += stepY) {
+            for (int x = w / 4; x < w * 3 / 4; x += stepX) {
+                int px = b.getPixel(x, y);
+                r += (px >> 16) & 0xFF;
+                g += (px >> 8) & 0xFF;
+                bl += px & 0xFF;
+                n++;
+            }
+        }
+        if (n == 0) return 0xFFFFC9A5;
+        float[] hsv = new float[3];
+        android.graphics.Color.colorToHSV(
+                android.graphics.Color.rgb((int) (r / n), (int) (g / n), (int) (bl / n)), hsv);
+        // 封面太灰/太黑的时候往暖色拉一把，保证字压得住背景
+        hsv[1] = Math.min(0.80f, Math.max(0.42f, hsv[1] * 1.45f));
+        hsv[2] = Math.min(0.99f, Math.max(0.70f, hsv[2]));
+        return android.graphics.Color.HSVToColor(hsv);
     }
 
     /** 取封面位图：黑胶唱片、模糊底图都用它 */
@@ -541,9 +591,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
         foliaSinger.setText(currentSinger);
         if (currentCover != null && !currentCover.isEmpty()) {
             loadCoverBitmap(currentCover, bmp -> {
-                if (bmp != null) {
-                    if (foliaDisc != null) foliaDisc.setCover(bmp);
-                    if (normalDisc != null) normalDisc.setCover(bmp);
+                if (bmp == null) return;
+                if (normalDisc != null) normalDisc.setCover(bmp);
+                if (foliaThumb != null) foliaThumb.setImageBitmap(bmp);
+                if (foliaLyric != null) foliaLyric.setAccent(accentOf(bmp));
+                if (foliaCover != null) {
+                    new Thread(() -> {
+                        final Bitmap soft = BlurUtil.blur(bmp, 34);
+                        runOnUiThread(() -> {
+                            if (foliaCover != null && soft != null) foliaCover.setImageBitmap(soft);
+                        });
+                    }).start();
                 }
             });
         }
