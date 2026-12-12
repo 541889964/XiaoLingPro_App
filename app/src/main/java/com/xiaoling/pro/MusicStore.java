@@ -88,6 +88,17 @@ public class MusicStore {
         write(c, "history", list);
     }
 
+    public static void removeHistory(Context c, String rid) {
+        List<String[]> list = history(c);
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i)[0].equals(rid)) {
+                list.remove(i);
+                break;
+            }
+        }
+        write(c, "history", list);
+    }
+
     public static void clearHistory(Context c) {
         sp(c).edit().remove("history").apply();
     }
@@ -97,13 +108,28 @@ public class MusicStore {
         List<String> out = new ArrayList<>();
         String raw = sp(c).getString("kw", "");
         if (raw == null || raw.isEmpty()) return out;
-        for (String s : raw.split("\n")) if (!s.isEmpty()) out.add(s);
+        for (String s : raw.split("\n")) {
+            String v = cleanKeyword(s);
+            if (!v.isEmpty() && !out.contains(v)) out.add(v);
+        }
         return out;
+    }
+
+    /** 去零宽字符、去空白，避免标签又空又占位 */
+    private static String cleanKeyword(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '\u200B' || ch == '\u200C' || ch == '\u200D' || ch == '\uFEFF') continue;
+            sb.append(ch);
+        }
+        return sb.toString().trim();
     }
 
     public static void addKeyword(Context c, String kw) {
         if (kw == null) return;
-        kw = kw.trim();
+        kw = cleanKeyword(kw);
         if (kw.isEmpty() || kw.length() > 30) return;
         List<String> list = keywords(c);
         list.remove(kw);

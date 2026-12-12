@@ -69,6 +69,15 @@ public class LyricService extends Service {
     private SharedPreferences sp;
 
     private boolean locked = false;
+
+    /** 小灵自己在前台时把浮窗隐掉，免得盖住搜索框、抖音解析这些界面 */
+    private final BroadcastReceiver uiRx = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            boolean fg = intent.getBooleanExtra("foreground", false);
+            if (panel != null) panel.setVisibility(fg ? View.GONE : View.VISIBLE);
+        }
+    };
     private String currentRid = "";
     private final List<String[]> lines = new ArrayList<>();
     private int currentLine = -1;
@@ -114,6 +123,13 @@ public class LyricService extends Service {
         } catch (Exception e) {
             stopSelf();
             return;
+        }
+
+        IntentFilter uiFilter = new IntentFilter(XLApp.ACTION_UI);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(uiRx, uiFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(uiRx, uiFilter);
         }
 
         receiver = new BroadcastReceiver() {
@@ -178,9 +194,11 @@ public class LyricService extends Service {
         tvCurrent.setTextSize(16);
         tvCurrent.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         tvCurrent.setShadowLayer(8f, 0, 1, 0xCC000000);
-        tvCurrent.setMaxWidth(Icons.dp(this, 232));
-        tvCurrent.setSingleLine(true);
-        tvCurrent.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f)
+                - Icons.dp(this, 96);
+        tvCurrent.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
+        tvCurrent.setSingleLine(false);
+        tvCurrent.setMaxLines(2);
         texts.addView(tvCurrent);
 
         tvNext = new TextView(this);
@@ -188,9 +206,9 @@ public class LyricService extends Service {
         tvNext.setTextColor(0xA6FFD9CB);
         tvNext.setTextSize(11);
         tvNext.setShadowLayer(5f, 0, 1, 0xCC000000);
-        tvNext.setMaxWidth(Icons.dp(this, 232));
-        tvNext.setSingleLine(true);
-        tvNext.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvNext.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
+        tvNext.setSingleLine(false);
+        tvNext.setMaxLines(2);
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nextLp.topMargin = Icons.dp(this, 3);
@@ -204,6 +222,21 @@ public class LyricService extends Service {
                 Icons.dp(this, 32), Icons.dp(this, 32));
         lockLp.leftMargin = Icons.dp(this, 12);
         panel.addView(btnLock, lockLp);
+
+        ImageView btnClose = new ImageView(this);
+        Icons.set(btnClose, "close", 0x88FFD9CB);
+        btnClose.setPadding(Icons.dp(this, 8), Icons.dp(this, 8),
+                Icons.dp(this, 8), Icons.dp(this, 8));
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 28), Icons.dp(this, 28));
+        closeLp.leftMargin = Icons.dp(this, 4);
+        panel.addView(btnClose, closeLp);
+        btnClose.setOnClickListener(v -> {
+            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit().putBoolean("closed", true).apply();
+            android.widget.Toast.makeText(this, "已关闭悬浮歌词（可在设置里重新开启）",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            stopSelf();
+        });
 
         btnLock.setOnClickListener(v -> {
             setLocked(!locked);
@@ -316,7 +349,10 @@ public class LyricService extends Service {
         }
         if (idx == currentLine) return;
         currentLine = idx;
-        tvCurrent.setText(idx >= 0 ? lines.get(idx)[1] : "小灵 Pro");
+        tvCurrent.animate().alpha(0f).setDuration(90).withEndAction(() -> {
+            tvCurrent.setText(idx >= 0 ? lines.get(idx)[1] : "小灵 Pro");
+            tvCurrent.animate().alpha(1f).setDuration(160).start();
+        }).start();
         tvNext.setText(idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "");
     }
 
@@ -327,6 +363,10 @@ public class LyricService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        try {
+            unregisterReceiver(uiRx);
+        } catch (Exception ignored) {
+        }
         if (receiver != null) {
             try {
                 unregisterReceiver(receiver);

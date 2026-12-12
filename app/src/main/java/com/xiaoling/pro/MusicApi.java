@@ -241,6 +241,18 @@ public class MusicApi {
             t2.setDaemon(true);
             t2.start();
 
+            Thread tv = new Thread(() -> {
+                List<String[]> r = kuwoVariants(name, artist, rid);
+                if (r != null && !r.isEmpty()) {
+                    if (won.compareAndSet(false, true)) {
+                        lastSource = "酷我(其他版本)";
+                        box.offer(r);
+                    }
+                }
+            });
+            tv.setDaemon(true);
+            tv.start();
+
             Thread t3 = new Thread(() -> {
                 List<String[]> r = lrclib(name, artist);
                 if (r != null && !r.isEmpty()) {
@@ -260,6 +272,41 @@ public class MusicApi {
         } catch (Exception ignored) {
         }
         return empty;
+    }
+
+    /**
+     * 酷我同名其他版本：同一首歌在酷我常有好几个 rid，
+     * 当前这个没歌词不代表别的版本没有（“花海”“发如雪”都是这种）。
+     * 拿搜索前 4 个同名版本挨个试，单次 50ms 左右，很便宜。
+     */
+    private static List<String[]> kuwoVariants(String name, String artist, String excludeRid) {
+        List<String[]> out = new ArrayList<>();
+        if (name == null || name.trim().isEmpty()) return out;
+        try {
+            String kw = name.trim() + (artist == null || artist.trim().isEmpty() ? "" : " " + artist.trim());
+            String body = okhttp3Get("https://search.kuwo.cn/r.s?all=" + URLEncoder.encode(kw, "UTF-8")
+                    + "&ft=music&client=kt&mobi=1&vipver=1&pn=0&rn=6&rformat=json&encoding=utf8");
+            if (body == null) return out;
+            JSONArray arr = null;
+            try {
+                arr = new JSONObject(body).optJSONArray("abslist");
+            } catch (Exception e) {
+                arr = new JSONObject(body.replace('\'', '"')).optJSONArray("abslist");
+            }
+            if (arr == null) return out;
+            int tried = 0;
+            for (int i = 0; i < arr.length() && tried < 4; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String rid = o.optString("MUSICRID", "").replace("MUSIC_", "");
+                if (rid.isEmpty() || rid.equals(excludeRid)) continue;
+                tried++;
+                List<String[]> r = lyricsWith(rid, "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+                if (r != null && !r.isEmpty()) return r;
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
     }
 
     /** 网易云：搜索拿 id（带 os=pc cookie 才不被风控）→ 取官方歌词。实测 20 首中文歌 19/20、均 0.9s */

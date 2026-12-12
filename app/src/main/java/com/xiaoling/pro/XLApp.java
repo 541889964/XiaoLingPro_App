@@ -11,7 +11,20 @@ import android.os.Bundle;
  */
 public class XLApp extends Application {
 
+    /** App 是否在前台，悬浮歌词靠这个自己隐身 */
+    public static final String ACTION_UI = "com.xiaoling.pro.UI_VISIBLE";
+
     private int started = 0;
+
+    private void notifyUi(boolean foreground) {
+        try {
+            Intent i = new Intent(ACTION_UI);
+            i.setPackage(getPackageName());
+            i.putExtra("foreground", foreground);
+            sendBroadcast(i);
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -25,6 +38,7 @@ public class XLApp extends Application {
             @Override
             public void onActivityStarted(Activity a) {
                 started++;
+                if (started == 1) notifyUi(true);
             }
 
             @Override
@@ -40,6 +54,7 @@ public class XLApp extends Application {
                 started--;
                 if (started <= 0) {
                     started = 0;
+                    notifyUi(false);
                     if (pauseOnLeave()) pauseMusic();
                 }
             }

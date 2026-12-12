@@ -351,6 +351,7 @@ public class MainActivity extends AppCompatActivity {
         int max = Math.min(words.size(), 12);
         for (int i = 0; i < max; i++) {
             final String w = words.get(i);
+            if (w == null || w.trim().isEmpty()) continue;
             TextView chip = new TextView(this);
             chip.setText(w);
             chip.setTextSize(11);
@@ -726,12 +727,41 @@ public class MainActivity extends AppCompatActivity {
             int max = Math.min(history.size(), 6);
             for (int i = 0; i < max; i++) {
                 final String[] h = history.get(i);
-                hist.addView(miniRow(h[1], h[2], "music", v -> {
+                View row = miniRow(h[1], h[2], "music", v -> {
                     List<String[]> one = new ArrayList<>();
                     one.add(h);
                     playFrom(one, 0);
-                }));
+                });
+                row.setOnLongClickListener(v -> {
+                    new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setTitle(h[1])
+                            .setItems(new String[]{"从最近播放移除", "收藏这首歌"}, (d, which) -> {
+                                if (which == 0) {
+                                    MusicStore.removeHistory(MainActivity.this, h[0]);
+                                    toast("已移除");
+                                } else {
+                                    MusicStore.toggleFavorite(MainActivity.this, h[0], h[1], h[2]);
+                                    toast("已收藏");
+                                }
+                                buildMe();
+                            })
+                            .show();
+                    return true;
+                });
+                hist.addView(row);
             }
+            TextView clear = new TextView(this);
+            clear.setText("清空最近播放");
+            clear.setTextSize(12);
+            clear.setTextColor(0x88FFB387);
+            clear.setPadding(Icons.dp(this, 12), Icons.dp(this, 10),
+                    Icons.dp(this, 12), Icons.dp(this, 10));
+            clear.setOnClickListener(v -> {
+                MusicStore.clearHistory(this);
+                toast("已清空播放记录");
+                buildMe();
+            });
+            hist.addView(clear);
         }
         meList.addView(hist, blockLp(8));
 
@@ -1021,6 +1051,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         bindAvatar();
+        if (tab == TAB_ME) buildMe();
     }
 
     @Override

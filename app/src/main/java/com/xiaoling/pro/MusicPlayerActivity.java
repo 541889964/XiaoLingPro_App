@@ -69,6 +69,38 @@ public class MusicPlayerActivity extends AppCompatActivity {
         initLook();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+
+        // 封面手势：双击暂停/播放，上滑下一首，下滑关掉播放页，左右滑切歌
+        final android.view.GestureDetector gd = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(android.view.MotionEvent e) {
+                        send("TOGGLE");
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onFling(android.view.MotionEvent a, android.view.MotionEvent b,
+                                           float vx, float vy) {
+                        if (a == null || b == null) return false;
+                        float dx = b.getX() - a.getX();
+                        float dy = b.getY() - a.getY();
+                        if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 110) {
+                            if (dy < 0) send("NEXT");
+                            else finish();
+                            return true;
+                        }
+                        if (Math.abs(dx) > 130) {
+                            send(dx < 0 ? "NEXT" : "PREV");
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+        ivBigCover.setOnTouchListener((v, e) -> {
+            gd.onTouchEvent(e);
+            return true;
+        });
         btnPlay.setOnClickListener(v -> send("TOGGLE"));
         findViewById(R.id.btnPrev).setOnClickListener(v -> send("PREV"));
         findViewById(R.id.btnNext).setOnClickListener(v -> send("NEXT"));
