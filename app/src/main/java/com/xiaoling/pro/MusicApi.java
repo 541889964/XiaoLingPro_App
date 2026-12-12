@@ -18,6 +18,11 @@ import java.util.List;
  */
 public class MusicApi {
 
+    private static final okhttp3.OkHttpClient HTTP = new okhttp3.OkHttpClient.Builder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build();
+
     public static final String UA =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36";
 
@@ -183,39 +188,44 @@ public class MusicApi {
     /** 歌词：返回 {毫秒, 文本} 列表 */
     private static List<String[]> lyricsWith(String rid, String ua) {
         List<String[]> out = new ArrayList<>();
-        HttpURLConnection c = null;
-        try {
-            String api = "http://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + rid
-                    + "&httpsStatus=1";
-            c = (HttpURLConnection) new URL(api).openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(6000);
-            c.setRequestProperty("User-Agent", ua);
-            // 少了 Referer 这个接口同样返回 data:null
-            c.setRequestProperty("Referer", "http://m.kuwo.cn/");
-            c.setRequestProperty("Accept", "application/json, text/plain, */*");
-            if (c.getResponseCode() != 200) return out;
-            String body = read(c);
-            JSONObject root = new JSONObject(body);
-            JSONObject data = root.optJSONObject("data");
-            if (data == null) return out;
-            JSONArray arr = data.optJSONArray("lrclist");
-            if (arr == null) return out;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                String t = o.optString("time", "0");
-                String line = o.optString("lineLyric", "");
-                if (line == null || line.trim().isEmpty()) continue;
-                long ms = (long) (Double.parseDouble(t.isEmpty() ? "0" : t) * 1000);
-                out.add(new String[]{String.valueOf(ms), clean(line)});
+        // 极重要：这一路请求不能带 Accept 头，多带一个 Accept 服务器就回「音乐查询失败」。
+        // OkHttp 默认会自己处理 gzip，且不会塞 Accept，正好合适。
+        String[] hosts = {
+                "http://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + rid + "&httpsStatus=1",
+                "https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + rid,
+        };
+        for (String api : hosts) {
+            try {
+                okhttp3.Request req = new okhttp3.Request.Builder()
+                        .url(api)
+                        .header("User-Agent", ua)
+                        .header("Referer", "http://m.kuwo.cn/")
+                        .build();
+                try (okhttp3.Response resp = HTTP.newCall(req).execute()) {
+                    if (!resp.isSuccessful() || resp.body() == null) continue;
+                    String body = resp.body().string();
+                    JSONObject root = new JSONObject(body);
+                    JSONObject data = root.optJSONObject("data");
+                    if (data == null) continue;
+                    JSONArray arr = data.optJSONArray("lrclist");
+                    if (arr == null) continue;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String t = o.optString("time", "0");
+                        String line = o.optString("lineLyric", "");
+                        if (line == null || line.trim().isEmpty()) continue;
+                        long ms = (long) (Double.parseDouble(t.isEmpty() ? "0" : t) * 1000);
+                        out.add(new String[]{String.valueOf(ms), clean(line)});
+                    }
+                    if (!out.isEmpty()) return out;
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
-        } finally {
-            if (c != null) c.disconnect();
         }
         return out;
     }
+
 
     private static String get(String api) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();

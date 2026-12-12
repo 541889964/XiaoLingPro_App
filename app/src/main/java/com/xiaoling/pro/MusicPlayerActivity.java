@@ -41,6 +41,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_music_player);
+        edgeToEdge();
         Backdrop.apply(this);
 
         tvTitle = findViewById(R.id.tvTitle);
@@ -136,6 +137,25 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
 
     /** 播放页也换成代码图标 + 玻璃 */
+    /** 让封面虚化铺到状态栏后面，不再在顶部露出奇怪的一条背景 */
+    private void edgeToEdge() {
+        try {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            int sb = id > 0 ? getResources().getDimensionPixelSize(id) : Icons.dp(this, 24);
+            android.view.View content = findViewById(R.id.playerContent);
+            if (content != null) {
+                content.setPadding(content.getPaddingLeft(),
+                        Icons.dp(this, 44) + sb,
+                        content.getPaddingRight(), content.getPaddingBottom());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void initLook() {
         Icons.set((ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
         Icons.set(btnFav, "heart", 0xFF8FB6CB);
@@ -188,7 +208,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
             final Bitmap blur = BlurUtil.blur(src, 40);
             runOnUiThread(() -> {
                 ivBackdrop.setImageBitmap(blur);
-                ivBackdrop.animate().alpha(0.6f).setDuration(420).start();
+                ivBackdrop.animate().alpha(0.55f).setDuration(420).start();
+                try {
+                    getWindow().setBackgroundDrawable(
+                            new android.graphics.drawable.BitmapDrawable(getResources(), blur));
+                } catch (Exception ignored) {
+                }
             });
         }).start();
     }
