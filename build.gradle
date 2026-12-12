@@ -1,6 +1,17 @@
-
 buildscript {
-    repositories { maven { url 'https://maven.aliyun.com/repository/public' }; google(); mavenCentral() }
-    dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.1.4'
+    }
 }
-allprojects { repositories { maven { url 'https://maven.aliyun.com/repository/public' }; google(); mavenCentral() } }
+allprojects {
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google()
+        mavenCentral()
+    }
+}
