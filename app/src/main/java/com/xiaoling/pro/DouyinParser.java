@@ -93,13 +93,39 @@ public class DouyinParser {
         } catch (Exception e) {
             last = e;
         }
-        try {
-            Result r = fromVvhan(link);
-            if (r != null && !r.videos.isEmpty()) return r;
-        } catch (Exception e) {
-            last = e;
+        throw new Exception("解析失败：抖音没返回数据" + (last == null ? "" : "（" + last.getMessage() + "）"));
+    }
+
+
+    /** 从分享文案里取第一条链接（允许没有 http 前缀那种） */
+    public static String firstLink(String text) {
+        if (text == null) return "";
+        Matcher m = LINK.matcher(text);
+        if (m.find()) return m.group().replaceAll("[,.;，。)]+$", "");
+        Matcher loose = Pattern.compile("(?:v\\.douyin\\.com/[\\w\\-]+|www\\.douyin\\.com/video/\\d+|www\\.iesdouyin\\.com/share/video/\\d+)").matcher(text);
+        if (loose.find()) return "https://" + loose.group();
+        return "";
+    }
+
+    /** 直接拿作品 id；短链会跟一次跳转（网络操作，别放主线程） */
+    public static String extractId(String text) {
+        String link = firstLink(text);
+        String id = "";
+        if (!link.isEmpty()) {
+            Matcher im = VIDEO_ID.matcher(link);
+            if (im.find()) id = im.group(1);
         }
-        throw new Exception("解析失败：" + (last == null ? "接口没给数据" : last.getMessage()));
+        if (id.isEmpty()) {
+            Matcher im = VIDEO_ID.matcher(text == null ? "" : text);
+            if (im.find()) id = im.group(1);
+        }
+        if (!id.isEmpty()) return id;
+        if (link.isEmpty()) return "";
+        try {
+            return resolveId(link);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** 短链先跟一次跳转，把作品 id 掏出来 */
@@ -276,20 +302,6 @@ public class DouyinParser {
         return r;
     }
 
-    private static Result fromVvhan(String link) throws Exception {
-        JSONObject j = new JSONObject(get("https://api.vvhan.com/api/douyin?url="
-                + URLEncoder.encode(link, "UTF-8")));
-        if (!j.optBoolean("success")) return null;
-        JSONObject info = j.optJSONObject("info");
-        if (info == null) return null;
-        String url = clean(info.optString("url"));
-        if (url.isEmpty()) return null;
-        Result r = new Result();
-        r.title = info.optString("title", "抖音视频");
-        r.cover = info.optString("cover", "");
-        r.videos.add(new Quality("第三方解析 · 无水印", url));
-        return r;
-    }
 
     /** 从 start 位置的 { 开始截一段配平的 JSON */
     private static String sliceJson(String s, int start) {

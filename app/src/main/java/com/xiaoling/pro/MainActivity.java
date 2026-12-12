@@ -1070,36 +1070,44 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 抖音 ====================
     private void doParse() {
-        final String link = etLink == null ? "" : etLink.getText().toString().trim();
-        if (link.isEmpty()) {
+        final String raw = etLink == null ? "" : etLink.getText().toString().trim();
+        if (raw.isEmpty()) {
             toast("先粘贴抖音链接");
             return;
         }
-        tvParseInfo.setText("解析中…（先本地直解，失败再走接口）");
+        tvParseInfo.setText("解析中…（让抖音页面自己取无水印地址，约 5–10 秒）");
         parseResult = null;
         parseUrl = "";
         btnParsePlay.setVisibility(View.GONE);
         btnParseDl.setVisibility(View.GONE);
         new Thread(() -> {
-            try {
-                final DouyinParser.Result r = DouyinParser.parse(link);
-                ui.post(() -> {
-                    parseResult = r;
-                    parseTitle = r.title;
-                    parseUrl = r.best();
-                    tvParseInfo.setText(summaryOf(r));
-                    btnParseDl.setVisibility(View.VISIBLE);
-                    if (r.isImageSet()) {
-                        btnParsePlay.setVisibility(View.GONE);
-                        showImageSheet(r);
+            final String id = DouyinParser.extractId(raw);
+            final String link = DouyinParser.firstLink(raw);
+            ui.post(() -> {
+                if (id.isEmpty()) {
+                    tvParseInfo.setText("解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来");
+                    return;
+                }
+                if (!link.isEmpty() && etLink != null && !raw.equals(link)) etLink.setText(link);
+                DouyinWeb.resolve(this, id, (r, err) -> {
+                    if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
+                        parseResult = r;
+                        parseTitle = r.title;
+                        parseUrl = r.best();
+                        tvParseInfo.setText(summaryOf(r));
+                        btnParseDl.setVisibility(View.VISIBLE);
+                        if (r.isImageSet()) {
+                            btnParsePlay.setVisibility(View.GONE);
+                            showImageSheet(r);
+                        } else {
+                            btnParsePlay.setVisibility(View.VISIBLE);
+                            if (r.videos.size() > 1) showQualitySheet(r);
+                        }
                     } else {
-                        btnParsePlay.setVisibility(View.VISIBLE);
-                        if (r.videos.size() > 1) showQualitySheet(r);
+                        tvParseInfo.setText(err == null ? "解析失败：没拿到播放地址" : err);
                     }
                 });
-            } catch (final Exception e) {
-                ui.post(() -> tvParseInfo.setText(e.getMessage() == null ? "解析失败" : e.getMessage()));
-            }
+            });
         }).start();
     }
 
