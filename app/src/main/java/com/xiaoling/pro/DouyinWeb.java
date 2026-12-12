@@ -39,6 +39,7 @@ public class DouyinWeb {
             + "var d=document.querySelector('[data-e2e=\"video-desc\"]');"
             + "var a=document.querySelector('[data-e2e=\"video-author-name\"]')"
             + "||document.querySelector('[data-e2e=\"user-name\"]');"
+            + "if(!src&&vs.length){try{vs[0].muted=true;vs[0].play();}catch(e){}}"
             + "var imgs=[],is=document.querySelectorAll('img');"
             + "for(var j=0;j<is.length&&imgs.length<12;j++){var u=is[j].src||'';"
             + "if(u.indexOf('douyinpic')>=0&&is[j].naturalWidth>=360)imgs.push(u);}"
@@ -88,6 +89,8 @@ public class DouyinWeb {
             ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
                     Icons.dp(act, 48), Icons.dp(act, 48));
             root.addView(wv, lp);
+            // 挪到屏幕外，避免挡住触摸
+            wv.setTranslationY(-Icons.dp(act, 4000));
         }
 
         final Runnable[] tick = new Runnable[1];
