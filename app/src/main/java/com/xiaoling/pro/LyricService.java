@@ -349,11 +349,12 @@ public class LyricService extends Service {
         }
         if (idx == currentLine) return;
         currentLine = idx;
+        final int cur = idx;
         tvCurrent.animate().alpha(0f).setDuration(90).withEndAction(() -> {
-            tvCurrent.setText(idx >= 0 ? lines.get(idx)[1] : "小灵 Pro");
+            tvCurrent.setText(cur >= 0 ? lines.get(cur)[1] : "小灵 Pro");
             tvCurrent.animate().alpha(1f).setDuration(160).start();
         }).start();
-        tvNext.setText(idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "");
+        tvNext.setText(cur + 1 < lines.size() ? lines.get(cur + 1)[1] : "");
     }
 
     public static boolean canOverlay(Context ctx) {
