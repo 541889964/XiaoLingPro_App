@@ -78,7 +78,7 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver rx;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private ActivityResultLauncher<String[]> pickAvatar, pickWallImage, pickWallVideo;
+    private ActivityResultLauncher<PickVisualMediaRequest> pickAvatar, pickWallImage, pickWallVideo;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -215,7 +215,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        avatarBox.setOnClickListener(v -> pickAvatar.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+        avatarBox.setOnClickListener(v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()));
         avatarBox.setOnLongClickListener(v -> {
             UserProfile.setAvatar(this, "");
@@ -878,9 +878,9 @@ public class MainActivity extends AppCompatActivity {
         Sheet.show(this, "背景", new String[]{"camera", "video", "back"},
                 new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
                 index -> {
-                    if (index == 0) pickWallImage.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                    if (index == 0) pickWallImage.launch(new PickVisualMediaRequest.Builder()
                             .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
-                    else if (index == 1) pickWallVideo.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                    else if (index == 1) pickWallVideo.launch(new PickVisualMediaRequest.Builder()
                             .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly).build());
                     else {
                         WallpaperUtil.setWallpaper(this, "none", "");

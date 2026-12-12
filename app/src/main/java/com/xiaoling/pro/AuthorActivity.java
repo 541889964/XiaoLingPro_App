@@ -33,7 +33,7 @@ public class AuthorActivity extends AppCompatActivity {
     public static final String DOUYIN_PKG = "com.ss.android.ugc.aweme";
     public static final String DOUYIN_WEB = "https://www.douyin.com/";
 
-    private ActivityResultLauncher<String[]> pickAvatar;
+    private ActivityResultLauncher<PickVisualMediaRequest> pickAvatar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,7 +73,7 @@ public class AuthorActivity extends AppCompatActivity {
             Glide.with(this).load(src).transform(new CircleCrop()).into(avatar);
         }
 
-        View.OnClickListener pick = v -> pickAvatar.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+        View.OnClickListener pick = v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
         avatar.setOnClickListener(pick);
         fallback.setOnClickListener(pick);
