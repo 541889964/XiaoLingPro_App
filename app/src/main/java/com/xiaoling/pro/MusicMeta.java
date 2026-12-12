@@ -1,14 +1,26 @@
 package com.xiaoling.pro;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-/** 专辑封面 + 歌词的取数缓存，避免每次切歌都重新请求。 */
+/**
+ * 专辑封面 + 歌词缓存。
+ * 内存 → 本地磁盘 → 网络，三级；网络失败不会写缓存，下次播还能重试。
+ * 支持 prefetch：放第一首时就把下一首的歌词先拉回来。
+ */
 public class MusicMeta {
 
     public static class Info {
@@ -22,12 +34,35 @@ public class MusicMeta {
     }
 
     private static final Map<String, Info> CACHE = new HashMap<>();
+    private static final Set<String> LOADING = new HashSet<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static File dir;
+
+    public static void init(Context c) {
+        if (dir == null && c != null) {
+            dir = new File(c.getApplicationContext().getFilesDir(), "meta");
+            if (!dir.exists()) dir.mkdirs();
+        }
+    }
 
     public static Info cached(String rid) {
         synchronized (CACHE) {
             return CACHE.get(rid);
         }
+    }
+
+    /** 无视缓存重新拉一次（歌词空了就重试） */
+    public static void reload(final String rid, final Cb cb) {
+        if (rid == null || rid.isEmpty()) return;
+        synchronized (CACHE) {
+            CACHE.remove(rid);
+        }
+        load(rid, cb);
+    }
+
+    /** 只预热，不要回调 */
+    public static void prefetch(String rid) {
+        load(rid, null);
     }
 
     public static void load(final String rid, final Cb cb) {
@@ -37,23 +72,84 @@ public class MusicMeta {
             if (cb != null) cb.onInfo(hit);
             return;
         }
+        synchronized (LOADING) {
+            if (LOADING.contains(rid)) {
+                // 已经在拉，等它自己写缓存；这里不回回调，避免重复请求
+                return;
+            }
+            LOADING.add(rid);
+        }
         new Thread(() -> {
-            final Info info = new Info();
-            info.rid = rid;
-            try {
-                info.cover = MusicApi.cover(rid);
-            } catch (Exception ignored) {
+            Info info = readDisk(rid);
+            if (info == null) {
+                info = new Info();
+                info.rid = rid;
+                try {
+                    info.cover = MusicApi.cover(rid);
+                } catch (Exception ignored) {
+                }
+                try {
+                    info.lyric = MusicApi.lyrics(rid);
+                } catch (Exception ignored) {
+                }
+                // 只有拿到东西才落盘，失败的下次还能重试
+                if (info.lyric != null && !info.lyric.isEmpty()) writeDisk(info);
             }
-            try {
-                info.lyric = MusicApi.lyrics(rid);
-            } catch (Exception ignored) {
+            final Info out = info;
+            synchronized(LOADING) {
+                LOADING.remove(rid);
             }
-            synchronized (CACHE) {
-                CACHE.put(rid, info);
+            boolean usable = (out.cover != null && !out.cover.isEmpty())
+                    || (out.lyric != null && !out.lyric.isEmpty());
+            if (usable) {
+                synchronized (CACHE) {
+                    CACHE.put(rid, out);
+                }
             }
-            if (cb != null) {
-                UI.post(() -> cb.onInfo(info));
-            }
+            if (cb != null) UI.post(() -> cb.onInfo(out));
         }).start();
+    }
+
+    private static File lrcFile(String rid) {
+        return new File(dir, rid + ".lrc");
+    }
+
+    private static Info readDisk(String rid) {
+        if (dir == null) return null;
+        try {
+            File f = lrcFile(rid);
+            if (!f.exists() || f.length() == 0) return null;
+            Info info = new Info();
+            info.rid = rid;
+            BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String cover = r.readLine();
+            if (cover != null && cover.startsWith("COVER\t")) info.cover = cover.substring(6);
+            String line;
+            while ((line = r.readLine()) != null) {
+                int p = line.indexOf('\t');
+                if (p <= 0) continue;
+                info.lyric.add(new String[]{line.substring(0, p), line.substring(p + 1)});
+            }
+            r.close();
+            if (info.lyric.isEmpty()) return null;
+            return info;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void writeDisk(Info info) {
+        if (dir == null || info == null) return;
+        try {
+            File f = lrcFile(info.rid);
+            FileOutputStream o = new FileOutputStream(f);
+            o.write(("COVER\t" + (info.cover == null ? "" : info.cover) + "\n").getBytes("UTF-8"));
+            for (String[] l : info.lyric) {
+                o.write((l[0] + "\t" + l[1] + "\n").getBytes("UTF-8"));
+            }
+            o.flush();
+            o.close();
+        } catch (Exception ignored) {
+        }
     }
 }

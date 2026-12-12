@@ -16,6 +16,7 @@ public class XLApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        MusicMeta.init(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle b) {

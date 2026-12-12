@@ -192,6 +192,15 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 applyBackdrop(info.cover);
             }
             lyricView.setLyric(info.lyric);
+            if (info.lyric == null || info.lyric.isEmpty()) {
+                final String fid = rid;
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        () -> MusicMeta.reload(fid, again -> {
+                            if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
+                                lyricView.setLyric(again.lyric);
+                            }
+                        }), 1800);
+            }
         });
     }
 

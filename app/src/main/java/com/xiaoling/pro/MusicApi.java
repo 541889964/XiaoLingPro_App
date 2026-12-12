@@ -19,8 +19,9 @@ import java.util.List;
 public class MusicApi {
 
     private static final okhttp3.OkHttpClient HTTP = new okhttp3.OkHttpClient.Builder()
-            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build();
 
     public static final String UA =
@@ -174,13 +175,17 @@ public class MusicApi {
     private static final String[] LYRIC_UAS = {
             "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
             "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36",
-            "Mozilla/5.0 (Linux; Android 11; Redmi Note 9S) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+            "Mozilla/5.0 (Linux; Android 9; MI 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
     };
 
     public static List<String[]> lyrics(String rid) {
-        for (String ua : LYRIC_UAS) {
-            List<String[]> r = lyricsWith(rid, ua);
+        for (int i = 0; i < LYRIC_UAS.length; i++) {
+            List<String[]> r = lyricsWith(rid, LYRIC_UAS[i]);
             if (r != null && !r.isEmpty()) return r;
+            try {
+                Thread.sleep(250);
+            } catch (Exception ignored) {
+            }
         }
         return new ArrayList<>();
     }

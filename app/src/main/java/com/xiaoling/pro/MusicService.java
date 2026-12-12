@@ -279,6 +279,14 @@ public class MusicService extends Service {
         currentSinger = song[2];
         MusicStore.addHistory(this, song[0], song[1], song[2]);
         loadCover(song[0]);
+        // 当前这首和下一首的封面/歌词都先拉回来，切歌就不用等
+        MusicMeta.prefetch(song[0]);
+        if (queue.size() > 1) {
+            int ni = i + 1;
+            if (ni >= queue.size()) ni = 0;
+            final String nextRid = queue.get(ni)[0];
+            handler.postDelayed(() -> MusicMeta.prefetch(nextRid), 1200);
+        }
         broadcastState();
 
         new Thread(() -> {
