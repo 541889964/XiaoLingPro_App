@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -74,6 +73,11 @@ public class DouyinParser {
         }
     }
 
+    /** 可抛异常的解析任务 */
+    private interface ParserTask {
+        Result run() throws Exception;
+    }
+
     public static Result parse(String text) throws Exception {
         Matcher m = LINK.matcher(text == null ? "" : text);
         if (!m.find()) throw new Exception("没找到链接，粘贴完整的分享文案试试");
@@ -87,7 +91,7 @@ public class DouyinParser {
         final String shareLink = link;
         final String awemeId = id;
 
-        List<Supplier<Result>> tasks = new ArrayList<>();
+        List<ParserTask> tasks = new ArrayList<>();
         // 1) 已验证可用的结构化第三方接口
         tasks.add(() -> fromBugpk(shareLink));
         // 2) 其他第三方接口，竞速兜底
@@ -104,13 +108,13 @@ public class DouyinParser {
     }
 
     /** 多来源竞速：第一个拿到可用结果的胜出，整体最多等 timeoutMs */
-    private static Result race(List<Supplier<Result>> tasks, long timeoutMs) {
+    private static Result race(List<ParserTask> tasks, long timeoutMs) {
         final Result[] holder = new Result[1];
         final CountDownLatch latch = new CountDownLatch(1);
-        for (Supplier<Result> t : tasks) {
+        for (ParserTask t : tasks) {
             Thread th = new Thread(() -> {
                 try {
-                    Result r = t.get();
+                    Result r = t.run();
                     if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
                         synchronized (holder) {
                             if (holder[0] == null) holder[0] = r;
