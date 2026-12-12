@@ -40,8 +40,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private FrameLayout folia;
     private com.google.android.exoplayer2.ui.PlayerView foliaVideo;
     private com.google.android.exoplayer2.ExoPlayer bgPlayer;
-    private View foliaCoverBox;
-    private ImageView foliaCover, foliaPlay, foliaMode, foliaDl;
+    private VinylView foliaDisc;
+    private VinylView normalDisc;
+    private View normalCoverFrame;
+    private ImageView foliaPlay, foliaMode, foliaDl;
     private LyricView foliaLyric;
     private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
     private SeekBar foliaSeek;
@@ -266,21 +268,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(top, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        // 4) 右侧方形封面（会慢慢转）
-        FrameLayout coverBox = new FrameLayout(this);
-        Glass.apply(coverBox, 24);
-        coverBox.setPadding(dp(6), dp(6), dp(6), dp(6));
-        foliaCover = new ImageView(this);
-        foliaCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Icons.set(foliaCover, "album", 0x99F0D6C6);
-        coverBox.addView(foliaCover, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(146), dp(146),
+        // 4) 右侧圆形唱片（整张一起转）
+        foliaDisc = new VinylView(this);
+        foliaDisc.setLabelRatio(0.62f);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(158), dp(158),
                 Gravity.END | Gravity.CENTER_VERTICAL);
-        clp.rightMargin = dp(18);
-        clp.topMargin = -dp(40);
-        folia.addView(coverBox, clp);
-        foliaCoverBox = coverBox;
+        clp.rightMargin = dp(14);
+        clp.topMargin = -dp(36);
+        folia.addView(foliaDisc, clp);
 
         // 5) 左侧倾斜歌词
         foliaLyric = new LyricView(this);
@@ -295,6 +290,18 @@ public class MusicPlayerActivity extends AppCompatActivity {
         foliaLyric.setOnSeekListener(this::seekTo);
         foliaLyric.setOnOffsetListener(this::showOffsetDialog);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
+        foliaLyric.setDisplayScale(1.22f);
+
+        TextView wordmark = new TextView(this);
+        wordmark.setText("F O L I A");
+        wordmark.setTextSize(10);
+        wordmark.setLetterSpacing(0.32f);
+        wordmark.setTextColor(0x66FFFFFF);
+        FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        wlp.topMargin = dp(48);
+        folia.addView(wordmark, wlp);
 
         // 6) 底部信息与控制
         LinearLayout bottom = new LinearLayout(this);
@@ -402,30 +409,43 @@ public class MusicPlayerActivity extends AppCompatActivity {
         });
     }
 
+    /** 取封面位图：黑胶唱片、模糊底图都用它 */
+    private void loadCoverBitmap(final String url, final java.util.function.Consumer<Bitmap> cb) {
+        if (url == null || url.isEmpty() || cb == null) return;
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try {
+                bmp = com.bumptech.glide.Glide.with(getApplicationContext())
+                        .asBitmap().load(url).override(520, 520).submit().get();
+            } catch (Exception ignored) {
+            }
+            final Bitmap out = bmp;
+            runOnUiThread(() -> cb.accept(out));
+        }).start();
+    }
+
     private void showModeSheet() {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("播放器模式")
-                .setItems(new String[]{"普通播放器", "Folia 视频模式", "黑胶唱片（封面旋转）",
-                                "给 Folia 换一段视频", "移除视频底色"},
-                        (d, which) -> {
-                            if (which == 0) {
-                                setFolia(false);
-                                stopVinyl();
-                            } else if (which == 1) {
-                                stopVinyl();
-                                setFolia(true, true);
-                            } else if (which == 2) {
-                                setFolia(false);
-                                startVinyl();
-                                Toast.makeText(this, "封面转起来了，长按封面可停", Toast.LENGTH_SHORT).show();
-                            } else if (which == 3) pickVideo();
-                            else {
-                                prefs().edit().remove("folia_video").apply();
-                                applyBgVideo();
-                                Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
-                            }
-                        })
-                .show();
+        Sheet.show(this, "播放器模式",
+                new String[]{"album", "video", "wave", "camera", "close"},
+                new String[]{"Folia 视频舞台", "普通播放器", "黑胶唱片", "换一段底色视频", "移除底色视频"},
+                which -> {
+                    if (which == 0) {
+                        stopVinyl();
+                        setFolia(true, true);
+                    } else if (which == 1) {
+                        setFolia(false);
+                        stopVinyl();
+                    } else if (which == 2) {
+                        setFolia(false);
+                        startVinyl();
+                    } else if (which == 3) {
+                        pickVideo();
+                    } else {
+                        prefs().edit().remove("folia_video").apply();
+                        applyBgVideo();
+                        Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
+                    }
+                });
     }
 
     private void setFolia(boolean on) {
@@ -499,9 +519,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     /** 方形封面慢转：暂停时也停住，不是空转 */
     private void startSquare() {
-        if (foliaCoverBox == null) return;
+        if (foliaDisc == null) return;
         if (squareAnim == null) {
-            squareAnim = android.animation.ObjectAnimator.ofFloat(foliaCoverBox, "rotation", 0f, 360f);
+            squareAnim = android.animation.ObjectAnimator.ofFloat(foliaDisc, "rotation", 0f, 360f);
             squareAnim.setDuration(26000);
             squareAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
             squareAnim.setInterpolator(new android.view.animation.LinearInterpolator());
@@ -518,14 +538,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
         if (folia == null) return;
         foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
         foliaSinger.setText(currentSinger);
-        if (foliaCover != null) {
-            if (currentCover != null && !currentCover.isEmpty()) {
-                com.bumptech.glide.Glide.with(this).load(currentCover)
-                        .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(dp(16)))
-                        .into(foliaCover);
-            } else {
-                Icons.set(foliaCover, "album", 0x99F0D6C6);
-            }
+        if (currentCover != null && !currentCover.isEmpty()) {
+            loadCoverBitmap(currentCover, bmp -> {
+                if (bmp != null) {
+                    if (foliaDisc != null) foliaDisc.setCover(bmp);
+                    if (normalDisc != null) normalDisc.setCover(bmp);
+                }
+            });
         }
         if (foliaLyric != null && boundRid.isEmpty()) foliaLyric.setEmpty();
     }
@@ -665,10 +684,26 @@ public class MusicPlayerActivity extends AppCompatActivity {
         });
     }
 
+    /** 黑胶：整张唱片（外圈+封面）一起转，不再是“图转框不转” */
     private void startVinyl() {
+        if (normalCoverFrame == null) return;
+        if (normalDisc == null) {
+            normalDisc = new VinylView(this);
+            normalDisc.setLabelRatio(0.62f);
+            normalCoverFrame.addView(normalDisc, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        normalCoverFrame.setBackground(null);
+        ivBigCover.setVisibility(View.GONE);
+        normalDisc.setVisibility(View.VISIBLE);
+        if (normalDisc.getWidth() == 0 && currentCover != null && !currentCover.isEmpty()) {
+            loadCoverBitmap(currentCover, bmp -> {
+                if (bmp != null) normalDisc.setCover(bmp);
+            });
+        }
         if (vinylAnim != null) return;
-        vinylAnim = android.animation.ObjectAnimator.ofFloat(ivBigCover, "rotation", 0f, 360f);
-        vinylAnim.setDuration(16000);
+        vinylAnim = android.animation.ObjectAnimator.ofFloat(normalDisc, "rotation", 0f, 360f);
+        vinylAnim.setDuration(18000);
         vinylAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         vinylAnim.setInterpolator(new android.view.animation.LinearInterpolator());
         vinylAnim.start();
@@ -678,8 +713,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
         if (vinylAnim != null) {
             vinylAnim.cancel();
             vinylAnim = null;
-            ivBigCover.setRotation(0f);
         }
+        if (normalDisc != null) {
+            normalDisc.setRotation(0f);
+            normalDisc.setVisibility(View.GONE);
+        }
+        if (ivBigCover != null) ivBigCover.setVisibility(View.VISIBLE);
+        if (normalCoverFrame != null) Glass.apply(normalCoverFrame, 131);
     }
 
     @Override
@@ -748,6 +788,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Icons.set((ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
         Icons.set(btnPlay, "play", 0xFF5A2A34);
 
+        normalCoverFrame = findViewById(R.id.coverFrame);
+        Glass.apply(normalCoverFrame, 131);
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
         Glass.apply(findViewById(R.id.btnLoop), 18);
@@ -777,7 +819,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
             if (info.cover != null && !info.cover.isEmpty()) {
                 currentCover = info.cover;
                 syncFolia();
-                int r = Icons.dp(MusicPlayerActivity.this, 20);
+                int r = Icons.dp(MusicPlayerActivity.this, 131);
                 com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
                         .load(info.cover)
                         .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(r))

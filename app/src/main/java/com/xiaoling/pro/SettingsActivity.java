@@ -52,25 +52,26 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnFoliaVideo).setOnClickListener(v -> pickVideo.launch(true));
 
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
-        btnStyle.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
-                .setTitle("悬浮歌词样式")
-                .setItems(new String[]{"胶囊（默认）", "极简无底", "卡片带来源"}, (d, which) -> {
+        btnStyle.setOnClickListener(v -> Sheet.show(this, "悬浮歌词样式",
+                new String[]{"dot", "layers", "album"},
+                new String[]{"胶囊（默认）", "极简无底", "卡片带来源"},
+                which -> {
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("style", which).apply();
                     restartLyric();
-                    btnStyle.setText("悬浮歌词样式 · " + (which == 0 ? "胶囊" : (which == 1 ? "极简" : "卡片")));
-                })
-                .show());
+                    btnStyle.setText("悬浮歌词样式 · "
+                            + (which == 0 ? "胶囊" : (which == 1 ? "极简" : "卡片")));
+                }));
 
-        findViewById(R.id.btnLyricAlpha).setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
-                .setTitle("悬浮歌词背景")
-                .setItems(new String[]{"几乎透明", "轻微磨砂", "明显一点"}, (d, which) -> {
+        findViewById(R.id.btnLyricAlpha).setOnClickListener(v -> Sheet.show(this, "悬浮歌词背景",
+                new String[]{"dot", "layers", "grid"},
+                new String[]{"几乎透明", "轻微磨砂", "明显一点"},
+                which -> {
                     int a = which == 0 ? 42 : (which == 1 ? 90 : 150);
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("bg_alpha", a).apply();
                     restartLyric();
-                })
-                .show());
+                }));
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();

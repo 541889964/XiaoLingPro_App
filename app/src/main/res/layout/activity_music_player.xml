@@ -87,6 +87,7 @@
             </LinearLayout>
 
             <FrameLayout
+                android:id="@+id/coverFrame"
                 android:layout_width="262dp"
                 android:layout_height="262dp"
                 android:layout_gravity="center_horizontal"

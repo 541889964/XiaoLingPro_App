@@ -182,6 +182,12 @@ public class LyricView extends View {
         return scale;
     }
 
+    /** 只改当前这个控件的显示字号，不写进设置（Folia 舞台专用） */
+    public void setDisplayScale(float s) {
+        scale = Math.max(0.8f, Math.min(1.4f, s));
+        invalidate();
+    }
+
     public void setPosition(long ms, boolean isPlaying) {
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
