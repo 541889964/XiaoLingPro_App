@@ -10,14 +10,17 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
     
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: '7.6'
+
     - name: Generate Keystore
       run: |
         keytool -genkey -v -keystore app/release.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias mykey -storepass 123456 -keypass 123456 -dname "CN=Android,O=Android,C=US"
 
     - name: Build APK
-      run: |
-        chmod +x gradlew
-        ./gradlew assembleRelease
+      run: gradle assembleRelease
     
     - name: Release APK
       uses: softprops/action-gh-release@v1
