@@ -23,8 +23,14 @@ public class MusicApi {
 
     /** 搜索：返回 {rid, 歌名, 歌手} */
     public static List<String[]> search(String kw) throws Exception {
+        return search(kw, 0);
+    }
+
+    /** 分页搜索：pn=页码（每页 30 首），翻页就能一直往下加载 */
+    public static List<String[]> search(String kw, int page) throws Exception {
         String api = "https://search.kuwo.cn/r.s?all=" + URLEncoder.encode(kw, "UTF-8")
-                + "&ft=music&client=kt&mobi=1&vipver=1&pn=0&rn=30&rformat=json&encoding=utf8";
+                + "&ft=music&client=kt&mobi=1&vipver=1&pn=" + Math.max(page, 0)
+                + "&rn=30&rformat=json&encoding=utf8";
         String body = get(api);
 
         JSONArray arr = null;

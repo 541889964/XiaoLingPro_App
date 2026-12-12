@@ -31,6 +31,10 @@ import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 
@@ -168,6 +172,14 @@ public class MainActivity extends AppCompatActivity {
         rv.setLayoutManager(new LinearLayoutManager(this));
         rv.setAdapter(adapter);
         rv.setItemAnimator(null);
+        rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(RecyclerView v, int dx, int dy) {
+                if (dy <= 0) return;
+                LinearLayoutManager lm = (LinearLayoutManager) v.getLayoutManager();
+                if (lm != null && lm.findLastVisibleItemPosition() >= data.size() - 4) loadMore();
+            }
+        });
 
         findViewById(R.id.btnScan).setOnClickListener(v -> {
             setTab(TAB_ME);
@@ -264,6 +276,10 @@ public class MainActivity extends AppCompatActivity {
         MusicStore.addKeyword(this, key);
         buildChips();
         setTab(TAB_HOME);
+        curKey = key;
+        page = 0;
+        hasMore = true;
+        loadingMore = false;
 
         loading.setVisibility(View.VISIBLE);
         emptyBox.setVisibility(View.GONE);
@@ -272,7 +288,7 @@ public class MainActivity extends AppCompatActivity {
             List<String[]> r = null;
             String err = null;
             try {
-                r = MusicApi.search(key);
+                r = MusicApi.search(key, 0);
             } catch (Exception e) {
                 err = e.getMessage();
             }
@@ -286,7 +302,36 @@ public class MainActivity extends AppCompatActivity {
                 }
                 data.clear();
                 data.addAll(result);
+                hasMore = result.size() >= 30;
                 render();
+            });
+        }).start();
+    }
+
+    /** 滚到底自动翻页，30 首一页，可以一直翻 */
+    private void loadMore() {
+        if (loadingMore || !hasMore || curKey.isEmpty() || tab != TAB_HOME) return;
+        loadingMore = true;
+        final int nextPage = page + 1;
+        new Thread(() -> {
+            List<String[]> r = null;
+            try {
+                r = MusicApi.search(curKey, nextPage);
+            } catch (Exception ignored) {
+            }
+            final List<String[]> res = r;
+            ui.post(() -> {
+                loadingMore = false;
+                if (res == null || res.isEmpty()) {
+                    hasMore = false;
+                    toast("已经到底了");
+                    return;
+                }
+                page = nextPage;
+                hasMore = res.size() >= 30;
+                int start = data.size();
+                data.addAll(res);
+                adapter.notifyItemRangeInserted(start, res.size());
             });
         }).start();
     }
@@ -344,10 +389,43 @@ public class MainActivity extends AppCompatActivity {
         tvNavFav.setTextColor(t == TAB_FAV ? Icons.CYAN : 0x8CA9BDD1);
         tvNavMe.setTextColor(t == TAB_ME ? Icons.CYAN : 0x8CA9BDD1);
 
+        View iconSel = t == TAB_HOME ? iconNavHome : (t == TAB_FAV ? iconNavFav : iconNavMe);
+        iconSel.setScaleX(0.78f);
+        iconSel.setScaleY(0.78f);
+        iconSel.animate().scaleX(1f).scaleY(1f).setDuration(280)
+                .setInterpolator(new OvershootInterpolator(1.8f)).start();
+
         boolean me = t == TAB_ME;
-        listArea.setVisibility(me ? View.GONE : View.VISIBLE);
-        meArea.setVisibility(me ? View.VISIBLE : View.GONE);
-        chipScroll.setVisibility(me ? View.GONE : View.VISIBLE);
+        final View in = me ? meArea : listArea;
+        final View out = me ? listArea : meArea;
+        if (out != in && out.getVisibility() == View.VISIBLE) {
+            out.animate().cancel();
+            out.animate().alpha(0f).translationY(-Icons.dp(this, 7))
+                    .setDuration(110).setInterpolator(new AccelerateInterpolator())
+                    .withEndAction(() -> {
+                        out.setVisibility(View.GONE);
+                        out.setAlpha(1f);
+                        out.setTranslationY(0);
+                        in.setVisibility(View.VISIBLE);
+                        in.setAlpha(0f);
+                        in.setTranslationY(Icons.dp(this, 18));
+                        in.animate().alpha(1f).translationY(0f).setDuration(300)
+                                .setInterpolator(new DecelerateInterpolator(2f)).start();
+                    }).start();
+        } else if (in.getVisibility() != View.VISIBLE) {
+            in.setVisibility(View.VISIBLE);
+        }
+        chipScroll.animate().cancel();
+        if (me) {
+            chipScroll.animate().alpha(0f).translationY(-Icons.dp(this, 8)).setDuration(120)
+                    .withEndAction(() -> chipScroll.setVisibility(View.GONE)).start();
+        } else {
+            chipScroll.setVisibility(View.VISIBLE);
+            chipScroll.setAlpha(0f);
+            chipScroll.setTranslationY(-Icons.dp(this, 8));
+            chipScroll.animate().alpha(1f).translationY(0f).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+        }
         searchBox.setEnabled(!me);
 
         if (me) return;
@@ -363,6 +441,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private final List<String[]> searchCache = new ArrayList<>();
+    private int page = 0;
+    private boolean hasMore = true;
+    private boolean loadingMore = false;
+    private String curKey = "";
 
     private void animateList() {
         rv.setAlpha(0f);
@@ -976,6 +1058,7 @@ public class MainActivity extends AppCompatActivity {
 
             Glass.apply(h.itemView, 18);
             Icons.set(h.cover, "music", 0xCC3FE3F2);
+            CoverLoader.into(h.cover, song[0]);
             Icons.set(h.more, "more", 0x77AFC4D4);
             h.name.setText(song[1]);
             h.singer.setText(song[2]);

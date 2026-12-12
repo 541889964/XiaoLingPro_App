@@ -214,6 +214,12 @@ public class MusicService extends Service {
                 }
                 break;
             }
+            case "PAUSE": {
+                if (player != null && player.isPlaying()) player.pause();
+                updateNotification();
+                broadcastState();
+                break;
+            }
             case "TOGGLE":
                 if (player.isPlaying()) player.pause();
                 else player.play();

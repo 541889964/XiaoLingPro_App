@@ -20,6 +20,12 @@ public class SettingsActivity extends AppCompatActivity {
         Backdrop.apply(this);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+
+        Switch swLeave = findViewById(R.id.swLeavePause);
+        swLeave.setChecked(getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .getBoolean("pause_on_leave", true));
+        swLeave.setOnCheckedChangeListener((b, on) -> getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .edit().putBoolean("pause_on_leave", on).apply());
         findViewById(R.id.btnAbout).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {
