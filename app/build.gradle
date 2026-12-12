@@ -49,7 +49,7 @@ dependencies {
     // 音频内核
     implementation 'com.google.android.exoplayer:exoplayer:2.19.1'
     // 视频内核：自带软解，H.265 也能出画面
-    implementation 'org.videolan.android:libvlc-all:3.7.8'
+    implementation 'org.videolan.android:libvlc-all:3.6.5'
 
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }
