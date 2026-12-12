@@ -2,6 +2,7 @@ package com.xiaoling.pro;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -10,14 +11,17 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 抖音分享链接 → 无水印直链 / 图集。
  *
- * 顺序：先自己抓分享页（最准，能拿到全部清晰度和图集）→ 官方 iteminfo 接口
- * → 两个第三方接口兜底。第三方接口只给一个地址，所以放在最后。
+ * 本机 WebView 在真机上常被验证页挡住，因此这里以「服务端解析」为主：
+ * 多个第三方接口 + 官方接口同时竞速，谁先返回可用直链就用谁；本机页面解析由上层最后兜底。
  */
 public class DouyinParser {
 
@@ -25,6 +29,22 @@ public class DouyinParser {
             + "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
     private static final Pattern LINK = Pattern.compile("https?://[\\w\\-._~:/?#\\[\\]@!$&'()*+,;=%]+");
     private static final Pattern VIDEO_ID = Pattern.compile("(?:/video/|/note/|modal_id=|item_ids=)(\\d{8,25})");
+    private static final Pattern VIDEO_HOST = Pattern.compile("douyinvod|video/tos|aweme/v1/play|\\.mp4", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IMG_EXT = Pattern.compile("\\.(jpg|jpeg|png|webp|heic|heif)", Pattern.CASE_INSENSITIVE);
+
+    /** 第三方兜底接口（base 后面拼 url=分享链接），竞速取用 */
+    private static final String[] PEERS = {
+            "https://api.pearktrue.cn/api/douyin/?url=",
+            "https://api.oioweb.cn/api/common/douyin?url=",
+            "https://api.52vmy.cn/api/wl/dy?url=",
+            "https://api.lolimi.cn/API/dy/?url=",
+            "https://api.yyy001.com/api/douyin?url=",
+            "https://api.zxki.cn/api/douyin?url=",
+            "https://api.qqsuu.cn/api/dm-douyin?url=",
+            "https://api.nxvav.cn/api/douyin/?url=",
+            "https://api.xygeng.cn/api/douyin?url=",
+            "https://api.dzzui.com/api/dy?url=",
+    };
 
     /** 一个清晰度 */
     public static class Quality {
@@ -62,38 +82,54 @@ public class DouyinParser {
         String id = "";
         Matcher im = VIDEO_ID.matcher(link);
         if (im.find()) id = im.group(1);
+        if (id.isEmpty()) id = extractId(text);
 
-        Exception last = null;
+        final String shareLink = link;
+        final String awemeId = id;
 
-        // 1) 自己抓分享页：直链、封面、图集、多清晰度都在里面
-        try {
-            if (id.isEmpty()) id = resolveId(link);
-            if (!id.isEmpty()) {
-                Result r = fromPage(id);
-                if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) return r;
-            }
-        } catch (Exception e) {
-            last = e;
+        List<Supplier<Result>> tasks = new ArrayList<>();
+        // 1) 已验证可用的结构化第三方接口
+        tasks.add(() -> fromBugpk(shareLink));
+        // 2) 其他第三方接口，竞速兜底
+        for (String base : PEERS) {
+            tasks.add(() -> fromGeneric(base, shareLink));
         }
+        // 3) 官方接口
+        tasks.add(() -> awemeId.isEmpty() ? null : fromItemInfo(awemeId));
+        tasks.add(() -> awemeId.isEmpty() ? null : fromPage(awemeId));
 
-        // 2) 官方 iteminfo
-        try {
-            if (!id.isEmpty()) {
-                Result r = fromItemInfo(id);
-                if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) return r;
-            }
-        } catch (Exception e) {
-            last = e;
-        }
+        Result r = race(tasks, 10000);
+        if (r != null) return r;
+        throw new Exception("解析失败：抖音没返回数据");
+    }
 
-        // 3) 第三方兜底
-        try {
-            Result r = fromBugpk(link);
-            if (r != null && !r.videos.isEmpty()) return r;
-        } catch (Exception e) {
-            last = e;
+    /** 多来源竞速：第一个拿到可用结果的胜出，整体最多等 timeoutMs */
+    private static Result race(List<Supplier<Result>> tasks, long timeoutMs) {
+        final Result[] holder = new Result[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        for (Supplier<Result> t : tasks) {
+            Thread th = new Thread(() -> {
+                try {
+                    Result r = t.get();
+                    if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
+                        synchronized (holder) {
+                            if (holder[0] == null) holder[0] = r;
+                        }
+                        latch.countDown();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            th.setDaemon(true);
+            th.start();
         }
-        throw new Exception("解析失败：抖音没返回数据" + (last == null ? "" : "（" + last.getMessage() + "）"));
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        synchronized (holder) {
+            return holder[0];
+        }
     }
 
 
@@ -133,8 +169,8 @@ public class DouyinParser {
         HttpURLConnection c = (HttpURLConnection) new URL(shortLink).openConnection();
         try {
             c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(12000);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Accept", "*/*");
             String real = c.getURL().toString();
@@ -287,6 +323,8 @@ public class DouyinParser {
         return u;
     }
 
+    // ===================== 第三方接口 =====================
+
     private static Result fromBugpk(String link) throws Exception {
         JSONObject j = new JSONObject(get("https://api.bugpk.com/api/douyin?url="
                 + URLEncoder.encode(link, "UTF-8")));
@@ -299,7 +337,7 @@ public class DouyinParser {
         r.cover = d.optString("cover", "");
 
         JSONObject author = d.optJSONObject("author");
-        if (author != null) r.author = author.optString("nickname", "");
+        if (author != null) r.author = author.optString("nickname", author.optString("name", ""));
 
         // 图集
         JSONArray images = d.optJSONArray("images");
@@ -334,6 +372,72 @@ public class DouyinParser {
         return r;
     }
 
+    /** 通用第三方接口：返回结构五花八门，递归把视频直链 / 文案 / 作者 / 封面 / 图集掏出来 */
+    private static Result fromGeneric(String base, String link) {
+        try {
+            String body = get(base + URLEncoder.encode(link, "UTF-8"));
+            return fromGenericBody(body);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Result fromGenericBody(String body) {
+        if (body == null || body.isEmpty()) return null;
+        Result r = new Result();
+        try {
+            Object root = new JSONTokener(body).nextValue();
+            collect(root, r, 0);
+        } catch (Exception e) {
+            return null;
+        }
+        if (r.videos.isEmpty() && r.images.isEmpty()) return null;
+        if (r.title.isEmpty()) r.title = "抖音视频";
+        return r;
+    }
+
+    private static void collect(Object o, Result r, int depth) {
+        if (o == null || depth > 9) return;
+        if (o instanceof JSONObject) {
+            JSONObject jo = (JSONObject) o;
+            String t = jo.optString("title", jo.optString("desc", jo.optString("description", "")));
+            if (!t.isEmpty() && (r.title.equals("抖音视频"))) r.title = t.trim();
+            JSONObject author = jo.optJSONObject("author");
+            if (author != null) {
+                String n = author.optString("nickname", author.optString("name", ""));
+                if (!n.isEmpty()) r.author = n;
+            }
+            String cover = jo.optString("cover", jo.optString("cover_url", jo.optString("thumbnail", "")));
+            if (!cover.isEmpty()) r.cover = cover;
+            for (String k : new String[]{"url", "play_url", "play_addr", "video_url", "playAddr"}) {
+                addVideo(r, jo.optString(k, ""));
+            }
+            JSONArray imgs = jo.optJSONArray("images");
+            if (imgs != null) {
+                for (int i = 0; i < imgs.length(); i++) {
+                    String u = imgs.optString(i, "");
+                    if (u.contains("douyinpic") && !r.images.contains(u)) r.images.add(u);
+                }
+            }
+            for (String key : jo.keys()) collect(jo.opt(key), r, depth + 1);
+        } else if (o instanceof JSONArray) {
+            JSONArray arr = (JSONArray) o;
+            for (int i = 0; i < arr.length(); i++) collect(arr.opt(i), r, depth + 1);
+        } else if (o instanceof String) {
+            addVideo(r, (String) o);
+        }
+    }
+
+    private static void addVideo(Result r, String url) {
+        if (url == null) return;
+        String u = clean(url);
+        if (u.isEmpty() || !VIDEO_HOST.matcher(u).find()) return;
+        if (IMG_EXT.matcher(u).find()) return;
+        if (!hasUrl(r.videos, u)) {
+            r.videos.add(new Quality(r.videos.isEmpty() ? "第三方解析 · 原画" : "第三方备用", u));
+        }
+    }
+
 
     /** 从 start 位置的 { 开始截一段配平的 JSON */
     private static String sliceJson(String s, int start) {
@@ -360,8 +464,8 @@ public class DouyinParser {
     private static String get(String api) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();
         try {
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(15000);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Referer", "https://www.douyin.com/");
             return read(c);

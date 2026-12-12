@@ -1088,7 +1088,7 @@ public class MainActivity extends AppCompatActivity {
             toast("先粘贴抖音链接");
             return;
         }
-        tvParseInfo.setText("解析中…（让抖音页面自己取无水印地址，约 5–10 秒）");
+        tvParseInfo.setText("解析中…（服务端多线路竞速，约 5–10 秒）");
         parseResult = null;
         parseUrl = "";
         btnParsePlay.setVisibility(View.GONE);
@@ -1096,30 +1096,31 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
-            ui.post(() -> {
-                if (id.isEmpty()) {
-                    tvParseInfo.setText("解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来");
-                    return;
-                }
-                if (!link.isEmpty() && etLink != null && !raw.equals(link)) etLink.setText(link);
-                DouyinWeb.resolve(this, id, (r, err) -> {
-                    if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
-                        applyResult(r);
-                    } else {
-                        // 本机页面没取到，走服务端分享页 / 第三方兜底
-                        tvParseInfo.setText("本机页面没取到，正在用备用解析…");
-                        new Thread(() -> {
-                            try {
-                                DouyinParser.Result pr = DouyinParser.parse(raw);
-                                ui.post(() -> applyResult(pr));
-                            } catch (Exception e) {
-                                ui.post(() -> tvParseInfo.setText(
-                                        err == null ? "解析失败：没拿到播放地址" : err));
-                            }
-                        }).start();
-                    }
+            if (id.isEmpty()) {
+                ui.post(() -> tvParseInfo.setText(
+                        "解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来"));
+                return;
+            }
+            if (!link.isEmpty() && etLink != null && !raw.equals(link)) {
+                ui.post(() -> etLink.setText(link));
+            }
+            // 先服务端多线路竞速（第三方接口 + 官方接口）
+            try {
+                DouyinParser.Result pr = DouyinParser.parse(raw);
+                ui.post(() -> applyResult(pr));
+            } catch (Exception e) {
+                // 服务端都没取到，最后再用本机 WebView 打开页面
+                ui.post(() -> {
+                    tvParseInfo.setText("服务端没取到，正在本机打开页面…");
+                    DouyinWeb.resolve(this, id, (r, err) -> {
+                        if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
+                            applyResult(r);
+                        } else {
+                            tvParseInfo.setText(err == null ? "解析失败：没拿到播放地址" : err);
+                        }
+                    });
                 });
-            });
+            }
         }).start();
     }
 
