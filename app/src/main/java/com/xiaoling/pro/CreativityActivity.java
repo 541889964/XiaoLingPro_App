@@ -52,6 +52,8 @@ public class CreativityActivity extends AppCompatActivity {
 
     private TextView nowLine;
     private BackdropVideo backdrop;
+    private boolean busy = false;
+    private final java.util.Map<String, TextView> subs = new java.util.HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -181,7 +183,13 @@ public class CreativityActivity extends AppCompatActivity {
         ss.setTextColor(Icons.DIM);
         texts.addView(tt);
         texts.addView(ss);
-        box.addView(texts);
+        box.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        subs.put(t, ss);
+
+        ImageView arrow = new ImageView(this);
+        Icons.set(arrow, "next", 0x55F7F0EB);
+        box.addView(arrow, new LinearLayout.LayoutParams(Icons.dp(this, 18), Icons.dp(this, 18)));
 
         Icons.press(box);
         box.setOnClickListener(click);
@@ -198,61 +206,71 @@ public class CreativityActivity extends AppCompatActivity {
         String s = "正在播放：" + (name.isEmpty() ? "—" : name
                 + (singer == null || singer.isEmpty() ? "" : " · " + singer));
         nowLine.setText(s);
+        TextView p1 = subs.get("歌词海报");
+        if (p1 != null) p1.setText(name.isEmpty() ? "把当前几句歌词做成卡片" : "用《" + name + "》做一张");
+        TextView p2 = subs.get("歌词长图");
+        if (p2 != null) p2.setText(name.isEmpty() ? "整段歌词铺成一张竖图" : "把《" + name + "》整首铺成竖图");
+        TextView p3 = subs.get("歌手电台");
+        if (p3 != null && singer != null && !singer.trim().isEmpty() && !"未知".equals(singer)) {
+            p3.setText("一键听 " + singer + " 更多歌");
+        }
     }
 
     // ==================== 1. 歌词海报 ====================
+    private List<String> lyricLines(MusicMeta.Info info) {
+        List<String> out = new ArrayList<>();
+        if (info != null && info.lyric != null) {
+            for (String[] l : info.lyric) {
+                if (l != null && l.length > 1 && l[1] != null && !l[1].trim().isEmpty()) {
+                    out.add(l[1].trim());
+                }
+            }
+        }
+        return out;
+    }
+
     private void makeLyricPoster() {
         if (rid == null || rid.isEmpty()) {
             toast("先去首页播放一首歌，再回来做海报");
             return;
         }
-        toast("正在生成…");
+        if (!takeBusy()) return;
+        toast("正在取歌词…");
         MusicMeta.load(rid, name, singer, info -> {
-            List<String> lines = new ArrayList<>();
-            if (info != null && info.lyric != null) {
-                for (String[] l : info.lyric) {
-                    if (l != null && l.length > 1 && l[1] != null && !l[1].trim().isEmpty()) {
-                        lines.add(l[1].trim());
-                    }
-                }
-            }
+            final List<String> lines = lyricLines(info);
             if (lines.isEmpty()) {
+                busy = false;
                 toast("这首歌还没拿到歌词，换一首试试");
                 return;
             }
-            int from = Math.max(0, lines.size() / 2 - 2);
-            List<String> pick = new ArrayList<>();
-            for (int i = from; i < Math.min(lines.size(), from + 4); i++) pick.add(lines.get(i));
-
-            Bitmap bmp = Poster.lyricCard(name, singer, pick);
-            if (bmp == null) {
-                toast("生成失败");
-                return;
-            }
-            if (Poster.save(this, bmp, "lyric_" + System.currentTimeMillis() + ".png") != null) {
-                toast("已存到相册 · XiaoLingPro");
-            } else {
-                toast("保存失败，检查相册权限");
-            }
+            new Thread(() -> {
+                int from = Math.max(0, lines.size() / 2 - 2);
+                List<String> pick = new ArrayList<>();
+                for (int i = from; i < Math.min(lines.size(), from + 4); i++) pick.add(lines.get(i));
+                Bitmap bmp = Poster.lyricCard(name, singer, pick);
+                runOnUiThread(() -> {
+                    busy = false;
+                    saveBitmap(bmp, "歌词海报");
+                });
+            }).start();
         });
     }
 
     // ==================== 2. 听歌报告 ====================
     private void makeReport() {
-        List<String[]> his = MusicStore.history(this);
-        List<String[]> fav = MusicStore.favorites(this);
-        String date = new SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(new Date());
-        String top = his.isEmpty() ? "" : (his.get(0).length > 2 ? his.get(0)[2] : "");
-        Bitmap bmp = Poster.reportCard(date, his.size(), fav.size(), top, his);
-        if (bmp == null) {
-            toast("生成失败");
-            return;
-        }
-        if (Poster.save(this, bmp, "report_" + System.currentTimeMillis() + ".png") != null) {
-            toast("已存到相册 · XiaoLingPro");
-        } else {
-            toast("保存失败，检查相册权限");
-        }
+        if (!takeBusy()) return;
+        final List<String[]> his = MusicStore.history(this);
+        final List<String[]> fav = MusicStore.favorites(this);
+        final String date = new SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(new Date());
+        final String top = his.isEmpty() ? "" : (his.get(0).length > 2 ? his.get(0)[2] : "");
+        toast("正在整理听歌报告…");
+        new Thread(() -> {
+            Bitmap bmp = Poster.reportCard(date, his.size(), fav.size(), top, his);
+            runOnUiThread(() -> {
+                busy = false;
+                saveBitmap(bmp, "听歌报告");
+            });
+        }).start();
     }
 
     // ==================== 歌词长图 ====================
@@ -261,32 +279,33 @@ public class CreativityActivity extends AppCompatActivity {
             toast("先去首页播放一首歌");
             return;
         }
-        toast("正在生成长图…");
+        if (!takeBusy()) return;
+        toast("正在取歌词…");
         MusicMeta.load(rid, name, singer, info -> {
-            List<String> lines = new ArrayList<>();
-            if (info != null && info.lyric != null) {
-                for (String[] l : info.lyric) {
-                    if (l != null && l.length > 1 && l[1] != null && !l[1].trim().isEmpty()) {
-                        lines.add(l[1].trim());
-                    }
-                }
-            }
+            final List<String> lines = lyricLines(info);
             if (lines.isEmpty()) {
+                busy = false;
                 toast("这首歌还没歌词");
                 return;
             }
-            Bitmap bmp = Poster.lyricLong(name, singer, lines);
-            save(bmp, "lyric_long_");
+            new Thread(() -> {
+                Bitmap bmp = Poster.lyricLong(name, singer, lines);
+                runOnUiThread(() -> {
+                    busy = false;
+                    saveBitmap(bmp, "歌词长图");
+                });
+            }).start();
         });
     }
 
     // ==================== 封面墙 ====================
     private void makeCoverWall() {
-        List<String[]> fav = MusicStore.favorites(this);
+        final List<String[]> fav = MusicStore.favorites(this);
         if (fav.isEmpty()) {
             toast("先收藏几首歌再来拼墙");
             return;
         }
+        if (!takeBusy()) return;
         toast("正在拼封面墙…");
         new Thread(() -> {
             final List<Bitmap> covers = new ArrayList<>();
@@ -294,9 +313,10 @@ public class CreativityActivity extends AppCompatActivity {
             for (int i = 0; i < limit; i++) {
                 String[] song = fav.get(i);
                 Bitmap bmp = null;
-                MusicMeta.Info info = MusicMeta.cached(song[0]);
-                String url = info != null ? info.cover : MusicApi.cover(song[0]);
                 try {
+                    MusicMeta.Info info = MusicMeta.cached(song[0]);
+                    String url = info != null && info.cover != null && !info.cover.isEmpty()
+                            ? info.cover : MusicApi.cover(song[0]);
                     if (url != null && !url.isEmpty()) {
                         bmp = com.bumptech.glide.Glide.with(getApplicationContext())
                                 .asBitmap().load(url).override(360, 360).submit().get();
@@ -306,17 +326,21 @@ public class CreativityActivity extends AppCompatActivity {
                 covers.add(bmp);
             }
             final Bitmap card = Poster.coverWall(covers);
-            runOnUiThread(() -> save(card, "cover_wall_"));
+            runOnUiThread(() -> {
+                busy = false;
+                saveBitmap(card, "封面墙");
+            });
         }).start();
     }
 
     // ==================== 歌手画像 ====================
     private void makeSingerChart() {
-        List<String[]> his = MusicStore.history(this);
+        final List<String[]> his = MusicStore.history(this);
         if (his.isEmpty()) {
             toast("还没有播放记录");
             return;
         }
+        if (!takeBusy()) return;
         java.util.LinkedHashMap<String, Integer> map = new java.util.LinkedHashMap<>();
         for (String[] s : his) {
             String who = s.length > 2 ? s[2] : "";
@@ -324,23 +348,37 @@ public class CreativityActivity extends AppCompatActivity {
             Integer c = map.get(who);
             map.put(who, c == null ? 1 : c + 1);
         }
-        List<java.util.Map.Entry<String, Integer>> list =
-                new ArrayList<>(map.entrySet());
-        list.sort((a, b) -> b.getValue() - a.getValue());
-        String[][] rows = new String[list.size()][2];
+        List<java.util.Map.Entry<String, Integer>> list = new ArrayList<>(map.entrySet());
+        list.sort((x, y) -> y.getValue() - x.getValue());
+        final String[][] rows = new String[list.size()][2];
         for (int i = 0; i < list.size(); i++) {
             rows[i][0] = list.get(i).getKey();
             rows[i][1] = String.valueOf(list.get(i).getValue());
         }
-        save(Poster.singerChart(rows), "singer_");
+        toast("正在画歌手画像…");
+        new Thread(() -> {
+            Bitmap bmp = Poster.singerChart(rows);
+            runOnUiThread(() -> {
+                busy = false;
+                saveBitmap(bmp, "歌手画像");
+            });
+        }).start();
     }
 
     // ==================== 听歌成就 ====================
     private void makeAchievement() {
-        List<String[]> his = MusicStore.history(this);
-        List<String[]> fav = MusicStore.favorites(this);
-        List<String> kw = MusicStore.keywords(this);
-        save(Poster.achievement(his.size(), fav.size(), kw.size()), "achievement_");
+        if (!takeBusy()) return;
+        final int h = MusicStore.history(this).size();
+        final int f = MusicStore.favorites(this).size();
+        final int k = MusicStore.keywords(this).size();
+        toast("正在生成成就卡…");
+        new Thread(() -> {
+            Bitmap bmp = Poster.achievement(h, f, k);
+            runOnUiThread(() -> {
+                busy = false;
+                saveBitmap(bmp, "听歌成就");
+            });
+        }).start();
     }
 
     // ==================== 导出歌单 ====================
@@ -353,21 +391,34 @@ public class CreativityActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder("#EXTM3U\n");
         int n = 0;
         for (String[] s : fav) {
-            sb.append("#EXTINF:-1,").append(s[2]).append(" - ").append(s[1]).append("\n");
+            String who = s.length > 2 && s[2] != null ? s[2] : "";
+            String song = s.length > 1 && s[1] != null ? s[1] : "";
+            sb.append("#EXTINF:-1,").append(who).append(" - ").append(song).append("\n");
             sb.append("xiaoling://song/").append(s[0]).append("\n");
             n++;
         }
-        DownloadUtil.saveText(this, "收藏歌单.m3u8", sb.toString());
-        toast("已导出 " + n + " 首到 下载/XiaoLingPro");
+        final int total = n;
+        DownloadUtil.saveText(this, "收藏歌单.m3u8", sb.toString(),
+                file -> toast("已导出 " + total + " 首 · 下载/XiaoLingPro"),
+                err -> toast("导出失败：" + err));
     }
 
-    private void save(Bitmap bmp, String prefix) {
+    private boolean takeBusy() {
+        if (busy) {
+            toast("上一个还在生成，稍等一下");
+            return false;
+        }
+        busy = true;
+        return true;
+    }
+
+    private void saveBitmap(Bitmap bmp, String label) {
         if (bmp == null) {
-            toast("生成失败");
+            toast(label + "生成失败，换一首试试");
             return;
         }
-        if (Poster.save(this, bmp, prefix + System.currentTimeMillis() + ".png") != null) {
-            toast("已存到相册 · XiaoLingPro");
+        if (Poster.save(this, bmp, label + "_" + System.currentTimeMillis() + ".png") != null) {
+            toast(label + "已存到相册 · XiaoLingPro");
         } else {
             toast("保存失败，检查相册权限");
         }

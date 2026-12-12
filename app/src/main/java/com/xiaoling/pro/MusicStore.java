@@ -23,10 +23,13 @@ public class MusicStore {
         List<String[]> out = new ArrayList<>();
         String raw = sp(c).getString(key, "");
         if (raw == null || raw.isEmpty()) return out;
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (String line : raw.split("\n")) {
             if (line.isEmpty()) continue;
             String[] p = line.split(SEP, -1);
-            if (p.length >= 3) out.add(new String[]{p[0], p[1], p[2]});
+            if (p.length < 3 || p[0].isEmpty()) continue;
+            if (!seen.add(p[0])) continue;   // 旧版本可能写进重复项，读的时候顺手去重
+            out.add(new String[]{p[0], p[1], p[2]});
         }
         return out;
     }
@@ -52,20 +55,23 @@ public class MusicStore {
     }
 
     public static boolean isFavorite(Context c, String rid) {
-        for (String[] s : favorites(c)) if (s[0].equals(rid)) return true;
+        if (rid == null) return false;
+        for (String[] s : favorites(c)) if (rid.equals(s[0])) return true;
         return false;
     }
 
     public static boolean toggleFavorite(Context c, String rid, String name, String singer) {
+        if (rid == null || rid.isEmpty()) return false;
         List<String[]> list = favorites(c);
-        for (String[] s : list) {
-            if (s[0].equals(rid)) {
-                list.remove(s);
+        // 边遍历边 remove 会踩迭代器，这里改成按下标删
+        for (int i = 0; i < list.size(); i++) {
+            if (rid.equals(list.get(i)[0])) {
+                list.remove(i);
                 write(c, "fav", list);
                 return false;
             }
         }
-        list.add(0, new String[]{rid, name, singer});
+        list.add(0, new String[]{rid, name == null ? "" : name, singer == null ? "" : singer});
         write(c, "fav", list);
         return true;
     }
@@ -76,14 +82,15 @@ public class MusicStore {
     }
 
     public static void addHistory(Context c, String rid, String name, String singer) {
+        if (rid == null || rid.isEmpty()) return;
         List<String[]> list = history(c);
-        for (String[] s : list) {
-            if (s[0].equals(rid)) {
-                list.remove(s);
+        for (int i = 0; i < list.size(); i++) {
+            if (rid.equals(list.get(i)[0])) {
+                list.remove(i);
                 break;
             }
         }
-        list.add(0, new String[]{rid, name, singer});
+        list.add(0, new String[]{rid, name == null ? "" : name, singer == null ? "" : singer});
         while (list.size() > 50) list.remove(list.size() - 1);
         write(c, "history", list);
     }

@@ -58,6 +58,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private String currentRid = "";
     private String currentName = "";
     private String currentSinger = "";
+    private String bgUri = "";
     private long sleepAt = 0;
 
     private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
@@ -157,10 +158,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
             tvSpeed.setText(formatSpeed(s));
         });
 
-        tvSleep.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
-                .setTitle("定时关闭")
-                .setItems(new String[]{"关闭定时", "15 分钟", "30 分钟", "60 分钟"}, (d, which) -> {
-                    int minutes = which == 1 ? 15 : (which == 2 ? 30 : (which == 3 ? 60 : 0));
+        tvSleep.setOnClickListener(v -> Sheet.show(this, "定时关闭",
+                new String[]{"timer", "timer", "clock", "close"},
+                new String[]{"15 分钟后暂停", "30 分钟后暂停", "60 分钟后暂停", "关闭定时"},
+                which -> {
+                    int minutes = which == 0 ? 15 : (which == 1 ? 30 : (which == 2 ? 60 : 0));
                     Intent i = new Intent(this, MusicService.class);
                     i.setAction("SLEEP");
                     i.putExtra("minutes", minutes);
@@ -169,8 +171,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     updateSleepText();
                     Toast.makeText(this, minutes == 0 ? "已取消定时" : minutes + " 分钟后暂停",
                             Toast.LENGTH_SHORT).show();
-                })
-                .show());
+                }));
 
         btnFav.setOnClickListener(v -> {
             if (currentRid.isEmpty()) return;
@@ -274,14 +275,15 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(top, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        // 4) 全屏歌词：Folia 就是让歌词当主角，右侧不再放专辑图
+        // 4) Folia 3D 歌词舞台：歌词悬在空间里，当前句压在最前
         foliaLyric = new LyricView(this);
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(420), Gravity.CENTER);
-        llp.leftMargin = dp(26);
-        llp.rightMargin = dp(26);
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        llp.topMargin = dp(92);
+        llp.bottomMargin = dp(192);
         folia.addView(foliaLyric, llp);
-        foliaLyric.setDisplayScale(1.62f);
+        foliaLyric.setStage3d(true);
+        foliaLyric.setDisplayScale(1.18f);
         foliaLyric.setOnSeekListener(this::seekTo);
         foliaLyric.setOnOffsetListener(this::showOffsetDialog);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
@@ -486,6 +488,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
             foliaVideo.setVisibility(View.GONE);
             return;
         }
+        if (u.equals(bgUri) && bgPlayer != null) {
+            foliaVideo.setVisibility(View.VISIBLE);
+            bgPlayer.setPlayWhenReady(true);
+            return;
+        }
+        bgUri = u;
         foliaVideo.setVisibility(View.VISIBLE);
         try {
             if (bgPlayer == null) {
@@ -571,20 +579,20 @@ public class MusicPlayerActivity extends AppCompatActivity {
     // ==================== 下载 ====================
 
     private void showDownloadSheet() {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("下载")
-                .setItems(new String[]{"下载这首歌（音频）", "下载歌词（.lrc）", "换视频底色", "移除视频底色"},
-                        (d, which) -> {
-                            if (which == 0) downloadSong();
-                            else if (which == 1) downloadLrc();
-                            else if (which == 2) pickVideo();
-                            else {
-                                prefs().edit().remove("folia_video").apply();
-                                applyBgVideo();
-                                Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
-                            }
-                        })
-                .show();
+        Sheet.show(this, "下载与底色",
+                new String[]{"download", "edit", "video", "close"},
+                new String[]{"下载这首歌（音频）", "下载歌词 .lrc", "换一段底色视频", "移除底色视频"},
+                which -> {
+                    if (which == 0) downloadSong();
+                    else if (which == 1) downloadLrc();
+                    else if (which == 2) pickVideo();
+                    else {
+                        prefs().edit().remove("folia_video").apply();
+                        bgUri = "";
+                        applyBgVideo();
+                        Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
+                    }
+                });
     }
 
     private void downloadSong() {
@@ -862,11 +870,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
     /** 长按歌词：校时 + 字号 */
     private void showOffsetDialog(int currentOffset) {
         final String rid = boundRid;
-        String[] items = {"复制这句歌词", "分享这句歌词", "歌词快了，往后挪 0.5 秒",
-                "歌词慢了，往前挪 0.5 秒", "恢复同步", "字号变大", "字号变小"};
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("歌词微调")
-                .setItems(items, (d, which) -> {
+        Sheet.show(this, "歌词 · " + (currentOffset == 0 ? "已同步" : (currentOffset > 0 ? "+" : "") + currentOffset + "ms"),
+                new String[]{"link", "share", "next", "prev", "loop", "plus", "minus"},
+                new String[]{"复制这句歌词", "分享这句歌词", "歌词快了，往后 0.5 秒",
+                        "歌词慢了，往前 0.5 秒", "恢复同步", "字号变大", "字号变小"},
+                which -> {
                     if (which == 0) {
                         String line = lyricView.currentText();
                         if (line.isEmpty()) {
@@ -884,7 +892,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         if (line.isEmpty()) return;
                         Intent share = new Intent(Intent.ACTION_SEND);
                         share.setType("text/plain");
-                        share.putExtra(Intent.EXTRA_TEXT, line + "\n—— " + currentName + "《" + currentName + "》");
+                        share.putExtra(Intent.EXTRA_TEXT, line + "\n—— " + currentSinger + "《" + currentName + "》");
                         startActivity(Intent.createChooser(share, "分享歌词"));
                         return;
                     }
@@ -893,22 +901,22 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     else if (which == 3) off -= 500;
                     else if (which == 4) off = 0;
                     else if (which == 5) {
-                        lyricView.setScale(lyricView.getScale() + 0.1f);
+                        float sc = Math.min(2.0f, lyricView.getScale() + 0.1f);
+                        lyricView.setScale(sc);
+                        if (foliaLyric != null) foliaLyric.setScale(sc);
                         return;
                     } else {
-                        lyricView.setScale(lyricView.getScale() - 0.1f);
+                        float sc = Math.max(0.8f, lyricView.getScale() - 0.1f);
+                        lyricView.setScale(sc);
+                        if (foliaLyric != null) foliaLyric.setScale(sc);
                         return;
                     }
                     lyricView.setOffset(off);
+                    if (foliaLyric != null) foliaLyric.setOffset(off);
                     saveOffset(rid, off);
                     Toast.makeText(this, off == 0 ? "已恢复同步" : "歌词偏移 " + (off > 0 ? "+" : "") + off + "ms",
                             Toast.LENGTH_SHORT).show();
-                })
-                .show();
-    }
-
-    private int offsetOf(String rid) {
-        return getSharedPreferences("lyric_off", MODE_PRIVATE).getInt(rid, 0);
+                });
     }
 
     private void saveOffset(String rid, int off) {

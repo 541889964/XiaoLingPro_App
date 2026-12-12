@@ -50,6 +50,14 @@ public class LyricView extends View {
     private float textBase = 15f;
     private float scale = 1f;
 
+    /** Folia 3D 歌词舞台：每句按离屏幕中心的距离做 rotateX 透视，前后错落浮起来 */
+    private boolean stage3d = false;
+    private android.graphics.Camera cam;
+    private final android.graphics.Matrix m3 = new android.graphics.Matrix();
+    private final Paint fadePaint = new Paint();
+    private android.graphics.LinearGradient fadeTop;
+    private android.graphics.LinearGradient fadeBottom;
+
     private long basePos = 0;
     private long baseAt = 0;
     private boolean playing = false;
@@ -94,6 +102,9 @@ public class LyricView extends View {
         tagPaint.setTextAlign(Paint.Align.RIGHT);
         tagPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         accentPaint.setColor(0xFFFFB387);
+        cam = new android.graphics.Camera();
+        cam.setLocation(0, 0, -8f * getResources().getDisplayMetrics().density);
+        fadePaint.setAntiAlias(true);
         textBase = 15f * getResources().getDisplayMetrics().scaledDensity;
         try {
             SharedPreferences sp = c.getSharedPreferences("lyric_ui", Context.MODE_PRIVATE);
@@ -169,7 +180,7 @@ public class LyricView extends View {
     }
 
     public void setScale(float s) {
-        scale = Math.max(0.8f, Math.min(1.4f, s));
+        scale = Math.max(0.75f, Math.min(2.2f, s));
         try {
             getContext().getSharedPreferences("lyric_ui", Context.MODE_PRIVATE)
                     .edit().putFloat("scale", scale).apply();
@@ -184,8 +195,18 @@ public class LyricView extends View {
 
     /** 只改当前这个控件的显示字号，不写进设置（Folia 舞台专用） */
     public void setDisplayScale(float s) {
-        scale = Math.max(0.8f, Math.min(1.4f, s));
+        scale = Math.max(0.75f, Math.min(2.2f, s));
         invalidate();
+    }
+
+    /** 打开 Folia 3D 舞台渲染 */
+    public void setStage3d(boolean on) {
+        stage3d = on;
+        invalidate();
+    }
+
+    public boolean isStage3d() {
+        return stage3d;
     }
 
     public void setPosition(long ms, boolean isPlaying) {
@@ -246,11 +267,22 @@ public class LyricView extends View {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        if (h > 0) {
+            fadeTop = new android.graphics.LinearGradient(0, 0, 0, h * 0.20f,
+                    0xB3050404, 0x00050404, android.graphics.Shader.TileMode.CLAMP);
+            fadeBottom = new android.graphics.LinearGradient(0, h * 0.80f, 0, h,
+                    0x00050404, 0xB3050404, android.graphics.Shader.TileMode.CLAMP);
+        }
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         int w = getWidth();
         int h = getHeight();
         if (w == 0 || h == 0) return;
-        lineHeight = h / 5f;
+        lineHeight = h / (stage3d ? 4.2f : 5f);
         float cx = w / 2f;
         float cy = h / 2f;
 
@@ -261,17 +293,28 @@ public class LyricView extends View {
 
         long now = pos();
         int idx = indexAt(now);
-        if (holdIndex < 0) current = idx;
-
         boolean browsing = dragging || SystemClock.uptimeMillis() < holdUntil;
+        // 之前手指一按就把 current 冻住，歌词会整段停在原地不动，现在只在浏览时才停
         float target = Math.max(0, browsing ? (holdIndex < 0 ? idx : holdIndex) : idx);
+        if (!browsing) current = idx;
 
         float delta = target - scroll;
-        if (Math.abs(delta) > 4f) scroll += delta * 0.34f;
+        float k = stage3d ? 0.30f : 0.34f;
+        if (Math.abs(delta) > 0.004f) scroll += delta * k;
         else scroll = target;
+
+        if (stage3d) drawStage3d(canvas, w, h, now, browsing);
+        else drawFlat(canvas, w, h, now, browsing);
 
         drawSourceTag(canvas, w, browsing ? "松手跳到这一行" : source);
 
+        if (playing || Math.abs(target - scroll) > 0.004f) postInvalidateOnAnimation();
+    }
+
+    /** 普通滚动歌词 */
+    private void drawFlat(Canvas canvas, int w, int h, long now, boolean browsing) {
+        float cx = w / 2f;
+        float cy = h / 2f;
         for (int i = 0; i < lines.size(); i++) {
             float d = i - scroll;
             if (Math.abs(d) > 2.7f) continue;
@@ -315,8 +358,89 @@ public class LyricView extends View {
                 canvas.drawRoundRect(accentRect, 2, 2, accentPaint);
             }
         }
+    }
 
-        if (playing || Math.abs(target - scroll) > 0.02f) postInvalidateOnAnimation();
+    /**
+     * Folia 3D 舞台：当前句贴在镜头前，上下相邻句绕着自身那一行做 rotateX，
+     * 越远倾角越大、字号越小、越淡，整列歌词像悬在空间里。
+     */
+    private void drawStage3d(Canvas canvas, int w, int h, long now, boolean browsing) {
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float density = getResources().getDisplayMetrics().density;
+        float maxW = w - Icons.dp(getContext(), 54);
+        float base = textBase * scale;
+
+        for (int i = 0; i < lines.size(); i++) {
+            float d = i - scroll;
+            float ad = Math.abs(d);
+            if (ad > 3.1f) continue;
+            String text = lines.get(i)[1];
+            if (text == null || text.trim().isEmpty()) continue;
+
+            boolean isCur = ad < 0.5f;
+            float depth = Math.min(1f, ad / 3f);
+            float size = base * (isCur ? 1f : (0.90f - 0.13f * depth));
+            if (isCur) size *= 1f + 0.012f * (float) Math.sin(now / 900.0);
+
+            Paint p = isCur ? boldPaint : paint;
+            p.setTextSize(size);
+            if (isCur) {
+                p.setColor(0xFFFFC9A5);
+                p.setAlpha(255);
+                p.setShadowLayer(size * 0.52f, 0, size * 0.05f, 0x88FF8B4D);
+            } else {
+                p.clearShadowLayer();
+                p.setColor(browsing ? 0xFFFFE9DB : 0xFFF7F0EB);
+                p.setAlpha((int) (browsing ? (170 - 90 * depth) : (132 - 84 * depth)));
+            }
+            // 太长就缩到一行放得下，3D 里换行会把相邻两句挤在一起
+            float tw = p.measureText(text);
+            if (tw > maxW && tw > 0) {
+                p.setTextSize(size * maxW / tw);
+            }
+
+            float y = cy + d * lineHeight;
+            float angle = Math.max(-64f, Math.min(64f, -d * 21f));
+
+            m3.reset();
+            cam.save();
+            cam.rotateX(angle);
+            cam.getMatrix(m3);
+            cam.restore();
+            m3.preTranslate(-cx, -y);
+            m3.postTranslate(cx, y);
+
+            int save = canvas.save();
+            canvas.concat(m3);
+            canvas.drawText(text, cx, y + p.getTextSize() * 0.34f, p);
+            canvas.restoreToCount(save);
+
+            if (isCur) {
+                long start = time(i);
+                long end = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                float prog = end > start ? (now - start) / (float) (end - start) : 1f;
+                prog = Math.max(0f, Math.min(1f, prog));
+                float barW = Math.min(w * 0.34f, p.getTextSize() * 7.2f);
+                float left = cx - barW / 2f;
+                float barY = y + p.getTextSize() * 0.34f + p.getTextSize() * 0.52f;
+                accentRect.set(left, barY, left + barW, barY + density * 2f);
+                accentPaint.setAlpha(34);
+                canvas.drawRoundRect(accentRect, density, density, accentPaint);
+                accentRect.set(left, barY, left + barW * prog, barY + density * 2f);
+                accentPaint.setAlpha(210);
+                canvas.drawRoundRect(accentRect, density, density, accentPaint);
+            }
+        }
+
+        // 上下渐隐，让歌词像从暗处浮上来，不会有硬边
+        if (fadeTop != null) {
+            fadePaint.setShader(fadeTop);
+            canvas.drawRect(0, 0, w, h * 0.20f, fadePaint);
+            fadePaint.setShader(fadeBottom);
+            canvas.drawRect(0, h * 0.80f, w, h, fadePaint);
+            fadePaint.setShader(null);
+        }
     }
 
     private void drawHint(Canvas c, float cx, float cy) {

@@ -255,6 +255,9 @@ public class IconDrawable extends Drawable {
                 path.lineTo(19.4f, 6.6f);
                 c.drawPath(path, p);
                 break;
+            case "minus":
+                line(c, 4.8f, 12f, 19.2f, 12f);
+                break;
             case "plus":
                 line(c, 12f, 4.8f, 12f, 19.2f);
                 line(c, 4.8f, 12f, 19.2f, 12f);

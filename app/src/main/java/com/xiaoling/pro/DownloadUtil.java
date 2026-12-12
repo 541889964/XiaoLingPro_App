@@ -46,8 +46,20 @@ public class DownloadUtil {
         }).start();
     }
 
-    /** 把一段文本（歌词 .lrc）写进「下载/XiaoLingPro」，不联网 */
+    /** 把一段文本（歌词 .lrc / 歌单 .m3u8）写进「下载/XiaoLingPro」，不联网 */
     public static void saveText(final Context ctx, final String fileName, final String text) {
+        saveText(ctx, fileName, text, null, null);
+    }
+
+    public static void saveText(final Context ctx, final String fileName, final String text,
+                                final java.util.function.Consumer<String> onDone) {
+        saveText(ctx, fileName, text, onDone, null);
+    }
+
+    public static void saveText(final Context ctx, final String fileName, final String text,
+                                final java.util.function.Consumer<String> onDone,
+                                final java.util.function.Consumer<String> onError) {
+        final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
         new Thread(() -> {
             try {
                 byte[] data = text.getBytes("UTF-8");
@@ -61,25 +73,36 @@ public class DownloadUtil {
                             .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                     if (target == null) throw new Exception("创建文件失败");
                     OutputStream os = ctx.getContentResolver().openOutputStream(target);
+                    if (os == null) throw new Exception("无法写入文件");
                     os.write(data);
                     os.flush();
                     os.close();
                 } else {
                     File dir = new File(Environment.getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
-                    if (!dir.exists()) dir.mkdirs();
+                    if (!dir.exists() && !dir.mkdirs()) throw new Exception("建文件夹失败");
                     FileOutputStream fos = new FileOutputStream(new File(dir, fileName));
                     fos.write(data);
                     fos.flush();
                     fos.close();
                 }
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                        Toast.makeText(ctx, "歌词已保存：下载/XiaoLingPro/" + fileName,
-                                Toast.LENGTH_LONG).show());
+                ui.post(() -> {
+                    if (onDone != null) {
+                        onDone.accept(fileName);
+                    } else {
+                        Toast.makeText(ctx, "已保存：下载/XiaoLingPro/" + fileName,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? "写入失败" : e.getMessage();
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                        Toast.makeText(ctx, "歌词保存失败：" + msg, Toast.LENGTH_SHORT).show());
+                ui.post(() -> {
+                    if (onError != null) {
+                        onError.accept(msg);
+                    } else {
+                        Toast.makeText(ctx, "保存失败：" + msg, Toast.LENGTH_SHORT).show();
+                    }
+                });
             }
         }).start();
     }

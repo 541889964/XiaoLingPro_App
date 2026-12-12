@@ -783,19 +783,20 @@ public class MainActivity extends AppCompatActivity {
                     playFrom(one, 0);
                 });
                 row.setOnLongClickListener(v -> {
-                    new android.app.AlertDialog.Builder(MainActivity.this)
-                            .setTitle(h[1])
-                            .setItems(new String[]{"从最近播放移除", "收藏这首歌"}, (d, which) -> {
+                    Sheet.show(MainActivity.this, h[1] + " · " + h[2],
+                            new String[]{"heart", "trash"},
+                            new String[]{"收藏这首歌", "从最近播放移除"},
+                            which -> {
                                 if (which == 0) {
+                                    boolean added = MusicStore.toggleFavorite(
+                                            MainActivity.this, h[0], h[1], h[2]);
+                                    toast(added ? "已收藏" : "已取消收藏");
+                                } else {
                                     MusicStore.removeHistory(MainActivity.this, h[0]);
                                     toast("已移除");
-                                } else {
-                                    MusicStore.toggleFavorite(MainActivity.this, h[0], h[1], h[2]);
-                                    toast("已收藏");
                                 }
                                 buildMe();
-                            })
-                            .show();
+                            });
                     return true;
                 });
                 hist.addView(row);
