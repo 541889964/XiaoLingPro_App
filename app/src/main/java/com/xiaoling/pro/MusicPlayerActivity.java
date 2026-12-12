@@ -290,7 +290,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         llp.topMargin = -dp(20);
         folia.addView(foliaLyric, llp);
         foliaLyric.setRotationY(-16f);
-        foliaLyric.setRotationZ(-2f);
+        foliaLyric.setRotation(-2f);
         foliaLyric.setCameraDistance(13000f * density);
         foliaLyric.setOnSeekListener(this::seekTo);
         foliaLyric.setOnOffsetListener(this::showOffsetDialog);
@@ -426,6 +426,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
                             }
                         })
                 .show();
+    }
+
+    private void setFolia(boolean on) {
+        setFolia(on, true);
     }
 
     private void setFolia(boolean on, boolean animate) {
