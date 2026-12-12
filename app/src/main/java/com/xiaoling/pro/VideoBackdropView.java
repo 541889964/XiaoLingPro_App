@@ -25,6 +25,8 @@ public class VideoBackdropView extends FrameLayout {
     private Uri uri;
     private boolean paused;
     private int videoW = 0, videoH = 0;
+    /** true = 完整显示（留边，不裁切）；false = 铺满裁切 */
+    private boolean contain = true;
 
     public VideoBackdropView(Context c) {
         this(c, null);
@@ -101,12 +103,23 @@ public class VideoBackdropView extends FrameLayout {
         if (player != null) player.setPlayWhenReady(false);
     }
 
-    /** 按 ZOOM 铺满：视频比例和屏幕不一致时裁掉多余部分，不变形 */
+    /** 设为 false 才会铺满裁切；默认完整显示，避免用户视频被切掉两边 */
+    public void setContain(boolean contain) {
+        this.contain = contain;
+        applyCrop();
+    }
+
+    /**
+     * 默认 contain：整段视频完整放进这块区域，比例不同时上下或左右留边，绝不裁掉画面。
+     * 之前用 Math.max 做 ZOOM 铺满，竖屏手机放的横屏视频会被切掉大半，就是「显示不全」的原因。
+     */
     private void applyCrop() {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0 || videoW <= 0 || videoH <= 0) return;
-        float scale = Math.max(w / (float) videoW, h / (float) videoH);
+        float scale = contain
+                ? Math.min(w / (float) videoW, h / (float) videoH)
+                : Math.max(w / (float) videoW, h / (float) videoH);
         Matrix m = new Matrix();
         m.setScale(scale, scale, w / 2f, h / 2f);
         texture.setTransform(m);

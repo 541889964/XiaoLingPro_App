@@ -43,6 +43,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private FrameLayout normalCoverFrame;
     private ImageView foliaPlay;
     private FoliaStageView foliaLyric;
+    private ImageView foliaToggle;
     private ImageView foliaCover;
     private ImageView foliaThumb;
     private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
@@ -299,8 +300,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setPadding(dp(16), 0, dp(16), dp(26));
 
-        ImageView leftDot = iconButton("list", 0xE6FFFFFF);
-        leftDot.setOnClickListener(v -> showFoliaMenu());
+        // 左边这颗是播放/暂停：Folia 页面原来没有播控，只能靠点歌词切歌，这是“播放不理想”的根子
+        foliaToggle = iconButton(playingNow ? "pause" : "play", 0xE6FFFFFF);
+        ImageView leftDot = foliaToggle;
+        leftDot.setOnClickListener(v -> send("TOGGLE"));
         LinearLayout.LayoutParams ldot = new LinearLayout.LayoutParams(dp(46), dp(46));
         ldot.bottomMargin = dp(10);
         bottom.addView(leftDot, ldot);
@@ -373,8 +376,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
         line.addView(pill, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageView rightDot = iconButton("settings", 0xE6FFFFFF);
-        rightDot.setOnClickListener(v -> showDownloadSheet());
+        ImageView rightDot = iconButton("list", 0xE6FFFFFF);
+        rightDot.setOnClickListener(v -> showFoliaMenu());
         LinearLayout.LayoutParams rdot = new LinearLayout.LayoutParams(dp(46), dp(46));
         rdot.leftMargin = dp(10);
         line.addView(rightDot, rdot);
@@ -706,7 +709,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
             foliaSeek.setProgress((int) target);
             foliaPos.setText(fmt(target));
         }
-        if (foliaLyric != null) foliaLyric.setPosition(target, true);
+        if (foliaLyric != null) foliaLyric.resetPosition(target, true);
         Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
     }
 
@@ -1042,6 +1045,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
                     if (foliaSinger != null) foliaSinger.setText(currentSinger);
                     if (foliaPlay != null) Icons.set(foliaPlay, playing ? "pause" : "play", 0xFF5A2A34);
+                    if (foliaToggle != null) Icons.set(foliaToggle, playing ? "pause" : "play", 0xE6FFFFFF);
                     if (foliaSeek != null) {
                         foliaSeek.setMax((int) Math.max(dur, 1));
                         foliaSeek.setProgress((int) pos);

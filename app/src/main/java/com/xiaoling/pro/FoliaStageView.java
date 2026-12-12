@@ -1,15 +1,14 @@
 package com.xiaoling.pro;
 
 import android.content.Context;
-import android.graphics.BlurMaskFilter;
 import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -18,13 +17,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Folia 的歌词舞台。
+ * Folia 歌词舞台（第二版，重写）。
  *
- * 真正的 Folia 不是“一句一行往下滚”，它的当前句是拆成一个个字悬在空间里的：
- * 每个字有自己的字号、上下偏移、倾角和景深，唱到哪个字哪个字亮起来，
- * 上一句和下一句缩小、虚化退到后面，整屏只有这一句是主角。
+ * 和上一版的区别：上一版是「按比例取整 -> 整字跳变」，字是硬切亮的，位置也只在一句换一句时才变；
+ * 这一版按每个字的真实时间片做插值，字可以「唱到一半」，亮的部分从左往右长出来，
+ * 并且整句有轻微的透视和呼吸，暂停时也不会僵住。
+ *
+ * 排版规则（对齐官方浮名那一套）：
+ * 每个字有自己的字号（0.80~1.25 倍）、基线偏移、倾角和景深；
+ * 一句太长时在最优断点拆成两行，两行之间水平错开；上一句、下一句缩小后退。
  */
 public class FoliaStageView extends View {
+
+    private static final int STATE_LOADING = 0;
+    private static final int STATE_READY = 1;
+    private static final int STATE_EMPTY = 2;
 
     private final List<String[]> lines = new ArrayList<>();
 
@@ -35,24 +42,34 @@ public class FoliaStageView extends View {
     private float scaleMul = 1f;
     private int accent = 0xFFFFC9A5;
 
-    /** 0 = 正在取歌词，1 = 有歌词，2 = 取不到 */
-    private int state = 0;
+    private int state = STATE_LOADING;
     private String source = "";
 
-    private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint deco = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Camera cam = new Camera();
-    private final Matrix mat = new Matrix();
+    private final Camera camera = new Camera();
+    private final Matrix matrix = new Matrix();
+
+    private Layout cached;
+    private int cachedLine = -1;
+    private int cachedWidth = 0;
+    private float cachedBase = 0;
 
     private Runnable onRetry;
     private Runnable onTap;
 
     public FoliaStageView(Context c) {
         super(c);
-        tp.setTextAlign(Paint.Align.CENTER);
-        tp.setTypeface(android.graphics.Typeface.create(
-                "sans-serif-medium", android.graphics.Typeface.NORMAL));
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        paint.setSubpixelText(true);
+        glowPaint.setTextAlign(Paint.Align.LEFT);
+        glowPaint.setTypeface(paint.getTypeface());
+        glowPaint.setSubpixelText(true);
     }
+
+    // ---------------- 对外接口（保持和上一版一致） ----------------
 
     public void setOnRetryListener(Runnable r) {
         onRetry = r;
@@ -63,24 +80,27 @@ public class FoliaStageView extends View {
     }
 
     public void setAccent(int color) {
-        this.accent = color;
+        accent = color;
         invalidate();
     }
 
     public void setScale(float s) {
         scaleMul = Math.max(0.7f, Math.min(1.6f, s));
+        cached = null;
         invalidate();
     }
 
     public void clear() {
         lines.clear();
-        state = 0;
+        state = STATE_LOADING;
+        cached = null;
         invalidate();
     }
 
     public void setEmpty() {
         lines.clear();
-        state = 2;
+        state = STATE_EMPTY;
+        cached = null;
         invalidate();
     }
 
@@ -94,7 +114,8 @@ public class FoliaStageView extends View {
             }
         }
         source = from == null ? "" : from;
-        state = lines.isEmpty() ? 2 : 1;
+        state = lines.isEmpty() ? STATE_EMPTY : STATE_READY;
+        cached = null;
         invalidate();
     }
 
@@ -104,11 +125,27 @@ public class FoliaStageView extends View {
     }
 
     public void setPosition(long ms, boolean isPlaying) {
+        // 服务端每 500ms 才推一次状态，直接用它会把已经插值走到的进度拽回去，
+        // 表现就是歌词一顿一顿往回跳。这里做单调钳制：小幅回退不认，只接受前进或大跳。
+        long predicted = now();
+        if (playing && isPlaying && ms < predicted && predicted - ms < 1500) {
+            ms = predicted;
+        }
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
         playing = isPlaying;
         invalidate();
     }
+
+    /** 拖动进度条后用这个：无条件接受，不做单调钳制 */
+    public void resetPosition(long ms, boolean isPlaying) {
+        basePos = ms;
+        baseAt = SystemClock.uptimeMillis();
+        playing = isPlaying;
+        invalidate();
+    }
+
+    // ---------------- 时间 ----------------
 
     private long now() {
         long p = basePos;
@@ -133,102 +170,214 @@ public class FoliaStageView extends View {
         return idx;
     }
 
+    // ---------------- 绘制 ----------------
+
     @Override
     protected void onDraw(Canvas c) {
         int w = getWidth();
         int h = getHeight();
-        if (w == 0 || h == 0) return;
+        if (w <= 0 || h <= 0) return;
 
-        if (state != 1) {
+        if (state != STATE_READY) {
             drawHint(c, w, h);
             return;
         }
 
-        long now = now();
-        int idx = indexAt(now);
+        long t = now();
+        int idx = indexAt(t);
         if (idx < 0) idx = 0;
 
+        float base = Math.min(w * 0.118f, h * 0.078f) * scaleMul;
         float cx = w / 2f;
-        float cy = h / 2f;
-        float base = Math.min(w * 0.108f, h * 0.072f) * scaleMul;
+        float cy = h * 0.47f;
+        float breath = 1f + 0.006f * (float) Math.sin(t / 1400.0);
+
+        long start = time(idx);
+        long end = idx + 1 < lines.size() ? time(idx + 1) : start + 4800;
+        if (end <= start) end = start + 3200;
+        float prog = clamp((t - start) / (float) (end - start), 0f, 1f);
+
+        int rise = (int) (prog * base * 0.34f);
 
         drawAmbient(c, cx, cy, w, base);
 
-        if (idx > 0) drawPast(c, lines.get(idx - 1)[1], cx, cy - base * 2.45f, base * 0.30f, 62);
+        if (idx > 0) {
+            drawNeighbor(c, lines.get(idx - 1)[1], cx, cy - base * 2.30f - rise * 0.6f,
+                    base * 0.30f, 58, 1f - prog * 0.25f);
+        }
         if (idx + 1 < lines.size()) {
-            drawPast(c, lines.get(idx + 1)[1], cx, cy + base * 2.40f, base * 0.32f, 88);
+            drawNeighbor(c, lines.get(idx + 1)[1], cx, cy + base * 2.20f - rise * 0.4f,
+                    base * 0.31f, 74, 0.72f + prog * 0.28f);
         }
 
-        long start = time(idx);
-        long end = idx + 1 < lines.size() ? time(idx + 1) : start + 4200;
-        if (end <= start) end = start + 3200;
-        float prog = Math.max(0f, Math.min(1f, (now - start) / (float) (end - start)));
+        Layout lay = layoutFor(idx, base, w);
+        if (lay != null) {
+            if (t - start < 320) {
+                c.save();
+                c.scale(breath, breath, cx, cy);
+                drawLine(c, lay, t, start, end, base, true);
+                c.restore();
+            } else {
+                c.save();
+                c.scale(breath, breath, cx, cy);
+                drawLine(c, lay, t, start, end, base, false);
+                c.restore();
+            }
+        }
 
-        drawStage(c, lines.get(idx)[1], cx, cy, base, prog, idx);
-
-        if (playing) postInvalidateOnAnimation();
+        if (playing || hasLiveChar(t, start, end)) {
+            postInvalidateOnAnimation();
+        }
     }
 
-    /** 舞台底的氛围光：颜色跟着封面走，不是死黑 */
     private void drawAmbient(Canvas c, float cx, float cy, int w, float base) {
-        int glow = (accent & 0x00FFFFFF) | 0x26000000;
-        deco.setShader(new RadialGradient(cx, cy - base * 0.2f, w * 0.72f,
+        int glow = (accent & 0x00FFFFFF) | 0x1E000000;
+        deco.setShader(new RadialGradient(cx, cy - base * 0.1f, w * 0.78f,
                 glow, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cy - base * 0.2f, w * 0.72f, deco);
+        c.drawCircle(cx, cy - base * 0.1f, w * 0.78f, deco);
         deco.setShader(null);
 
-        // 当前句脚下一小片阴影，让字真的“浮”起来
-        deco.setShader(new RadialGradient(cx, cy + base * 0.95f, w * 0.55f,
-                0x33000000, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawOval(cx - w * 0.55f, cy + base * 0.5f, cx + w * 0.55f, cy + base * 1.6f, deco);
+        // 字脚下的落影，让字真的浮在画面上
+        deco.setShader(new RadialGradient(cx, cy + base * 1.55f, w * 0.62f,
+                0x3A000000, 0x00000000, Shader.TileMode.CLAMP));
+        c.drawOval(cx - w * 0.6f, cy + base * 0.95f, cx + w * 0.6f, cy + base * 2.15f, deco);
         deco.setShader(null);
     }
 
-    /** 已唱过 / 还没唱的句子：小、淡、虚化 */
-    private void drawPast(Canvas c, String text, float cx, float y, float size, int alpha) {
-        if (text == null) return;
-        tp.setShadowLayer(0, 0, 0, 0);
-        tp.setMaskFilter(null);
-        tp.setTextSize(size);
-        tp.setColor(0xFFFFFFFF);
-        tp.setAlpha(alpha);
-        float tw = tp.measureText(text);
-        float maxW = getWidth() - Icons.dp(getContext(), 56);
-        if (tw > maxW && tw > 0) tp.setTextSize(size * maxW / tw);
-        c.drawText(text, cx, y, tp);
-        tp.setMaskFilter(null);
+    private void drawNeighbor(Canvas c, String text, float cx, float y, float size, int alpha, float scale) {
+        if (text == null || text.trim().isEmpty()) return;
+        paint.setShader(null);
+        paint.setShadowLayer(0, 0, 0, 0);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlpha(alpha);
+        float s = size * Math.max(0.7f, scale);
+        paint.setTextSize(s);
+        float tw = paint.measureText(text);
+        float maxW = getWidth() - Icons.dp(getContext(), 64);
+        if (tw > maxW && tw > 0) {
+            s *= maxW / tw;
+            paint.setTextSize(s);
+        }
+        c.drawText(text, cx - paint.measureText(text) / 2f, y, paint);
+        paint.setAlpha(255);
     }
 
-    private void drawStage(Canvas c, String text, float cx, float cy, float base,
-                           float prog, int idx) {
-        if (text == null) return;
-        text = text.trim();
-        if (text.isEmpty()) return;
+    // ---------------- 单句 ----------------
 
-        tp.setMaskFilter(null);
+    private void drawLine(Canvas c, Layout lay, long t, long start, long end, float base, boolean enter) {
+        int n = lay.glyphs.size();
+        long span = Math.max(600, end - start);
+        long d = Math.max(90, Math.min(620, span / Math.max(1, n)));
+        float enterT = enter ? clamp((t - start) / 320f, 0f, 1f) : 1f;
+
+        for (int row = 0; row < lay.rows.size(); row++) {
+            Row r = lay.rows.get(row);
+            float tilt = r.tilt * (float) Math.sin(t / 2600.0 + row);
+            camera.save();
+            camera.rotateX(tilt);
+            camera.rotateY(r.tilt * 0.6f);
+            camera.getMatrix(matrix);
+            camera.restore();
+            // 透视绕「视觉中心」转，绕基线转会让整行往下沉
+            float pivotY = r.y - base * 0.34f;
+            matrix.preTranslate(-r.centerX, -pivotY);
+            matrix.postTranslate(r.centerX, pivotY);
+
+            int save = c.save();
+            c.concat(matrix);
+
+            for (Glyph g : r.glyphs) {
+                long cs = start + (long) (d * g.index);
+                long ce = cs + d;
+                float f = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
+                drawGlyph(c, g, f, enterT);
+            }
+            c.restoreToCount(save);
+        }
+    }
+
+    private void drawGlyph(Canvas c, Glyph g, float f, float enterT) {
+        float s = g.size;
+        float alphaIn = 0.35f + 0.65f * enterT;
+        float x = g.x;
+        float y = g.y;
+
+        // 未唱：白字压暗，保留位置感
+        paint.setShader(null);
+        paint.setShadowLayer(0, 0, 0, 0);
+        paint.setTextSize(s);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlpha((int) (255 * 0.30f * alphaIn));
+        c.drawText(g.text, x, y, paint);
+
+        if (f <= 0f) return;
+
+        boolean live = f < 1f;
+        int lit = live ? mix(accent, 0xFFFFFFFF, 0.12f) : accent;
+        int litAlpha = (int) (255 * (0.86f + 0.14f * f) * alphaIn);
+
+        int save = c.save();
+        // 逐字：亮色从左往右长出来
+        c.clipRect(x - 2, y - s * 1.35f, x + g.width * f + 2, y + s * 0.75f);
+        glowPaint.setShader(null);
+        glowPaint.setTextSize(s);
+        glowPaint.setColor(lit);
+        glowPaint.setAlpha(litAlpha);
+        float blur = live ? s * 0.50f : s * 0.26f;
+        glowPaint.setShadowLayer(blur, 0, s * 0.045f, (accent & 0x00FFFFFF) | (live ? 0x88000000 : 0x55000000));
+        if (live) {
+            float pop = 1f + 0.05f * (float) Math.sin(Math.PI * f);
+            c.scale(pop, pop, x + g.width / 2f, y - s * 0.3f);
+        }
+        c.drawText(g.text, x, y, glowPaint);
+        c.restoreToCount(save);
+
+        if (live) {
+            float gx = x + g.width / 2f;
+            float gy = y - s * 0.32f;
+            deco.setShader(new RadialGradient(gx, gy, s * 1.15f,
+                    (accent & 0x00FFFFFF) | 0x4A000000, 0x00000000, Shader.TileMode.CLAMP));
+            c.drawCircle(gx, gy, s * 1.15f, deco);
+            deco.setShader(null);
+        }
+    }
+
+    private boolean hasLiveChar(long t, long start, long end) {
+        if (cached == null) return false;
+        int n = cached.glyphs.size();
+        long span = Math.max(600, end - start);
+        long d = Math.max(90, Math.min(620, span / Math.max(1, n)));
+        return t >= start && t <= start + d * (n + 1);
+    }
+
+    // ---------------- 排版 ----------------
+
+    private Layout layoutFor(int idx, float base, int w) {
+        if (cached != null && cachedLine == idx && cachedWidth == w && Math.abs(cachedBase - base) < 0.5f) {
+            return cached;
+        }
+        String text = lines.get(idx)[1].trim();
+        if (text.isEmpty()) return null;
+
         int n = text.length();
         float[] size = new float[n];
-        float[] rotX = new float[n];
-        float[] rotY = new float[n];
-        float[] dy = new float[n];
-        float[] dz = new float[n];
-        float gap = base * 0.05f;
+        float[] width = new float[n];
+        float gap = base * 0.048f;
+
         for (int i = 0; i < n; i++) {
-            size[i] = base * (0.66f + 0.76f * rnd(idx, i, 1));
-            rotX[i] = (rnd(idx, i, 2) - 0.5f) * 12f;
-            rotY[i] = (rnd(idx, i, 3) - 0.5f) * 18f;
-            dy[i] = (rnd(idx, i, 4) - 0.5f) * base * 0.86f;
-            dz[i] = (rnd(idx, i, 5) - 0.5f) * 18f;
+            size[i] = base * (0.80f + 0.45f * rnd(idx, i, 1));
+            paint.setTextSize(size[i]);
+            width[i] = paint.measureText(String.valueOf(text.charAt(i)));
         }
 
-        float maxW = getWidth() - Icons.dp(getContext(), 38);
+        float maxW = w - Icons.dp(getContext(), 44);
         int split = -1;
-        if (rowWidth(size, 0, n, gap) > maxW && n >= 4) {
+        if (rowWidth(width, 0, n, gap) > maxW && n >= 4) {
             float best = Float.MAX_VALUE;
             for (int k = 2; k <= n - 2; k++) {
-                float w = Math.max(rowWidth(size, 0, k, gap), rowWidth(size, k, n, gap));
-                if (w < best) {
-                    best = w;
+                float rw = Math.max(rowWidth(width, 0, k, gap), rowWidth(width, k, n, gap));
+                if (rw < best) {
+                    best = rw;
                     split = k;
                 }
             }
@@ -236,103 +385,115 @@ public class FoliaStageView extends View {
 
         float fit;
         if (split > 0) {
-            fit = Math.min(1f, maxW / Math.max(rowWidth(size, 0, split, gap),
-                    rowWidth(size, split, n, gap)));
+            fit = Math.min(1f, maxW / Math.max(rowWidth(width, 0, split, gap),
+                    rowWidth(width, split, n, gap)));
         } else {
-            fit = Math.min(1f, maxW / rowWidth(size, 0, n, gap));
+            fit = Math.min(1f, maxW / Math.max(1f, rowWidth(width, 0, n, gap)));
         }
 
-        int singing = (int) Math.floor(prog * n);
+        Layout lay = new Layout();
+        float cx = w / 2f;
+        float cy = getHeight() * 0.47f;
+
         if (split > 0) {
-            float shift = (rnd(idx, 0, 9) - 0.5f) * base * 0.22f;
-            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
-                    0, split, cx + shift * 0.5f, cy - base * 0.46f, singing);
-            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
-                    split, n, cx - shift, cy + base * 0.62f, singing);
+            lay.rows.add(buildRow(text, size, width, gap, fit, 0, split, cx, cy - base * 0.54f, idx, 0));
+            lay.rows.add(buildRow(text, size, width, gap, fit, split, n, cx, cy + base * 0.66f, idx, 1));
         } else {
-            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
-                    0, n, cx, cy, singing);
+            lay.rows.add(buildRow(text, size, width, gap, fit, 0, n, cx, cy, idx, 0));
         }
+
+        for (Row r : lay.rows) lay.glyphs.addAll(r.glyphs);
+
+        cached = lay;
+        cachedLine = idx;
+        cachedWidth = w;
+        cachedBase = base;
+        return lay;
     }
 
-    private float rowWidth(float[] size, int from, int to, float gap) {
-        if (to <= from) return 0;
-        float w = gap * (to - from - 1);
-        for (int i = from; i < to; i++) w += size[i];
-        return w;
-    }
+    private Row buildRow(String text, float[] size, float[] width, float gap, float fit,
+                         int from, int to, float cx, float baselineY, int lineIdx, int rowIdx) {
+        Row row = new Row();
+        float total = rowWidth(width, from, to, gap) * fit;
+        float shift = rowIdx == 0 ? (rnd(lineIdx, 0, 9) - 0.5f) * 18f
+                : (rnd(lineIdx, 1, 9) - 0.5f) * 34f;
+        float x = cx - total / 2f + shift * fit;
 
-    private void drawRow(Canvas c, String text, float[] size, float[] rotX, float[] rotY,
-                         float[] dy, float[] dz, float gap, float fit,
-                         int from, int to, float cx, float baseY, int singing) {
-        float total = rowWidth(size, from, to, gap) * fit;
-        float x = cx - total / 2f;
-        float density = getResources().getDisplayMetrics().density;
-        cam.setLocation(0, 0, -6f * density);
+        // 行整体向右轻微漂移，跟着唱到哪走，不要死板居中
+        row.y = baselineY;
+        row.centerX = cx;
+        row.tilt = (rnd(lineIdx, rowIdx, 7) - 0.5f) * 5.2f;
 
         for (int i = from; i < to; i++) {
-            String ch = String.valueOf(text.charAt(i));
-            float s = size[i] * fit;
-            tp.setTextSize(s);
-            float cw = tp.measureText(ch);
-            float px = x + cw / 2f;
-            float py = baseY + dy[i] * fit;
-
-            boolean done = i < singing;
-            boolean active = i == singing;
-            tp.setColor(active ? mix(accent, 0xFFFFFFFF, 0.18f) : 0xFFFFFFFF);
-            tp.setAlpha(active ? 255 : (done ? 240 : 78));
-            tp.setShadowLayer(s * (active ? 0.62f : 0.34f), 0, s * 0.05f,
-                    (accent & 0x00FFFFFF) | ((active ? 0x92 : (done ? 0x38 : 0x10)) << 24));
-
-            cam.save();
-            cam.translate(0, 0, dz[i] * fit);
-            cam.rotateX(rotX[i]);
-            cam.rotateY(rotY[i]);
-            cam.getMatrix(mat);
-            cam.restore();
-            mat.preTranslate(-px, -py);
-            mat.postTranslate(px, py);
-
-            if (active) {
-                deco.setShader(new RadialGradient(px, py - s * 0.05f, s * 1.5f,
-                        (accent & 0x00FFFFFF) | 0x66000000, 0x00000000, Shader.TileMode.CLAMP));
-                c.drawCircle(px, py - s * 0.05f, s * 1.5f, deco);
-                deco.setShader(null);
-            }
-
-            float bump = active ? 1.18f : 1f;
-            int save = c.save();
-            c.concat(mat);
-            if (bump != 1f) c.scale(bump, bump, px, py);
-            c.drawText(ch, px, py + s * 0.33f, tp);
-            c.restoreToCount(save);
-
-            x += cw + gap * fit;
+            Glyph g = new Glyph();
+            g.text = String.valueOf(text.charAt(i));
+            g.index = i;
+            g.size = size[i] * fit;
+            g.width = width[i] * fit;
+            g.x = x;
+            g.y = baselineY + (rnd(lineIdx, i, 4) - 0.5f) * size[i] * fit * 0.42f;
+            row.glyphs.add(g);
+            x += g.width + gap * fit;
         }
+        return row;
+    }
+
+    private float rowWidth(float[] width, int from, int to, float gap) {
+        if (to <= from) return 0;
+        float w = gap * (to - from - 1);
+        for (int i = from; i < to; i++) w += width[i];
+        return w;
     }
 
     private void drawHint(Canvas c, int w, int h) {
         float cx = w / 2f;
         float cy = h / 2f;
-        tp.setMaskFilter(null);
-        tp.setShadowLayer(0, 0, 0, 0);
-        tp.setTextSize(Icons.dp(getContext(), 13));
-        tp.setColor(0xFFFFE9DB);
-        if (state == 0) {
+        paint.setShader(null);
+        paint.setShadowLayer(0, 0, 0, 0);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(Icons.dp(getContext(), 13));
+        paint.setColor(0xFFFFE9DB);
+        if (state == STATE_LOADING) {
             int dots = (int) ((SystemClock.uptimeMillis() / 400) % 4);
             StringBuilder sb = new StringBuilder("正在找歌词");
             for (int i = 0; i < dots; i++) sb.append("·");
-            tp.setAlpha(150);
-            c.drawText(sb.toString(), cx, cy, tp);
+            paint.setAlpha(150);
+            c.drawText(sb.toString(), cx, cy, paint);
             postInvalidateOnAnimation();
         } else {
-            tp.setAlpha(170);
-            c.drawText("这首歌还没有歌词 · 点一下重试", cx, cy, tp);
+            paint.setAlpha(170);
+            c.drawText("这首歌还没有歌词 · 点一下重试", cx, cy, paint);
         }
+        paint.setTextAlign(Paint.Align.LEFT);
     }
 
-    /** 稳定的伪随机：同一句每次都长一个样，不会闪 */
+    // ---------------- 数据结构 ----------------
+
+    private static class Glyph {
+        String text;
+        int index;
+        float x, y, size, width;
+    }
+
+    private static class Row {
+        final List<Glyph> glyphs = new ArrayList<>();
+        float y;
+        float centerX;
+        float tilt;
+    }
+
+    private static class Layout {
+        final List<Row> rows = new ArrayList<>();
+        final List<Glyph> glyphs = new ArrayList<>();
+    }
+
+    // ---------------- 工具 ----------------
+
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    /** 稳定伪随机：同一句每帧长得一样，不会闪 */
     private static float rnd(int a, int b, int c) {
         int x = a * 374761393 + b * 668265263 + c * 1274126177;
         x = (x ^ (x >> 13)) * 1103515245;
@@ -350,7 +511,7 @@ public class FoliaStageView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-            if (state == 2) {
+            if (state == STATE_EMPTY) {
                 if (onRetry != null) onRetry.run();
             } else if (onTap != null) {
                 onTap.run();
