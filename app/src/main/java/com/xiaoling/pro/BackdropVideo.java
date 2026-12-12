@@ -42,6 +42,16 @@ public final class BackdropVideo {
         ViewGroup content = a.findViewById(android.R.id.content);
         if (content == null) return;
 
+        // 有些机型取不到视频首帧，Backdrop.apply 会提前返回，根布局还是不透明，
+        // 这里再兜一次：不管怎样都让内容透出来，视频才有地方显示
+        try {
+            ViewGroup content0 = a.findViewById(android.R.id.content);
+            if (content0 != null && content0.getChildCount() > 0) {
+                content0.getChildAt(0).setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            }
+        } catch (Exception ignored) {
+        }
+
         view = new VideoBackdropView(a);
         view.setFocusable(false);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
