@@ -49,6 +49,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private SeekBar foliaSeek;
     private android.animation.ObjectAnimator squareAnim;
     private boolean foliaOn = false;
+    private BackdropVideo backdrop;
+    private boolean squareOn = false;
     private SeekBar seekBar;
 
     private BroadcastReceiver receiver;
@@ -81,6 +83,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         ivBigCover = findViewById(R.id.ivBigCover);
         lyricView = findViewById(R.id.lyricView);
         ivBackdrop = findViewById(R.id.ivBackdrop);
+        if (BackdropVideo.hasWallpaper(this)) {
+            ivBackdrop.setVisibility(View.GONE);
+            backdrop = BackdropVideo.attach(this);
+        }
         Icons.set(ivBigCover, "album", 0x99F0D6C6);
         lyricView.setOnSeekListener(ms ->
                 seekTo(ms - Math.max(0, lyricView.getOffset())));
@@ -268,29 +274,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(top, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        // 4) 右侧圆形唱片（整张一起转）
-        foliaDisc = new VinylView(this);
-        foliaDisc.setLabelRatio(0.62f);
-        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(158), dp(158),
-                Gravity.END | Gravity.CENTER_VERTICAL);
-        clp.rightMargin = dp(14);
-        clp.topMargin = -dp(36);
-        folia.addView(foliaDisc, clp);
-
-        // 5) 左侧倾斜歌词
+        // 4) 全屏歌词：Folia 就是让歌词当主角，右侧不再放专辑图
         foliaLyric = new LyricView(this);
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                (int) (screenW * 0.62f), dp(228), Gravity.START | Gravity.CENTER_VERTICAL);
-        llp.leftMargin = -dp(10);
-        llp.topMargin = -dp(20);
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(420), Gravity.CENTER);
+        llp.leftMargin = dp(26);
+        llp.rightMargin = dp(26);
         folia.addView(foliaLyric, llp);
-        foliaLyric.setRotationY(-16f);
-        foliaLyric.setRotation(-2f);
-        foliaLyric.setCameraDistance(13000f * density);
+        foliaLyric.setDisplayScale(1.62f);
         foliaLyric.setOnSeekListener(this::seekTo);
         foliaLyric.setOnOffsetListener(this::showOffsetDialog);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
-        foliaLyric.setDisplayScale(1.22f);
 
         TextView wordmark = new TextView(this);
         wordmark.setText("F O L I A");
@@ -519,18 +513,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     /** 方形封面慢转：暂停时也停住，不是空转 */
     private void startSquare() {
-        if (foliaDisc == null) return;
-        if (squareAnim == null) {
-            squareAnim = android.animation.ObjectAnimator.ofFloat(foliaDisc, "rotation", 0f, 360f);
-            squareAnim.setDuration(26000);
-            squareAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-            squareAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-        }
+        if (squareAnim == null) return;
+        if (squareOn) return;
+        squareOn = true;
         squareAnim.start();
     }
 
     private void stopSquare() {
-        if (squareAnim != null) squareAnim.pause();
+        if (squareAnim != null && squareOn) {
+            squareAnim.pause();
+            squareOn = false;
+        }
     }
 
     /** 把当前歌的信息同步到视频模式那一套控件 */
@@ -726,6 +719,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     protected void onDestroy() {
         stopVinyl();
         stopSquare();
+        if (backdrop != null) backdrop.release();
         if (bgPlayer != null) {
             try {
                 bgPlayer.release();
@@ -1025,6 +1019,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
             registerReceiver(receiver, filter);
         }
         startService(new Intent(this, MusicService.class));
+        if (backdrop != null) backdrop.resume();
         if (foliaOn) applyBgVideo();
     }
 
@@ -1032,6 +1027,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         stopBgVideo();
+        if (backdrop != null) backdrop.pause();
         if (receiver != null) {
             try {
                 unregisterReceiver(receiver);

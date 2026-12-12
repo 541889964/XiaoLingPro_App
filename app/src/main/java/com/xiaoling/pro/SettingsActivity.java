@@ -16,12 +16,13 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final int REQ_OVERLAY = 201;
     private ActivityResultLauncher<Boolean> pickVideo;
+    private BackdropVideo backdrop;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
-        Backdrop.apply(this);
+        backdrop = BackdropVideo.attach(this);
 
         pickVideo = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
@@ -113,12 +114,25 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (backdrop != null) backdrop.resume();
         Switch lk = findViewById(R.id.swLyricLock);
         lk.setChecked(LyricService.isLocked(this));
         lk.setOnCheckedChangeListener((b, on) -> {
             boolean now = LyricService.isLocked(this);
             if (now != on) LyricService.toggleLock(this);
         });
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (backdrop != null) backdrop.pause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (backdrop != null) backdrop.release();
     }
 
     @Override

@@ -51,6 +51,7 @@ public class CreativityActivity extends AppCompatActivity {
     };
 
     private TextView nowLine;
+    private BackdropVideo backdrop;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,7 +66,7 @@ public class CreativityActivity extends AppCompatActivity {
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
-        Backdrop.apply(this);
+        backdrop = BackdropVideo.attach(this);
 
         // 顶部返回
         LinearLayout head = new LinearLayout(this);
@@ -415,6 +416,7 @@ public class CreativityActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (backdrop != null) backdrop.resume();
         ContextCompat.registerReceiver(this, rx,
                 new IntentFilter(MusicService.ACTION_STATE), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
@@ -422,6 +424,7 @@ public class CreativityActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (backdrop != null) backdrop.pause();
         try {
             unregisterReceiver(rx);
         } catch (Exception ignored) {
