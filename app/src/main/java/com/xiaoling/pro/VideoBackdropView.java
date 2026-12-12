@@ -27,7 +27,16 @@ public class VideoBackdropView extends FrameLayout {
     private int videoW = 0, videoH = 0;
 
     public VideoBackdropView(Context c) {
-        super(c);
+        this(c, null);
+    }
+
+    /** XML 里用到这个 View，必须有 (Context, AttributeSet) 构造，否则启动直接 InflateException */
+    public VideoBackdropView(Context c, android.util.AttributeSet attrs) {
+        this(c, attrs, 0);
+    }
+
+    public VideoBackdropView(Context c, android.util.AttributeSet attrs, int defStyle) {
+        super(c, attrs, defStyle);
         setClipChildren(true);
         texture = new TextureView(c);
         texture.setOpaque(false);
