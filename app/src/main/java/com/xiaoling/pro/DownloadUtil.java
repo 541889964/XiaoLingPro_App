@@ -1,12 +1,111 @@
-
 package com.xiaoling.pro;
-import android.app.DownloadManager; import android.content.Context; import android.net.Uri; import android.os.Environment;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * 下载器：OkHttp 流式下载 + 带防盗链头。
+ * 不用 DownloadManager —— 抖音直链会被它丢掉 Referer，下下来的文件经常是 0 字节或者打不开。
+ */
 public class DownloadUtil {
-    public static void download(Context ctx, String url, String title) {
-        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-        req.setTitle(title); req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, title);
-        req.addRequestHeader("User-Agent", "Mozilla/5.0"); req.addRequestHeader("Referer", "https://www.douyin.com/");
-        ((DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
+
+    public interface Callback {
+        void onDone(String path);
+
+        void onError(String msg);
+    }
+
+    private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36";
+    private static final OkHttpClient CLIENT = new OkHttpClient();
+
+    /** 后台线程下载到「下载/XiaoLingPro」目录，回调已切回主线程 */
+    public static void download(final Context ctx, final String url, final String fileName,
+                                final String mime, final Callback cb) {
+        new Thread(() -> {
+            try {
+                String savedPath = doDownload(ctx, url, fileName, mime);
+                if (cb != null) cb.onDone(savedPath);
+            } catch (Exception e) {
+                if (cb != null) cb.onError(e.getMessage() == null ? "下载失败" : e.getMessage());
+            }
+        }).start();
+    }
+
+    private static String doDownload(Context ctx, String url, String fileName, String mime) throws Exception {
+        Request req = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://www.douyin.com/")
+                .build();
+
+        Response resp = CLIENT.newCall(req).execute();
+        if (!resp.isSuccessful()) {
+            resp.close();
+            throw new Exception("服务器返回 " + resp.code());
+        }
+        ResponseBody body = resp.body();
+        if (body == null) {
+            resp.close();
+            throw new Exception("响应为空");
+        }
+
+        OutputStream os;
+        String displayPath;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/XiaoLingPro");
+            Uri target = ctx.getContentResolver()
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (target == null) throw new Exception("创建文件失败");
+            os = ctx.getContentResolver().openOutputStream(target);
+            displayPath = "下载/XiaoLingPro/" + fileName;
+        } else {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("创建目录失败");
+            File out = new File(dir, fileName);
+            os = new FileOutputStream(out);
+            displayPath = out.getAbsolutePath();
+        }
+
+        InputStream is = body.byteStream();
+        byte[] buffer = new byte[256 * 1024];
+        int len;
+        long total = 0;
+        try {
+            while ((len = is.read(buffer)) != -1) {
+                os.write(buffer, 0, len);
+                total += len;
+            }
+            os.flush();
+        } finally {
+            try {
+                os.close();
+            } catch (Exception ignored) {
+            }
+            is.close();
+            resp.close();
+        }
+
+        if (total <= 0) throw new Exception("下载内容为空，链接可能已过期");
+        return displayPath;
     }
 }
