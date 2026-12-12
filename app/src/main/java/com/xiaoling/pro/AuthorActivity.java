@@ -47,7 +47,7 @@ public class AuthorActivity extends AppCompatActivity {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (Exception ignored) {
             }
-            UserProfile.setAvatar(this, uri.toString());
+            UserProfile.saveAvatar(this, uri);
             bindAvatar();
             Toast.makeText(this, "头像已更新", Toast.LENGTH_SHORT).show();
         });
@@ -65,7 +65,7 @@ public class AuthorActivity extends AppCompatActivity {
         int resId = getResources().getIdentifier("author_avatar", "drawable", getPackageName());
 
         Object src = null;
-        if (!saved.isEmpty()) src = Uri.parse(saved);
+        if (!saved.isEmpty()) src = WallpaperUtil.toUri(saved);
         else if (resId != 0) src = resId;
 
         if (src == null) {

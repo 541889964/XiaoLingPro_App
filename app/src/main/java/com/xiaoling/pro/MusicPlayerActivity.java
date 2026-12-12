@@ -86,7 +86,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         btnFav.setOnClickListener(v -> {
             if (currentRid.isEmpty()) return;
             boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
-            btnFav.setText(added ? "★" : "☆");
+            Icons.set(btnFav, "heart", added ? 0xFFFF5C8A : 0xFF8FB6CB);
             Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
         });
 

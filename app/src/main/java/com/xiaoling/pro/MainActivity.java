@@ -179,23 +179,29 @@ public class MainActivity extends AppCompatActivity {
         pickAvatar = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
             if (uri == null) return;
             keepPermission(uri);
-            UserProfile.setAvatar(this, uri.toString());
+            UserProfile.saveAvatar(this, uri);
             bindAvatar();
             toast("头像已更新");
         });
         pickWallImage = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
             if (uri == null) return;
             keepPermission(uri);
-            WallpaperUtil.setWallpaper(this, "image", uri.toString());
-            applyWallpaper();
-            toast("背景已更换");
+            if (WallpaperUtil.importMedia(this, uri, false)) {
+                applyWallpaper();
+                toast("背景已更换（已保存）");
+            } else {
+                toast("这张图导入失败了，换一张试试");
+            }
         });
         pickWallVideo = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
             if (uri == null) return;
             keepPermission(uri);
-            WallpaperUtil.setWallpaper(this, "video", uri.toString());
-            applyWallpaper();
-            toast("动态背景已更换");
+            if (WallpaperUtil.importMedia(this, uri, true)) {
+                applyWallpaper();
+                toast("动态背景已更换（已保存）");
+            } else {
+                toast("这个视频导入失败了，换一个小一点的");
+            }
         });
 
         avatarBox.setOnClickListener(v -> pickAvatar.launch(new String[]{"image/*"}));
@@ -219,7 +225,7 @@ public class MainActivity extends AppCompatActivity {
         String saved = UserProfile.avatar(this);
         int fallback = getResources().getIdentifier("author_avatar", "drawable", getPackageName());
         Object src = null;
-        if (!saved.isEmpty()) src = Uri.parse(saved);
+        if (!saved.isEmpty()) src = WallpaperUtil.toUri(saved);
         else if (fallback != 0) src = fallback;
 
         if (src == null) {
@@ -846,12 +852,14 @@ public class MainActivity extends AppCompatActivity {
     private void initWallpaper() {
         wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
         findViewById(R.id.root).post(this::buildBackdrop);
+        findViewById(R.id.root).postDelayed(this::buildBackdrop, 600);
     }
 
     private void applyWallpaper() {
         if (wallpaper != null) wallpaper.release();
         wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
         findViewById(R.id.root).post(this::buildBackdrop);
+        findViewById(R.id.root).postDelayed(this::buildBackdrop, 600);
     }
 
     /** 取背景层渲染成图再模糊，玻璃卡片才有真实的“透”感 */
