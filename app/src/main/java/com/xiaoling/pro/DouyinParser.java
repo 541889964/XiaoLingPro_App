@@ -31,18 +31,42 @@ public class DouyinParser {
     private static final Pattern VIDEO_HOST = Pattern.compile("douyinvod|video/tos|aweme/v1/play|\\.mp4", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMG_EXT = Pattern.compile("\\.(jpg|jpeg|png|webp|heic|heif)", Pattern.CASE_INSENSITIVE);
 
-    /** 第三方兜底接口（base 后面拼 url=分享链接），竞速取用 */
+    /** 第三方候选接口（base 后面拼 url=分享链接），分两波竞速取用；挂掉的接口会快速返回空，不阻塞胜出者 */
     private static final String[] PEERS = {
+            // —— 第一波：较常见、历史上存活较久的 ——
             "https://api.pearktrue.cn/api/douyin/?url=",
             "https://api.oioweb.cn/api/common/douyin?url=",
+            "https://api.oioweb.cn/api/dy?url=",
             "https://api.52vmy.cn/api/wl/dy?url=",
+            "https://api.52vmy.cn/api/video/douyin?url=",
             "https://api.lolimi.cn/API/dy/?url=",
             "https://api.yyy001.com/api/douyin?url=",
             "https://api.zxki.cn/api/douyin?url=",
             "https://api.qqsuu.cn/api/dm-douyin?url=",
+            // —— 第二波：补充候选，第一波都没命中再尝试 ——
             "https://api.nxvav.cn/api/douyin/?url=",
             "https://api.xygeng.cn/api/douyin?url=",
             "https://api.dzzui.com/api/dy?url=",
+            "https://api.mir6.com/api/douyin?url=",
+            "https://api.hanximeng.com/api/douyin?url=",
+            "https://api.aa1.cn/api/douyin/index.php?url=",
+            "https://api.junzaiz.cn/api/douyin?url=",
+            "https://api.kanmi.top/api/douyin?url=",
+            "https://api.gc66.cn/api/douyin?url=",
+            "https://api.vvhan.com/api/douyin?url=",
+            "https://api.xingzhige.com/API/douyin/?url=",
+            "https://api.btstu.cn/douyin/api.php?url=",
+            "https://api.jkyai.cn/api/douyin?url=",
+            "https://api.mcusp.cn/api/douyin?url=",
+            "https://api.hkk.ren/api/douyin?url=",
+            "https://api.chenxiyi.top/api/dy?url=",
+            "https://api.kfzz.xyz/api/douyin?url=",
+            "https://api.cenguigui.cn/api/dy/xjz.php?url=",
+            "https://api.kxjz.xyz/api/douyin?url=",
+            "https://api.255000.xyz/api/douyin?url=",
+            "https://api.52pan.com/api/douyin?url=",
+            "https://api.9420.lol/api/douyin?url=",
+            "https://api.shendezhuren.cn/api/douyin?url=",
     };
 
     /** 一个清晰度 */
@@ -60,6 +84,9 @@ public class DouyinParser {
         public String title = "抖音视频";
         public String author = "";
         public String cover = "";
+        public String musicTitle = "";
+        public String musicUrl = "";
+        public long durationMs = 0;
         public final List<Quality> videos = new ArrayList<>();
         public final List<String> images = new ArrayList<>();
 
@@ -91,18 +118,26 @@ public class DouyinParser {
         final String shareLink = link;
         final String awemeId = id;
 
-        List<ParserTask> tasks = new ArrayList<>();
-        // 1) 已验证可用的结构化第三方接口
-        tasks.add(() -> fromBugpk(shareLink));
-        // 2) 其他第三方接口，竞速兜底
-        for (String base : PEERS) {
-            tasks.add(() -> fromGeneric(base, shareLink));
+        // 第一波：已验证接口 + 官方接口 + 前 9 个候选
+        List<ParserTask> wave1 = new ArrayList<>();
+        wave1.add(() -> fromBugpk(shareLink));
+        wave1.add(() -> awemeId.isEmpty() ? null : fromItemInfo(awemeId));
+        wave1.add(() -> awemeId.isEmpty() ? null : fromMobileDetail(awemeId));
+        wave1.add(() -> awemeId.isEmpty() ? null : fromPage(awemeId));
+        for (int i = 0; i < 9 && i < PEERS.length; i++) {
+            final String base = PEERS[i];
+            wave1.add(() -> fromGeneric(base, shareLink));
         }
-        // 3) 官方接口
-        tasks.add(() -> awemeId.isEmpty() ? null : fromItemInfo(awemeId));
-        tasks.add(() -> awemeId.isEmpty() ? null : fromPage(awemeId));
+        Result r = race(wave1, 6000);
+        if (r != null) return r;
 
-        Result r = race(tasks, 10000);
+        // 第二波：剩余候选接口
+        List<ParserTask> wave2 = new ArrayList<>();
+        for (int i = 9; i < PEERS.length; i++) {
+            final String base = PEERS[i];
+            wave2.add(() -> fromGeneric(base, shareLink));
+        }
+        r = race(wave2, 6000);
         if (r != null) return r;
         throw new Exception("解析失败：抖音没返回数据");
     }
@@ -225,6 +260,16 @@ public class DouyinParser {
         return fromItem(items.getJSONObject(0));
     }
 
+    /** 移动端官方详情接口（无签名场景下的补充来源） */
+    private static Result fromMobileDetail(String id) throws Exception {
+        String body = get("https://aweme.snssdk.com/aweme/v1/aweme/detail/?aweme_id="
+                + id + "&aid=1128&device_platform=android&version_code=110800");
+        JSONObject j = new JSONObject(body);
+        JSONObject detail = j.optJSONObject("aweme_detail");
+        if (detail == null) return null;
+        return fromItem(detail);
+    }
+
     private static Result fromItem(JSONObject item) {
         Result r = new Result();
         r.title = item.optString("desc", "抖音视频").trim();
@@ -343,6 +388,15 @@ public class DouyinParser {
         JSONObject author = d.optJSONObject("author");
         if (author != null) r.author = author.optString("nickname", author.optString("name", ""));
 
+        JSONObject music = d.optJSONObject("music");
+        if (music != null) {
+            r.musicTitle = music.optString("title", music.optString("author", ""));
+            r.musicUrl = music.optString("url", "");
+        }
+        JSONObject extra = d.optJSONObject("extra");
+        if (extra != null) r.durationMs = extra.optLong("duration_ms", 0);
+        if (r.durationMs == 0) r.durationMs = (long) (d.optDouble("duration", 0) * 1000);
+
         // 图集
         JSONArray images = d.optJSONArray("images");
         if (images != null) {
@@ -413,6 +467,12 @@ public class DouyinParser {
             }
             String cover = jo.optString("cover", jo.optString("cover_url", jo.optString("thumbnail", "")));
             if (!cover.isEmpty()) r.cover = cover;
+            JSONObject music = jo.optJSONObject("music");
+            if (music != null) {
+                if (r.musicTitle.isEmpty()) r.musicTitle = music.optString("title", music.optString("author", ""));
+                String mu = music.optString("play_url", music.optString("url", ""));
+                if (!mu.isEmpty()) r.musicUrl = mu;
+            }
             for (String k : new String[]{"url", "play_url", "play_addr", "video_url", "playAddr"}) {
                 addVideo(r, jo.optString(k, ""));
             }
@@ -439,10 +499,16 @@ public class DouyinParser {
     private static void addVideo(Result r, String url) {
         if (url == null) return;
         String u = clean(url);
-        if (u.isEmpty() || !VIDEO_HOST.matcher(u).find()) return;
-        if (IMG_EXT.matcher(u).find()) return;
-        if (!hasUrl(r.videos, u)) {
-            r.videos.add(new Quality(r.videos.isEmpty() ? "第三方解析 · 原画" : "第三方备用", u));
+        if (u.isEmpty() || IMG_EXT.matcher(u).find()) return;
+        if (VIDEO_HOST.matcher(u).find()) {
+            if (!hasUrl(r.videos, u)) {
+                r.videos.add(new Quality(r.videos.isEmpty() ? "第三方解析 · 原画" : "第三方备用", u));
+            }
+            return;
+        }
+        // 配乐 mp3（ies-music / 任意 .mp3）
+        if (r.musicUrl.isEmpty() && (u.contains("ies-music") || u.matches(".*\\.mp3(\\?.*)?"))) {
+            r.musicUrl = u;
         }
     }
 
