@@ -203,6 +203,16 @@ public class LyricView extends View {
         return idx;
     }
 
+    /** 让外层的 ScrollView 别抢走竖直方向的手势，否则拖不动歌词 */
+    private void lockParent(boolean lock) {
+        android.view.ViewParent p = getParent();
+        int guard = 0;
+        while (p != null && guard++ < 8) {
+            p.requestDisallowInterceptTouchEvent(lock);
+            p = p.getParent();
+        }
+    }
+
     private long time(int i) {
         try {
             return Long.parseLong(lines.get(i)[0]);
@@ -230,7 +240,7 @@ public class LyricView extends View {
         if (idx != current) current = idx;
 
         // 拖动浏览时，画面跟着手指走；松手 2.2s 后才回到实时位置
-        boolean browsing = dragging || (SystemClock.uptimeMillis() - lastTouchAt < 2200 && dragIndex >= 0);
+        boolean browsing = dragging || (SystemClock.uptimeMillis() - lastTouchAt < 4200 && dragIndex >= 0);
         float target = browsing ? Math.max(0, dragIndex) : Math.max(0, current);
 
         float delta = target - scroll;
@@ -336,6 +346,7 @@ public class LyricView extends View {
         }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                lockParent(true);
                 downY = e.getY();
                 acc = 0;
                 dragging = false;
@@ -344,6 +355,7 @@ public class LyricView extends View {
                 postDelayed(longPress, 480);
                 return true;
             case MotionEvent.ACTION_MOVE:
+                lockParent(true);
                 acc += e.getY() - downY;
                 downY = e.getY();
                 if (Math.abs(acc) > 16) {
@@ -356,6 +368,7 @@ public class LyricView extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPress);
+                lockParent(false);
                 lastTouchAt = SystemClock.uptimeMillis();
                 if (dragging) {
                     dragging = false;
@@ -377,6 +390,7 @@ public class LyricView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPress);
+                lockParent(false);
                 dragging = false;
                 dragIndex = -1;
                 return true;

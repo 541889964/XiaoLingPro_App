@@ -190,13 +190,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initLaunchers() {
-        pickAvatar = registerForActivityResult(new PickMediaContract(), uri -> {
+        pickAvatar = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
             UserProfile.saveAvatar(this, uri);
             bindAvatar();
             toast("头像已更新");
         });
-        pickWallImage = registerForActivityResult(new PickMediaContract(), uri -> {
+        pickWallImage = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, false)) {
                 applyWallpaper();
@@ -205,7 +205,7 @@ public class MainActivity extends AppCompatActivity {
                 toast("这张图导入失败了，换一张试试");
             }
         });
-        pickWallVideo = registerForActivityResult(new PickMediaContract(), uri -> {
+        pickWallVideo = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, true)) {
                 applyWallpaper();
@@ -477,11 +477,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 播放 ====================
+    /** 打开播放页带淡入，别硬切 */
+    private void openPlayer() {
+        startActivity(new Intent(this, MusicPlayerActivity.class));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+    }
+
     private void initPlayer() {
         btnPlayMini.setOnClickListener(v -> sendAction("TOGGLE"));
         findViewById(R.id.btnNextMini).setOnClickListener(v -> sendAction("NEXT"));
-        playerBar.setOnClickListener(v ->
-                startActivity(new Intent(this, MusicPlayerActivity.class)));
+        playerBar.setOnClickListener(v -> openPlayer());
         Icons.press(playerBar);
     }
 
@@ -792,8 +797,7 @@ public class MainActivity extends AppCompatActivity {
         rows.addView(featureRow("shuffle", "随机来一首", "从收藏和最近播放里抽", v -> playRandom()));
         rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
         rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));
-        rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v ->
-                startActivity(new Intent(this, MusicPlayerActivity.class))));
+        rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v -> openPlayer()));
         rows.addView(featureRow("mic", "桌面歌词", "悬浮歌词开关", v -> toggleLyric()));
         rows.addView(featureRow("settings", "更多设置", "缓存 / 关于 / 清理", v ->
                 startActivity(new Intent(this, SettingsActivity.class))));

@@ -61,8 +61,7 @@ public class LyricService extends Service {
 
     private WindowManager wm;
     private LinearLayout panel;
-    private TextView tvCurrent;
-    private TextView tvNext;
+    private FloatLyricView lyricText;
     private ImageView btnLock;
     private WindowManager.LayoutParams params;
     private BroadcastReceiver receiver;
@@ -103,13 +102,7 @@ public class LyricService extends Service {
         locked = sp.getBoolean("lock", false);
 
         buildPanel();
-        try {
-            int idx = sp.getInt("fs", 1);
-            float size = idx == 0 ? 14f : (idx == 1 ? 16f : 18f);
-            if (tvCurrent != null) tvCurrent.setTextSize(size);
-            if (tvNext != null) tvNext.setTextSize(Math.max(10f, size - 4f));
-        } catch (Exception ignored) {
-        }
+
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -149,8 +142,8 @@ public class LyricService extends Service {
                 if (rid != null && !rid.isEmpty() && !rid.equals(currentRid)) {
                     currentRid = rid;
                     loadLyric(rid, name, intent.getStringExtra("singer"));
-                } else if (lines.isEmpty() && name != null && tvCurrent != null) {
-                    tvCurrent.setText(name);
+                } else if (lines.isEmpty() && name != null && lyricText != null) {
+                    lyricText.setLines(name, "歌词加载中…");
                 }
                 updateLine(pos);
             }
@@ -167,105 +160,75 @@ public class LyricService extends Service {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.HORIZONTAL);
         panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setPadding(Icons.dp(this, 18), Icons.dp(this, 11),
-                Icons.dp(this, 8), Icons.dp(this, 11));
 
-        // 磨砂暖黑底 + 细高光边，比纯黑方块crisp得多
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xCC1A1418, 0xCC120E12});
-        bg.setCornerRadius(Icons.dp(this, 22));
-        bg.setStroke(Icons.dp(this, 0.9f), 0x40FFFFFF);
-        panel.setBackground(bg);
-        if (Build.VERSION.SDK_INT >= 21) panel.setElevation(Icons.dp(this, 6));
-
-        // 左侧一条暖色呼吸条，代替生硬的图标
-        View accent = new View(this);
-        GradientDrawable accentBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFFFB38A, 0xFFFF7C9B});
-        accentBg.setCornerRadius(Icons.dp(this, 2));
-        accent.setBackground(accentBg);
-        LinearLayout.LayoutParams accentLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 3), Icons.dp(this, 26));
-        accentLp.rightMargin = Icons.dp(this, 12);
-        panel.addView(accent, accentLp);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(texts, new LinearLayout.LayoutParams(
+        // 歌词本体：自绘，按宽度折行，绝不省略；背景几乎全透明
+        lyricText = new FloatLyricView(this);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int maxTextW = screenW - Icons.dp(this, 152);
+        lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150), maxTextW));
+        lyricText.setBgAlpha(sp.getInt("bg_alpha", 42));
+        lyricText.setTextSizeSp(sp.getInt("fs", 1) == 0 ? 15f : (sp.getInt("fs", 1) == 1 ? 17f : 19f));
+        lyricText.setLines("小灵 Pro", "拖动移动 · 双击换字号");
+        panel.addView(lyricText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        tvCurrent = new TextView(this);
-        tvCurrent.setText("小灵 Pro");
-        tvCurrent.setTextColor(0xFFFDF6F2);
-        tvCurrent.setTextSize(16);
-        tvCurrent.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        tvCurrent.setShadowLayer(8f, 0, 1, 0xCC000000);
-        int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f)
-                - Icons.dp(this, 96);
-        tvCurrent.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
-        tvCurrent.setSingleLine(false);
-        tvCurrent.setMaxLines(3);
-        tvCurrent.setEllipsize(null);
-        tvCurrent.setHorizontallyScrolling(false);
-        texts.addView(tvCurrent);
-
-        tvNext = new TextView(this);
-        tvNext.setText("拖动移动 · 点锁固定");
-        tvNext.setTextColor(0xA6FFD9CB);
-        tvNext.setTextSize(11);
-        tvNext.setShadowLayer(5f, 0, 1, 0xCC000000);
-        tvNext.setMaxWidth(Math.max(Icons.dp(this, 180), maxW));
-        tvNext.setSingleLine(false);
-        tvNext.setMaxLines(2);
-        tvNext.setEllipsize(null);
-        tvNext.setHorizontallyScrolling(false);
-        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nextLp.topMargin = Icons.dp(this, 3);
-        texts.addView(tvNext, nextLp);
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.VERTICAL);
+        btns.setGravity(Gravity.CENTER);
+        panel.addView(btns, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         btnLock = new ImageView(this);
-        Icons.set(btnLock, locked ? "lock" : "unlock", locked ? 0xFFFF9DAF : 0x99FFD9CB);
-        btnLock.setPadding(Icons.dp(this, 9), Icons.dp(this, 9),
-                Icons.dp(this, 9), Icons.dp(this, 9));
+        Icons.set(btnLock, locked ? "lock" : "unlock", locked ? 0xFFFF9DAF : 0xCCFFF1E9);
+        GradientDrawable lockBg = new GradientDrawable();
+        lockBg.setShape(GradientDrawable.OVAL);
+        lockBg.setColor(0x33000000);
+        btnLock.setBackground(lockBg);
+        btnLock.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
+                Icons.dp(this, 7), Icons.dp(this, 7));
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 32), Icons.dp(this, 32));
-        lockLp.leftMargin = Icons.dp(this, 12);
-        panel.addView(btnLock, lockLp);
+                Icons.dp(this, 30), Icons.dp(this, 30));
+        lockLp.leftMargin = Icons.dp(this, 6);
+        btns.addView(btnLock, lockLp);
 
         ImageView btnClose = new ImageView(this);
-        Icons.set(btnClose, "close", 0x88FFD9CB);
-        btnClose.setPadding(Icons.dp(this, 8), Icons.dp(this, 8),
-                Icons.dp(this, 8), Icons.dp(this, 8));
+        Icons.set(btnClose, "close", 0xCCFFF1E9);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setShape(GradientDrawable.OVAL);
+        closeBg.setColor(0x33000000);
+        btnClose.setBackground(closeBg);
+        btnClose.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
+                Icons.dp(this, 7), Icons.dp(this, 7));
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 28), Icons.dp(this, 28));
-        closeLp.leftMargin = Icons.dp(this, 4);
-        panel.addView(btnClose, closeLp);
-        btnClose.setOnClickListener(v -> {
-            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit().putBoolean("closed", true).apply();
-            android.widget.Toast.makeText(this, "已关闭悬浮歌词（可在设置里重新开启）",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            stopSelf();
-        });
+                Icons.dp(this, 30), Icons.dp(this, 30));
+        closeLp.leftMargin = Icons.dp(this, 6);
+        closeLp.topMargin = Icons.dp(this, 6);
+        btns.addView(btnClose, closeLp);
 
         btnLock.setOnClickListener(v -> {
             setLocked(!locked);
             android.widget.Toast.makeText(this,
-                    locked ? "已锁定：去通知栏点「解锁歌词」可解开" : "已解锁：可以自由拖动",
+                    locked ? "已锁定：不会挡住点击，去通知栏可解锁" : "已解锁：可以拖动",
                     android.widget.Toast.LENGTH_SHORT).show();
+        });
+        btnClose.setOnClickListener(v -> {
+            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit().putBoolean("closed", true).apply();
+            android.widget.Toast.makeText(this, "已关闭悬浮歌词（设置里可再开）",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            stopSelf();
         });
 
         panel.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
             int startX, startY;
             long lastTap = 0;
+            long downAt = 0;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        downAt = System.currentTimeMillis();
                         downX = e.getRawX();
                         downY = e.getRawY();
                         startX = params.x;
@@ -284,6 +247,12 @@ public class LyricService extends Service {
                                 .setDuration(160).start();
                         clampPosition();
                         sp.edit().putInt("x", params.x).putInt("y", params.y).apply();
+                        if (System.currentTimeMillis() - downAt > 620
+                                && Math.abs(e.getRawX() - downX) < 12
+                                && Math.abs(e.getRawY() - downY) < 12) {
+                            cycleBg();
+                            return true;
+                        }
                         if (Math.abs(e.getRawX() - downX) < 8 && Math.abs(e.getRawY() - downY) < 8) {
                             long now = System.currentTimeMillis();
                             if (now - lastTap < 320) {
@@ -324,14 +293,24 @@ public class LyricService extends Service {
         }
     }
 
-    /** 双击浮窗切字号：14 / 16 / 18 */
+    /** 长按切背景浓淡：几乎全透明 → 一点雾 → 稍暗，三档循环 */
+    private void cycleBg() {
+        int a = sp.getInt("bg_alpha", 42);
+        int next = a <= 42 ? 90 : (a <= 90 ? 140 : 42);
+        sp.edit().putInt("bg_alpha", next).apply();
+        if (lyricText != null) lyricText.setBgAlpha(next);
+        String label = next <= 42 ? "更透明" : (next <= 90 ? "轻微磨砂" : "深一点");
+        android.widget.Toast.makeText(this, "背景：" + label, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** 双击浮窗切字号：15 / 17 / 19 */
     private void cycleFontSize() {
         int idx = sp.getInt("fs", 1);
         idx = (idx + 1) % 3;
         sp.edit().putInt("fs", idx).apply();
-        float size = idx == 0 ? 14f : (idx == 1 ? 16f : 18f);
-        tvCurrent.setTextSize(size);
-        tvNext.setTextSize(Math.max(10f, size - 4f));
+        float size = idx == 0 ? 15f : (idx == 1 ? 17f : 19f);
+        if (lyricText != null) lyricText.setTextSizeSp(size);
+        android.widget.Toast.makeText(this, "字号 " + (int) size, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void safeUpdate() {
@@ -364,8 +343,7 @@ public class LyricService extends Service {
         lyricRid = rid;
         lines.clear();
         currentLine = -1;
-        if (tvCurrent != null && name != null) tvCurrent.setText(name);
-        if (tvNext != null) tvNext.setText("歌词加载中…");
+        if (lyricText != null && name != null) lyricText.setLines(name, "歌词加载中…");
         fetch(rid, name, singer, 0);
     }
 
@@ -377,21 +355,29 @@ public class LyricService extends Service {
             if (info != null && info.lyric != null) lines.addAll(info.lyric);
             if (!lines.isEmpty()) {
                 currentLine = -1;
-                if (tvNext != null) tvNext.setText("");
+                if (lyricText != null) lyricText.setTag("歌词来源 " + sourceOf(info));
                 return;
             }
             if (round < 2) {
-                if (tvNext != null) tvNext.setText("歌词加载中…");
+                if (lyricText != null) lyricText.setLines(name == null ? "" : name, "歌词加载中…");
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                         () -> fetch(rid, name, singer, round + 1), 1500);
-            } else if (tvNext != null) {
-                tvNext.setText("没取到歌词 · 点列表重播一次试试");
+            } else if (lyricText != null) {
+                lyricText.setLines(name == null ? "" : name, "没取到歌词 · 点浮窗进播放页重试");
             }
         });
     }
 
+    private String sourceOf(MusicMeta.Info info) {
+        try {
+            return info == null || info.source == null ? "" : info.source;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void updateLine(long pos) {
-        if (lines.isEmpty() || tvCurrent == null) return;
+        if (lines.isEmpty() || lyricText == null) return;
         int idx = -1;
         for (int i = 0; i < lines.size(); i++) {
             long t;
@@ -406,11 +392,12 @@ public class LyricService extends Service {
         if (idx == currentLine) return;
         currentLine = idx;
         final int cur = idx;
-        tvCurrent.animate().alpha(0f).setDuration(90).withEndAction(() -> {
-            tvCurrent.setText(cur >= 0 ? lines.get(cur)[1] : "小灵 Pro");
-            tvCurrent.animate().alpha(1f).setDuration(160).start();
+        String now = cur >= 0 ? lines.get(cur)[1] : "小灵 Pro";
+        String nxt = cur + 1 < lines.size() ? lines.get(cur + 1)[1] : "";
+        lyricText.animate().alpha(0.25f).setDuration(70).withEndAction(() -> {
+            lyricText.setLines(now, nxt);
+            lyricText.animate().alpha(1f).setDuration(150).start();
         }).start();
-        tvNext.setText(cur + 1 < lines.size() ? lines.get(cur + 1)[1] : "");
     }
 
     public static boolean canOverlay(Context ctx) {

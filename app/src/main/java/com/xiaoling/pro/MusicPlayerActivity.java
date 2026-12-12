@@ -73,6 +73,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         lyricView.setOnOffsetListener(this::showOffsetDialog);
         lyricView.setOnRetryListener(this::forceReloadLyric);
         initLook();
+        playEnterAnimation();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
 
@@ -172,6 +173,30 @@ public class MusicPlayerActivity extends AppCompatActivity {
         });
     }
 
+
+    /** 进播放页的动效：封面从略小放大、歌词上浮、按钮渐次亮起 */
+    private void playEnterAnimation() {
+        if (ivBigCover != null) {
+            ivBigCover.setAlpha(0f);
+            ivBigCover.setScaleX(0.9f);
+            ivBigCover.setScaleY(0.9f);
+            ivBigCover.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(380).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
+        if (lyricView != null) {
+            lyricView.setAlpha(0f);
+            lyricView.setTranslationY(Icons.dp(this, 18));
+            lyricView.animate().alpha(1f).translationY(0f).setStartDelay(120)
+                    .setDuration(420).start();
+        }
+        int[] ids = {R.id.btnBack, R.id.btnFav, R.id.btnLoop, R.id.btnSpeed, R.id.btnSleep, R.id.btnShare};
+        for (int i = 0; i < ids.length; i++) {
+            android.view.View v = findViewById(ids[i]);
+            if (v == null) continue;
+            v.setAlpha(0f);
+            v.animate().alpha(1f).setStartDelay(160 + i * 40L).setDuration(300).start();
+        }
+    }
 
     /** 播放页也换成代码图标 + 玻璃 */
     /** 让封面虚化铺到状态栏后面，不再在顶部露出奇怪的一条背景 */

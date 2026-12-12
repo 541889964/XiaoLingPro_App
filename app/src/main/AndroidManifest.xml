@@ -14,6 +14,8 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
 
     <application
         android:name=".XLApp"
@@ -49,6 +51,10 @@
         <activity
             android:name=".AuthorActivity"
             android:exported="false" />
+        <activity
+            android:name=".GalleryPickerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize" />
 
         <service
             android:name=".MusicService"
