@@ -1,0 +1,16 @@
+
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application android:allowBackup="true" android:icon="@mipmap/ic_launcher" android:label="小灵Pro" android:theme="@style/Theme.XiaoLing" android:usesCleartextTraffic="true">
+        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+        <activity android:name=".SettingsActivity" />
+        <activity android:name=".AuthorActivity" />
+        <service android:name=".MusicService" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".LyricService" />
+    </application>
+</manifest>

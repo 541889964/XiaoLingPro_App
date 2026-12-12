@@ -1,0 +1,1 @@
+<resources><style name="Theme.XiaoLing" parent="Theme.MaterialComponents.DayNight.NoActionBar"><item name="android:windowBackground">@android:color/transparent</item></style></resources>
