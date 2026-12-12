@@ -14,7 +14,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -34,7 +33,7 @@ public class AuthorActivity extends AppCompatActivity {
     public static final String DOUYIN_PKG = "com.ss.android.ugc.aweme";
     public static final String DOUYIN_WEB = "https://www.douyin.com/";
 
-    private ActivityResultLauncher<PickVisualMediaRequest> pickAvatar;
+    private ActivityResultLauncher<Boolean> pickAvatar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,7 +41,7 @@ public class AuthorActivity extends AppCompatActivity {
         setContentView(R.layout.activity_author);
         Backdrop.apply(this);
 
-        pickAvatar = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
+        pickAvatar = registerForActivityResult(new PickMediaContract(), uri -> {
             if (uri == null) return;
             UserProfile.saveAvatar(this, uri);
             bindAvatar();
@@ -74,8 +73,7 @@ public class AuthorActivity extends AppCompatActivity {
             Glide.with(this).load(src).transform(new CircleCrop()).into(avatar);
         }
 
-        View.OnClickListener pick = v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
+        View.OnClickListener pick = v -> pickAvatar.launch(false);
         avatar.setOnClickListener(pick);
         fallback.setOnClickListener(pick);
         avatar.setOnLongClickListener(v -> {

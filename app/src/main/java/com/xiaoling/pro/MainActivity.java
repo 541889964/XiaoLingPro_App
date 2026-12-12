@@ -25,7 +25,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -79,7 +78,7 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver rx;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private ActivityResultLauncher<PickVisualMediaRequest> pickAvatar, pickWallImage, pickWallVideo;
+    private ActivityResultLauncher<Boolean> pickAvatar, pickWallImage, pickWallVideo;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -191,13 +190,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initLaunchers() {
-        pickAvatar = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
+        pickAvatar = registerForActivityResult(new PickMediaContract(), uri -> {
             if (uri == null) return;
             UserProfile.saveAvatar(this, uri);
             bindAvatar();
             toast("头像已更新");
         });
-        pickWallImage = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
+        pickWallImage = registerForActivityResult(new PickMediaContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, false)) {
                 applyWallpaper();
@@ -206,7 +205,7 @@ public class MainActivity extends AppCompatActivity {
                 toast("这张图导入失败了，换一张试试");
             }
         });
-        pickWallVideo = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
+        pickWallVideo = registerForActivityResult(new PickMediaContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, true)) {
                 applyWallpaper();
@@ -216,8 +215,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        avatarBox.setOnClickListener(v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build()));
+        avatarBox.setOnClickListener(v -> pickAvatar.launch(false));
         avatarBox.setOnLongClickListener(v -> {
             UserProfile.setAvatar(this, "");
             bindAvatar();
@@ -879,10 +877,8 @@ public class MainActivity extends AppCompatActivity {
         Sheet.show(this, "背景", new String[]{"camera", "video", "back"},
                 new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
                 index -> {
-                    if (index == 0) pickWallImage.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
-                    else if (index == 1) pickWallVideo.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly.INSTANCE).build());
+                    if (index == 0) pickWallImage.launch(false);
+                    else if (index == 1) pickWallVideo.launch(true);
                     else {
                         WallpaperUtil.setWallpaper(this, "none", "");
                         applyWallpaper();
