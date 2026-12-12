@@ -23,6 +23,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
     private ImageView btnPlay, btnFav, ivBigCover, ivBackdrop;
+    private android.animation.ObjectAnimator vinylAnim;
     private LyricView lyricView;
     private String boundRid = "";
     private SeekBar seekBar;
@@ -101,6 +102,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         return false;
                     }
                 });
+        initVinyl();
         ivBigCover.setOnTouchListener((v, e) -> {
             gd.onTouchEvent(e);
             return true;
@@ -173,6 +175,46 @@ public class MusicPlayerActivity extends AppCompatActivity {
         });
     }
 
+
+    /** 黑胶模式：封面匀速转；长按封面随时开关 */
+    private void initVinyl() {
+        if (getIntent() != null && getIntent().getBooleanExtra("vinyl", false)) {
+            startVinyl();
+        }
+        ivBigCover.setOnLongClickListener(v -> {
+            if (vinylAnim != null) {
+                stopVinyl();
+                android.widget.Toast.makeText(this, "黑胶模式已关闭", android.widget.Toast.LENGTH_SHORT).show();
+            } else {
+                startVinyl();
+                android.widget.Toast.makeText(this, "黑胶模式已开启", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        });
+    }
+
+    private void startVinyl() {
+        if (vinylAnim != null) return;
+        vinylAnim = android.animation.ObjectAnimator.ofFloat(ivBigCover, "rotation", 0f, 360f);
+        vinylAnim.setDuration(16000);
+        vinylAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        vinylAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        vinylAnim.start();
+    }
+
+    private void stopVinyl() {
+        if (vinylAnim != null) {
+            vinylAnim.cancel();
+            vinylAnim = null;
+            ivBigCover.setRotation(0f);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopVinyl();
+        super.onDestroy();
+    }
 
     /** 进播放页的动效：封面从略小放大、歌词上浮、按钮渐次亮起 */
     private void playEnterAnimation() {

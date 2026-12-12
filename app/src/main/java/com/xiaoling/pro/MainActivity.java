@@ -100,6 +100,24 @@ public class MainActivity extends AppCompatActivity {
         setTab(TAB_HOME);
         bindAvatar();
         render();
+        handleIntent(getIntent());
+    }
+
+    /** 外部（歌手电台等）带关键词进来时直接搜 */
+    private void handleIntent(Intent it) {
+        if (it == null) return;
+        String q = it.getStringExtra("q");
+        if (q == null) return;
+        it.removeExtra("q");
+        etSearch.setText(q);
+        doSearch(q);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
     }
 
     // ==================== 视图 ====================
@@ -797,6 +815,10 @@ public class MainActivity extends AppCompatActivity {
         rows.addView(featureRow("shuffle", "随机来一首", "从收藏和最近播放里抽", v -> playRandom()));
         rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
         rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));
+        rows.addView(featureRow("spark", "创意实验室", "歌词海报 · 听歌报告 · 电台", v -> {
+            startActivity(new Intent(this, CreativityActivity.class));
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        }));
         rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v -> openPlayer()));
         rows.addView(featureRow("mic", "桌面歌词", "悬浮歌词开关", v -> toggleLyric()));
         rows.addView(featureRow("settings", "更多设置", "缓存 / 关于 / 清理", v ->

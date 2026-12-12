@@ -52,6 +52,10 @@
             android:name=".AuthorActivity"
             android:exported="false" />
         <activity
+            android:name=".CreativityActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize" />
+        <activity
             android:name=".GalleryPickerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize" />
