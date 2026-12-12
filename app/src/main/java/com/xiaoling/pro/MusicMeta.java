@@ -35,6 +35,7 @@ public class MusicMeta {
 
     private static final Map<String, Info> CACHE = new HashMap<>();
     private static final Set<String> LOADING = new HashSet<>();
+    private static final Map<String, List<Cb>> WAITERS = new HashMap<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static File dir;
 
@@ -88,7 +89,15 @@ public class MusicMeta {
         }
         synchronized (LOADING) {
             if (LOADING.contains(rid)) {
-                // 已经在拉，等它自己写缓存；这里不回回调，避免重复请求
+                // 已经在拉：把回调挂上去，等结果回来一起通知，避免重复请求也不丢回调
+                if (cb != null) {
+                    List<Cb> list = WAITERS.get(rid);
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        WAITERS.put(rid, list);
+                    }
+                    list.add(cb);
+                }
                 return;
             }
             LOADING.add(rid);
@@ -119,6 +128,13 @@ public class MusicMeta {
                 synchronized (CACHE) {
                     CACHE.put(rid, out);
                 }
+            }
+            final List<Cb> waiting;
+            synchronized (LOADING) {
+                waiting = WAITERS.remove(rid);
+            }
+            if (waiting != null) {
+                for (Cb w : waiting) UI.post(() -> w.onInfo(out));
             }
             if (cb != null) UI.post(() -> cb.onInfo(out));
         }).start();
