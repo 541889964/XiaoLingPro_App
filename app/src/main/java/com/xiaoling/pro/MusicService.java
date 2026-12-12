@@ -13,7 +13,6 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
-import androidx.core.app.ServiceCompat;
 
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
@@ -161,17 +160,19 @@ public class MusicService extends Service {
 
     private void startForegroundCompat() {
         Notification n = buildNotification();
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0;
         try {
-            ServiceCompat.startForeground(this, NOTIFY_ID, n, type);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFY_ID, n);
+            }
         } catch (Exception ignored) {
         }
     }
 
     private void stopForegroundCompat() {
         try {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+            stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (Exception ignored) {
         }
     }
