@@ -1,5 +1,11 @@
 name: Build & Release APK
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: 'ABI 列表（逗号分隔）'
+        default: 'arm64-v8a,armeabi-v7a'
 permissions:
   contents: write
 jobs:
@@ -17,7 +23,7 @@ jobs:
     - name: Generate Keystore
       run: keytool -genkey -v -keystore app/release.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias mykey -storepass 123456 -keypass 123456 -dname "CN=Android,O=Android,C=US"
     - name: Build APK
-      run: gradle assembleRelease
+      run: gradle assembleRelease -Pabis=${{ github.event.inputs.abis || 'arm64-v8a,armeabi-v7a' }}
     - uses: softprops/action-gh-release@v2
       with:
         files: app/build/outputs/apk/release/app-release.apk
