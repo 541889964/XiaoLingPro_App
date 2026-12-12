@@ -64,6 +64,12 @@ public class LyricService extends Service {
     private FloatLyricView lyricText;
     private ImageView btnLock;
     private LinearLayout btns;
+    private LinearLayout islandRow;
+    private ImageView islandPlay;
+    private boolean islandExpanded = false;
+    private boolean islandHidden = false;
+    private android.database.ContentObserver volumeWatcher;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private WindowManager.LayoutParams params;
     private BroadcastReceiver receiver;
     private SharedPreferences sp;
@@ -127,6 +133,9 @@ public class LyricService extends Service {
         }
         panel.post(this::clampPosition);
         panel.postDelayed(() -> applyStyle(sp.getInt("style", FloatLyricView.STYLE_CAPSULE)), 60);
+        islandHidden = sp.getBoolean("island_hidden", false);
+        panel.postDelayed(this::refreshIsland, 120);
+        watchVolumeKeys();
 
         IntentFilter uiFilter = new IntentFilter(XLApp.ACTION_UI);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -148,6 +157,9 @@ public class LyricService extends Service {
                     lyricText.setLines(name, "歌词加载中…");
                 }
                 boolean playing = intent.getBooleanExtra("playing", false);
+                if (islandPlay != null) {
+                    Icons.set(islandPlay, playing ? "pause" : "play", 0xE6FFFFFF);
+                }
                 updateLine(pos, playing);
             }
         };
@@ -211,6 +223,32 @@ public class LyricService extends Service {
         closeLp.topMargin = Icons.dp(this, 6);
         btns.addView(btnClose, closeLp);
 
+        // 灵动岛展开后就是通知栏那一排：上一首 / 播暂停 / 下一首 / 锁定 / 隐藏
+        islandRow = new LinearLayout(this);
+        islandRow.setOrientation(LinearLayout.HORIZONTAL);
+        islandRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable irBg = new GradientDrawable();
+        irBg.setColor(0xF0000000);
+        irBg.setCornerRadius(Icons.dp(this, 24));
+        islandRow.setBackground(irBg);
+        islandRow.setPadding(Icons.dp(this, 8), Icons.dp(this, 6),
+                Icons.dp(this, 8), Icons.dp(this, 6));
+
+        islandRow.addView(islandBtn("prev", v -> sendMusic("PREV")), islandLp());
+        islandPlay = islandBtn("play", v -> sendMusic("TOGGLE"));
+        islandRow.addView(islandPlay, islandLp());
+        islandRow.addView(islandBtn("next", v -> sendMusic("NEXT")), islandLp());
+        islandRow.addView(islandBtn("lock", v -> {
+            setLocked(!locked);
+            android.widget.Toast.makeText(this, locked ? "歌词已锁定" : "歌词已解锁",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            refreshIsland();
+        }), islandLp());
+        islandRow.addView(islandBtn("close", v -> hideIsland()), islandLp());
+        islandRow.setVisibility(View.GONE);
+        panel.addView(islandRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         btnLock.setOnClickListener(v -> {
             setLocked(!locked);
             android.widget.Toast.makeText(this,
@@ -245,6 +283,7 @@ public class LyricService extends Service {
                     case MotionEvent.ACTION_MOVE:
                         boolean islandNow = lyricText != null
                                 && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
+                        if (locked && !islandNow) return true;
                         params.x = islandNow ? 0 : startX + (int) (e.getRawX() - downX);
                         params.y = startY + (int) (e.getRawY() - downY);
                         safeUpdate();
@@ -263,18 +302,16 @@ public class LyricService extends Service {
                         }
                         if (Math.abs(e.getRawX() - downX) < 8 && Math.abs(e.getRawY() - downY) < 8) {
                             long now = System.currentTimeMillis();
+                            boolean island = lyricText != null
+                                    && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
                             if (now - lastTap < 320) {
-                                cycleFontSize();
                                 lastTap = 0;
+                                if (island) openPlayer();
+                                else cycleFontSize();
                             } else {
                                 lastTap = now;
-                                // 单击浮窗直接进播放页
-                                try {
-                                    Intent open = new Intent(LyricService.this, MusicPlayerActivity.class);
-                                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                    startActivity(open);
-                                } catch (Exception ignored) {
-                                }
+                                if (island) toggleIslandExpanded();
+                                else openPlayer();
                             }
                         }
                         return true;
@@ -283,6 +320,112 @@ public class LyricService extends Service {
                 }
             }
         });
+    }
+
+    private LinearLayout.LayoutParams islandLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 34), Icons.dp(this, 34));
+        lp.leftMargin = Icons.dp(this, 2);
+        lp.rightMargin = Icons.dp(this, 2);
+        return lp;
+    }
+
+    private ImageView islandBtn(String icon, View.OnClickListener l) {
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, icon, 0xE6FFFFFF);
+        iv.setPadding(Icons.dp(this, 8), Icons.dp(this, 8),
+                Icons.dp(this, 8), Icons.dp(this, 8));
+        iv.setOnClickListener(v -> {
+            l.onClick(v);
+            scheduleCollapse();
+        });
+        Icons.press(iv);
+        return iv;
+    }
+
+    private void sendMusic(String action) {
+        try {
+            Intent i = new Intent(this, MusicService.class);
+            i.setAction(action);
+            startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void openPlayer() {
+        try {
+            Intent open = new Intent(this, MusicPlayerActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(open);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 岛展不展开、按钮露不露，全在这里统一算 */
+    private void refreshIsland() {
+        if (panel == null || lyricText == null) return;
+        boolean island = lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
+        panel.setVisibility(islandHidden ? View.GONE : View.VISIBLE);
+        if (islandRow != null) {
+            islandRow.setVisibility(island && islandExpanded ? View.VISIBLE : View.GONE);
+        }
+        lyricText.setVisibility(island && islandExpanded ? View.GONE : View.VISIBLE);
+        if (btns != null) btns.setVisibility(island || locked ? View.GONE : View.VISIBLE);
+        if (btnLock != null) btnLock.setVisibility(locked ? View.GONE : View.VISIBLE);
+    }
+
+    private void toggleIslandExpanded() {
+        if (islandExpanded) {
+            islandExpanded = false;
+            refreshIsland();
+            return;
+        }
+        islandExpanded = true;
+        refreshIsland();
+        scheduleCollapse();
+    }
+
+    private void scheduleCollapse() {
+        ui.removeCallbacks(collapseTask);
+        ui.postDelayed(collapseTask, 6000);
+    }
+
+    private final Runnable collapseTask = () -> {
+        if (!islandExpanded) return;
+        islandExpanded = false;
+        refreshIsland();
+    };
+
+    /** 手动收起灵动岛；之后按音量键会自己回来 */
+    private void hideIsland() {
+        islandHidden = true;
+        islandExpanded = false;
+        sp.edit().putBoolean("island_hidden", true).apply();
+        refreshIsland();
+        android.widget.Toast.makeText(this, "灵动岛已隐藏 · 按音量键可唤回",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** 音量键会改系统音量值，监听它就等于监听了音量键 */
+    private void watchVolumeKeys() {
+        try {
+            volumeWatcher = new android.database.ContentObserver(ui) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    super.onChange(selfChange);
+                    if (lyricText == null
+                            || lyricText.getStyle() != FloatLyricView.STYLE_ISLAND) return;
+                    if (!islandHidden) return;
+                    islandHidden = false;
+                    sp.edit().putBoolean("island_hidden", false).apply();
+                    refreshIsland();
+                }
+            };
+            getContentResolver().registerContentObserver(
+                    android.provider.Settings.System.getUriFor("volume_music"),
+                    false, volumeWatcher);
+        } catch (Exception ignored) {
+        }
     }
 
     private int statusBarHeight() {
@@ -359,6 +502,7 @@ public class LyricService extends Service {
             for (int i = 1; i < panel.getChildCount(); i++) {
                 panel.getChildAt(i).setVisibility(island || locked ? View.GONE : View.VISIBLE);
             }
+            refreshIsland();
             panel.requestLayout();
             safeUpdate();
             panel.post(this::clampPosition);
@@ -396,7 +540,9 @@ public class LyricService extends Service {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        if (locked) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        // 灵动岛锁定时仍然要能点：岛上的锁按钮就是解锁入口；其它样式锁了才是完全穿透
+        boolean island = lyricText != null && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
+        if (locked && !island) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         params.flags = flags;
         safeUpdate();
         if (btnLock != null) btnLock.setVisibility(locked ? View.GONE : View.VISIBLE);
@@ -505,6 +651,10 @@ public class LyricService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        try {
+            if (volumeWatcher != null) getContentResolver().unregisterContentObserver(volumeWatcher);
+        } catch (Exception ignored) {
+        }
         try {
             unregisterReceiver(uiRx);
         } catch (Exception ignored) {

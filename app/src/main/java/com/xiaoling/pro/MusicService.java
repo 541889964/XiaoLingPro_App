@@ -63,6 +63,7 @@ public class MusicService extends Service {
     private AudioFocusRequest focusReq;
     private boolean pausedByFocus = false;
     private boolean pausedByMic = false;
+    private long lastSave = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaSessionCompat session;
@@ -76,6 +77,10 @@ public class MusicService extends Service {
             syncSession();
             checkSleep();
             checkRecording();
+            if (System.currentTimeMillis() - lastSave > 5000) {
+                lastSave = System.currentTimeMillis();
+                saveLast();
+            }
             handler.postDelayed(this, 500);
         }
     };
@@ -254,7 +259,11 @@ public class MusicService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
+        // 被系统回收后 START_STICKY 会带 null intent 回来：把上次的歌接上
+        if (intent == null || intent.getAction() == null) {
+            resumeLast();
+            return START_STICKY;
+        }
         String action = intent.getAction();
 
         switch (action) {
@@ -354,7 +363,64 @@ public class MusicService extends Service {
 
         handler.removeCallbacks(ticker);
         handler.post(ticker);
-        return START_NOT_STICKY;
+        return START_STICKY;
+    }
+
+    /** 任务被划掉、进程被回收后，接着上次那首放 */
+    private void resumeLast() {
+        try {
+            android.content.SharedPreferences sp =
+                    getSharedPreferences("play_last", MODE_PRIVATE);
+            String raw = sp.getString("queue", "");
+            if (raw.isEmpty()) return;
+            if (!sp.getBoolean("resume", true)) return;
+            queue.clear();
+            for (String line : raw.split("\n")) {
+                String[] p = line.split("\u0001", -1);
+                if (p.length >= 3) queue.add(new String[]{p[0], p[1], p[2]});
+            }
+            if (queue.isEmpty()) return;
+            index = Math.max(0, Math.min(sp.getInt("index", 0), queue.size() - 1));
+            final long pos = sp.getLong("pos", 0);
+            final boolean playing = sp.getBoolean("playing", true);
+            startForegroundCompat();
+            playIndex(index);
+            if (pos > 1500) {
+                handler.postDelayed(() -> {
+                    if (player != null) player.seekTo(pos);
+                    if (!playing) player.pause();
+                }, 1500);
+            } else if (!playing) {
+                handler.postDelayed(() -> {
+                    if (player != null) player.pause();
+                }, 800);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void saveLast() {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String[] q : queue) {
+                sb.append(q[0]).append('\u0001').append(q[1]).append('\u0001')
+                        .append(q[2]).append('\n');
+            }
+            getSharedPreferences("play_last", MODE_PRIVATE).edit()
+                    .putString("queue", sb.toString())
+                    .putInt("index", index)
+                    .putLong("pos", player == null ? 0 : player.getCurrentPosition())
+                    .putBoolean("playing", player != null && player.isPlaying())
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 从最近任务划掉也别停：前台服务继续放，通知栏还能控制
+        saveLast();
+        super.onTaskRemoved(rootIntent);
     }
 
     private void playIndex(final int i) {
