@@ -75,7 +75,7 @@ public class AuthorActivity extends AppCompatActivity {
         }
 
         View.OnClickListener pick = v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
         avatar.setOnClickListener(pick);
         fallback.setOnClickListener(pick);
         avatar.setOnLongClickListener(v -> {

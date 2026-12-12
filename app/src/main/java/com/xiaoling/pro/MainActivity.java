@@ -217,7 +217,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         avatarBox.setOnClickListener(v -> pickAvatar.launch(new PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()));
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build()));
         avatarBox.setOnLongClickListener(v -> {
             UserProfile.setAvatar(this, "");
             bindAvatar();
@@ -880,9 +880,9 @@ public class MainActivity extends AppCompatActivity {
                 new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
                 index -> {
                     if (index == 0) pickWallImage.launch(new PickVisualMediaRequest.Builder()
-                            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
                     else if (index == 1) pickWallVideo.launch(new PickVisualMediaRequest.Builder()
-                            .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly).build());
+                .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly.INSTANCE).build());
                     else {
                         WallpaperUtil.setWallpaper(this, "none", "");
                         applyWallpaper();
