@@ -11,13 +11,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <com.google.android.exoplayer2.ui.PlayerView
+    <com.xiaoling.pro.VideoBackdropView
         android:id="@+id/bgPlayer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="gone"
-        app:resize_mode="zoom"
-        app:use_controller="false" />
+        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/bgImage"

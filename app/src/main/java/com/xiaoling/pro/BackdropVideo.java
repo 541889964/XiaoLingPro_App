@@ -6,12 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.PlaybackException;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.ui.AspectRatioFrameLayout;
-import com.google.android.exoplayer2.ui.PlayerView;
+
 
 /**
  * 全局动态壁纸：静态图铺窗口背景，视频用一层静音循环的播放器垫在所有内容下面。
@@ -19,9 +14,7 @@ import com.google.android.exoplayer2.ui.PlayerView;
  */
 public final class BackdropVideo {
 
-    private ExoPlayer player;
-    private PlayerView view;
-    private boolean paused;
+    private VideoBackdropView view;
 
     public static boolean hasWallpaper(Activity a) {
         String[] cur = Backdrop.current(a);
@@ -49,59 +42,25 @@ public final class BackdropVideo {
         ViewGroup content = a.findViewById(android.R.id.content);
         if (content == null) return;
 
-        view = new PlayerView(a);
-        view.setUseController(false);
-        view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
-        view.setShutterBackgroundColor(Color.TRANSPARENT);
+        view = new VideoBackdropView(a);
         view.setFocusable(false);
-
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        if (content instanceof FrameLayout) {
-            content.addView(view, 0, lp);
-        } else {
-            content.addView(view, 0, lp);
-        }
-        view.setAlpha(0.92f);
-
-        player = new ExoPlayer.Builder(a).build();
-        player.setRepeatMode(Player.REPEAT_MODE_ONE);
-        player.setVolume(0f);
-        view.setPlayer(player);
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlayerError(PlaybackException error) {
-                if (view != null) view.setVisibility(View.GONE);
-            }
-        });
-        player.setMediaItem(MediaItem.fromUri(WallpaperUtil.toUri(path)));
-        player.prepare();
-        player.setPlayWhenReady(true);
+        content.addView(view, 0, lp);
+        view.setVideo(WallpaperUtil.toUri(path));
     }
 
     public void pause() {
-        if (player != null) {
-            paused = true;
-            player.setPlayWhenReady(false);
-        }
+        if (view != null) view.pause();
     }
 
     public void resume() {
-        if (player != null && paused) {
-            paused = false;
-            player.setPlayWhenReady(true);
-        }
+        if (view != null) view.resume();
     }
 
     public void release() {
-        if (player != null) {
-            try {
-                player.release();
-            } catch (Exception ignored) {
-            }
-            player = null;
-        }
         if (view != null) {
+            view.release();
             try {
                 ((ViewGroup) view.getParent()).removeView(view);
             } catch (Exception ignored) {

@@ -1,0 +1,122 @@
+package com.xiaoling.pro;
+
+import android.content.Context;
+import android.graphics.Matrix;
+import android.net.Uri;
+import android.view.TextureView;
+import android.widget.FrameLayout;
+
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.MediaItem;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.video.VideoSize;
+
+/**
+ * 视频底色。
+ *
+ * 之前用 PlayerView（内部是 SurfaceView），SurfaceView 是单独一层，
+ * 和窗口背景、透明布局叠在一起时经常被“挖洞”盖住，表现就是只看到一帧静态画面。
+ * 这里改用 TextureView，视频就是普通视图，铺在谁下面就是谁下面，画面实时动。
+ */
+public class VideoBackdropView extends FrameLayout {
+
+    private final TextureView texture;
+    private ExoPlayer player;
+    private Uri uri;
+    private boolean paused;
+    private int videoW = 0, videoH = 0;
+
+    public VideoBackdropView(Context c) {
+        super(c);
+        setClipChildren(true);
+        texture = new TextureView(c);
+        texture.setOpaque(false);
+        addView(texture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+
+    /** 同一段视频重复设置不会重启，换视频才重新准备 */
+    public void setVideo(Uri u) {
+        if (u == null) return;
+        if (u.equals(uri) && player != null) {
+            resume();
+            return;
+        }
+        uri = u;
+        ensurePlayer();
+        try {
+            player.setMediaItem(MediaItem.fromUri(u));
+            player.prepare();
+            player.setPlayWhenReady(!paused);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void clear() {
+        uri = null;
+        if (player != null) {
+            try {
+                player.stop();
+                player.clearMediaItems();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void ensurePlayer() {
+        if (player != null) return;
+        player = new ExoPlayer.Builder(getContext()).build();
+        player.setRepeatMode(Player.REPEAT_MODE_ONE);
+        player.setVolume(0f);
+        player.setVideoTextureView(texture);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onVideoSizeChanged(VideoSize size) {
+                videoW = size.width;
+                videoH = size.height;
+                applyCrop();
+            }
+        });
+    }
+
+    public void play() {
+        resume();
+    }
+
+    public void resume() {
+        paused = false;
+        if (player != null) player.setPlayWhenReady(true);
+    }
+
+    public void pause() {
+        paused = true;
+        if (player != null) player.setPlayWhenReady(false);
+    }
+
+    /** 按 ZOOM 铺满：视频比例和屏幕不一致时裁掉多余部分，不变形 */
+    private void applyCrop() {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0 || videoW <= 0 || videoH <= 0) return;
+        float scale = Math.max(w / (float) videoW, h / (float) videoH);
+        Matrix m = new Matrix();
+        m.setScale(scale, scale, w / 2f, h / 2f);
+        texture.setTransform(m);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        applyCrop();
+    }
+
+    public void release() {
+        if (player != null) {
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+            player = null;
+        }
+        uri = null;
+    }
+}

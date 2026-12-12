@@ -212,40 +212,78 @@ public class FoliaStageView extends View {
         float[] rotY = new float[n];
         float[] dy = new float[n];
         float[] dz = new float[n];
-        float gap = base * 0.06f;
-        float total = gap * (n - 1);
+        float gap = base * 0.05f;
         for (int i = 0; i < n; i++) {
-            size[i] = base * (0.74f + 0.58f * rnd(idx, i, 1));
-            rotX[i] = (rnd(idx, i, 2) - 0.5f) * 13f;
+            size[i] = base * (0.66f + 0.76f * rnd(idx, i, 1));
+            rotX[i] = (rnd(idx, i, 2) - 0.5f) * 12f;
             rotY[i] = (rnd(idx, i, 3) - 0.5f) * 18f;
-            dy[i] = (rnd(idx, i, 4) - 0.5f) * base * 0.95f;
+            dy[i] = (rnd(idx, i, 4) - 0.5f) * base * 0.86f;
             dz[i] = (rnd(idx, i, 5) - 0.5f) * 18f;
-            total += size[i];
         }
-        float maxW = getWidth() - Icons.dp(getContext(), 44);
-        float fit = total > maxW ? maxW / total : 1f;
 
+        float maxW = getWidth() - Icons.dp(getContext(), 38);
+        int split = -1;
+        if (rowWidth(size, 0, n, gap) > maxW && n >= 4) {
+            float best = Float.MAX_VALUE;
+            for (int k = 2; k <= n - 2; k++) {
+                float w = Math.max(rowWidth(size, 0, k, gap), rowWidth(size, k, n, gap));
+                if (w < best) {
+                    best = w;
+                    split = k;
+                }
+            }
+        }
+
+        float fit;
+        if (split > 0) {
+            fit = Math.min(1f, maxW / Math.max(rowWidth(size, 0, split, gap),
+                    rowWidth(size, split, n, gap)));
+        } else {
+            fit = Math.min(1f, maxW / rowWidth(size, 0, n, gap));
+        }
+
+        int singing = (int) Math.floor(prog * n);
+        if (split > 0) {
+            float shift = (rnd(idx, 0, 9) - 0.5f) * base * 0.22f;
+            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
+                    0, split, cx + shift * 0.5f, cy - base * 0.46f, singing);
+            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
+                    split, n, cx - shift, cy + base * 0.62f, singing);
+        } else {
+            drawRow(c, text, size, rotX, rotY, dy, dz, gap, fit,
+                    0, n, cx, cy, singing);
+        }
+    }
+
+    private float rowWidth(float[] size, int from, int to, float gap) {
+        if (to <= from) return 0;
+        float w = gap * (to - from - 1);
+        for (int i = from; i < to; i++) w += size[i];
+        return w;
+    }
+
+    private void drawRow(Canvas c, String text, float[] size, float[] rotX, float[] rotY,
+                         float[] dy, float[] dz, float gap, float fit,
+                         int from, int to, float cx, float baseY, int singing) {
+        float total = rowWidth(size, from, to, gap) * fit;
+        float x = cx - total / 2f;
         float density = getResources().getDisplayMetrics().density;
         cam.setLocation(0, 0, -6f * density);
 
-        float x = cx - total * fit / 2f;
-        int singing = (int) Math.floor(prog * n);
-
-        for (int i = 0; i < n; i++) {
+        for (int i = from; i < to; i++) {
             String ch = String.valueOf(text.charAt(i));
             float s = size[i] * fit;
             tp.setTextSize(s);
             float cw = tp.measureText(ch);
             float px = x + cw / 2f;
-            float py = cy + dy[i] * fit;
+            float py = baseY + dy[i] * fit;
 
             boolean done = i < singing;
             boolean active = i == singing;
-            tp.setColor(active ? mix(accent, 0xFFFFFFFF, 0.25f) : 0xFFFFFFFF);
-            tp.setAlpha(active ? 255 : (done ? 245 : 96));
-            float glowR = s * (active ? 0.55f : 0.34f);
-            tp.setShadowLayer(glowR, 0, s * 0.05f,
-                    (accent & 0x00FFFFFF) | ((active ? 0x88 : (done ? 0x3A : 0x14)) << 24));
+            tp.setColor(active ? mix(accent, 0xFFFFFFFF, 0.18f) : 0xFFFFFFFF);
+            tp.setAlpha(active ? 255 : (done ? 240 : 78));
+            tp.setShadowLayer(s * (active ? 0.62f : 0.34f), 0, s * 0.05f,
+                    (accent & 0x00FFFFFF) | ((active ? 0x92 : (done ? 0x38 : 0x10)) << 24));
 
             cam.save();
             cam.translate(0, 0, dz[i] * fit);
@@ -256,12 +294,17 @@ public class FoliaStageView extends View {
             mat.preTranslate(-px, -py);
             mat.postTranslate(px, py);
 
-            float bump = active ? 1.10f : 1f;
+            if (active) {
+                deco.setShader(new RadialGradient(px, py - s * 0.05f, s * 1.5f,
+                        (accent & 0x00FFFFFF) | 0x66000000, 0x00000000, Shader.TileMode.CLAMP));
+                c.drawCircle(px, py - s * 0.05f, s * 1.5f, deco);
+                deco.setShader(null);
+            }
+
+            float bump = active ? 1.18f : 1f;
             int save = c.save();
             c.concat(mat);
-            if (bump != 1f) {
-                c.scale(bump, bump, px, py);
-            }
+            if (bump != 1f) c.scale(bump, bump, px, py);
             c.drawText(ch, px, py + s * 0.33f, tp);
             c.restoreToCount(save);
 

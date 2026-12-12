@@ -39,6 +39,10 @@ public class GlassDrawable extends Drawable {
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grain = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** 玻璃颗粒：一层极淡的噪点，避免大面积渐变看起来像塑料 */
+    private static Bitmap NOISE;
 
     private final Path clip = new Path();
     private final RectF rect = new RectF();
@@ -50,9 +54,15 @@ public class GlassDrawable extends Drawable {
         this.host = new WeakReference<>(host);
         this.radius = radius;
         ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(1.18f);
+        cm.setSaturation(1.42f);
+        cm.postConcat(new ColorMatrix(new float[]{
+                1.06f, 0, 0, 0, 6,
+                0, 1.03f, 0, 0, 4,
+                0, 0, 1.02f, 0, 2,
+                0, 0, 0, 1, 0}));
         backdropPaint.setColorFilter(new ColorMatrixColorFilter(cm));
-        backdropPaint.setAlpha(248);
+        backdropPaint.setAlpha(238);
+        if (NOISE == null) NOISE = makeNoise();
     }
 
     @Override
@@ -104,6 +114,23 @@ public class GlassDrawable extends Drawable {
                 0x00000000, 0x38000000, Shader.TileMode.CLAMP));
         c.drawRect(rect, fill);
 
+        // 左右边缘的柱面压暗：玻璃是立体的，不是一张纸
+        fill.setShader(new LinearGradient(b.left, b.top, b.left + b.width() * 0.09f, b.top,
+                0x1C000000, 0x00000000, Shader.TileMode.CLAMP));
+        c.drawRect(b.left, b.top, b.left + b.width() * 0.09f, b.bottom, fill);
+        fill.setShader(new LinearGradient(b.right - b.width() * 0.09f, b.top, b.right, b.top,
+                0x00000000, 0x1C000000, Shader.TileMode.CLAMP));
+        c.drawRect(b.right - b.width() * 0.09f, b.top, b.right, b.bottom, fill);
+
+        // 颗粒
+        if (NOISE != null) {
+            grain.setShader(new android.graphics.BitmapShader(
+                    NOISE, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
+            grain.setAlpha(16);
+            c.drawRect(rect, grain);
+            grain.setShader(null);
+        }
+
         c.restoreToCount(save);
 
         // 外描边：左上亮 → 右下几乎透明
@@ -149,6 +176,19 @@ public class GlassDrawable extends Drawable {
 
         c.drawBitmap(BACKDROP, matrix, backdropPaint);
         return true;
+    }
+
+    private static Bitmap makeNoise() {
+        int n = 96;
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        java.util.Random r = new java.util.Random(7);
+        int[] pix = new int[n * n];
+        for (int i = 0; i < pix.length; i++) {
+            int v = 128 + r.nextInt(96) - 48;
+            pix[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+        }
+        b.setPixels(pix, 0, n, 0, 0, n, n);
+        return b;
     }
 
     @Override

@@ -65,7 +65,13 @@ public class Backdrop {
                 View root = content.getChildAt(0);
                 root.setBackgroundColor(Color.TRANSPARENT);
             }
-            a.getWindow().setBackgroundDrawable(new BitmapDrawable(a.getResources(), b));
+            // 视频壁纸不要把首帧塞进窗口背景，否则视频没播起来时看到的就是一张静态帧
+            if ("video".equals(current(a)[0])) {
+                a.getWindow().setBackgroundDrawable(
+                        new android.graphics.drawable.ColorDrawable(0xFF0B0806));
+            } else {
+                a.getWindow().setBackgroundDrawable(new BitmapDrawable(a.getResources(), b));
+            }
             GlassDrawable.BACKDROP = BlurUtil.blur(b, 30);
         } catch (Exception ignored) {
         }

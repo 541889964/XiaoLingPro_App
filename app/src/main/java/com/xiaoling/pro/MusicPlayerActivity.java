@@ -38,11 +38,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     // Folia 视频模式
     private FrameLayout folia;
-    private com.google.android.exoplayer2.ui.PlayerView foliaVideo;
-    private com.google.android.exoplayer2.ExoPlayer bgPlayer;
+    private VideoBackdropView foliaVideo;
     private VinylView normalDisc;
     private FrameLayout normalCoverFrame;
-    private ImageView foliaPlay, foliaMode, foliaDl;
+    private ImageView foliaPlay;
     private FoliaStageView foliaLyric;
     private ImageView foliaCover;
     private ImageView foliaThumb;
@@ -59,7 +58,6 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private String currentRid = "";
     private String currentName = "";
     private String currentSinger = "";
-    private String bgUri = "";
     private long sleepAt = 0;
 
     private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
@@ -241,16 +239,18 @@ public class MusicPlayerActivity extends AppCompatActivity {
         // 0) 模糊封面铺底：没有视频的时候也有 Folia 那种整屏氛围
         foliaCover = new ImageView(this);
         foliaCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        foliaCover.setAlpha(0.92f);
+        foliaCover.setAlpha(0.94f);
         folia.addView(foliaCover, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // 网点纹理：Folia 的背景像印刷海报，不是纯高斯
+        HalftoneView dots = new HalftoneView(this);
+        folia.addView(dots, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         // 1) 视频铺底
-        foliaVideo = new com.google.android.exoplayer2.ui.PlayerView(this);
-        foliaVideo.setUseController(false);
-        foliaVideo.setResizeMode(
-                com.google.android.exoplayer2.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
-        foliaVideo.setShutterBackgroundColor(0x00000000);
+        foliaVideo = new VideoBackdropView(this);
+        foliaVideo.setVisibility(View.GONE);
         folia.addView(foliaVideo, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -262,24 +262,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 3) 顶部：返回 / 回普通模式 / 下载
+        // 3) 顶部只留一个很轻的返回，Folia 的顶栏几乎不存在
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(36), dp(14), 0);
-        ImageView back = iconButton("back", Icons.TEXT);
+        top.setPadding(dp(12), dp(34), dp(12), 0);
+        ImageView back = iconButton("back", 0xCCFFFFFF);
         back.setOnClickListener(v -> finish());
-        top.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        View spacer = new View(this);
-        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        foliaMode = iconButton("list", Icons.TEXT);
-        foliaMode.setOnClickListener(v -> setFolia(false));
-        top.addView(foliaMode, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        foliaDl = iconButton("download", Icons.TEXT);
-        foliaDl.setOnClickListener(v -> showDownloadSheet());
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        dlp.leftMargin = dp(8);
-        top.addView(foliaDl, dlp);
+        top.addView(back, new LinearLayout.LayoutParams(dp(38), dp(38)));
         folia.addView(top, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
@@ -288,121 +278,109 @@ public class MusicPlayerActivity extends AppCompatActivity {
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         llp.topMargin = dp(84);
-        llp.bottomMargin = dp(150);
+        llp.bottomMargin = dp(140);
         folia.addView(foliaLyric, llp);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
         foliaLyric.setOnTapListener(() -> send("TOGGLE"));
 
         TextView wordmark = new TextView(this);
         wordmark.setText("F O L I A");
-        wordmark.setTextSize(10);
-        wordmark.setLetterSpacing(0.32f);
-        wordmark.setTextColor(0x66FFFFFF);
+        wordmark.setTextSize(9);
+        wordmark.setLetterSpacing(0.36f);
+        wordmark.setTextColor(0x4DFFFFFF);
         FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        wlp.topMargin = dp(48);
+        wlp.topMargin = dp(42);
         folia.addView(wordmark, wlp);
 
-        // 6) 底部胶囊控制条：Folia 只有这一条，不抢歌词的戏
+        // 6) 底部：一条胶囊进度 + 两颗玻璃圆钮（官方手机端就是这个布局）
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setPadding(dp(14), 0, dp(14), dp(22));
+        bottom.setPadding(dp(16), 0, dp(16), dp(26));
+
+        ImageView leftDot = iconButton("list", 0xE6FFFFFF);
+        leftDot.setOnClickListener(v -> showFoliaMenu());
+        LinearLayout.LayoutParams ldot = new LinearLayout.LayoutParams(dp(46), dp(46));
+        ldot.bottomMargin = dp(10);
+        bottom.addView(leftDot, ldot);
+
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
 
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(9), dp(9), dp(12), dp(9));
+        pill.setPadding(dp(6), dp(6), dp(14), dp(6));
         GradientDrawable pg = new GradientDrawable();
-        pg.setColor(0x52000000);
-        pg.setCornerRadius(dp(30));
-        pg.setStroke(dp(1), 0x22FFFFFF);
+        pg.setColor(0x4D000000);
+        pg.setCornerRadius(dp(26));
+        pg.setStroke(dp(1), 0x1FFFFFFF);
         pill.setBackground(pg);
 
         foliaThumb = new ImageView(this);
         foliaThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable thumbBg = new GradientDrawable();
-        thumbBg.setShape(GradientDrawable.OVAL);
+        thumbBg.setCornerRadius(dp(16));
         thumbBg.setColor(0x26FFFFFF);
         foliaThumb.setBackground(thumbBg);
         foliaThumb.setClipToOutline(true);
-        pill.addView(foliaThumb, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        pill.addView(foliaThumb, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
-        LinearLayout meta = new LinearLayout(this);
-        meta.setOrientation(LinearLayout.VERTICAL);
-        meta.setPadding(dp(10), 0, dp(10), 0);
-        pill.addView(meta, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
+        // 官方胶囊里只有封面和时间，歌名不占位置；这两个控件保留但藏起来，状态更新就不用改
         foliaTitle = new TextView(this);
-        foliaTitle.setTextSize(14.5f);
-        foliaTitle.setTextColor(0xFFFDF8F4);
-        foliaTitle.setTypeface(android.graphics.Typeface.create(
-                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        foliaTitle.setSingleLine(true);
-        foliaTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        foliaTitle.setText("未在播放");
-        meta.addView(foliaTitle);
-
         foliaSinger = new TextView(this);
-        foliaSinger.setTextSize(10.5f);
-        foliaSinger.setTextColor(0x99FFFFFF);
-        foliaSinger.setSingleLine(true);
-        meta.addView(foliaSinger);
+        foliaPlay = new ImageView(this);
+        foliaTitle.setVisibility(View.GONE);
+        foliaSinger.setVisibility(View.GONE);
+        foliaPlay.setVisibility(View.GONE);
 
         LinearLayout seekRow = new LinearLayout(this);
         seekRow.setOrientation(LinearLayout.HORIZONTAL);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        seekRow.setPadding(0, dp(3), 0, 0);
+        seekRow.setPadding(dp(10), 0, 0, 0);
         foliaPos = new TextView(this);
-        foliaPos.setTextSize(8.5f);
-        foliaPos.setTextColor(0x80FFFFFF);
+        foliaPos.setTextSize(9.5f);
+        foliaPos.setTextColor(0xCCFFFFFF);
         foliaPos.setText("00:00");
         seekRow.addView(foliaPos);
         foliaSeek = new SeekBar(this);
         foliaSeek.setPadding(0, 0, 0, 0);
-        foliaSeek.setMinimumHeight(dp(18));
+        foliaSeek.setMinimumHeight(dp(20));
         foliaSeek.setSplitTrack(false);
         GradientDrawable thumbDot = new GradientDrawable();
         thumbDot.setShape(GradientDrawable.OVAL);
-        thumbDot.setColor(0xFFFFC9A5);
-        thumbDot.setSize(dp(8), dp(8));
+        thumbDot.setColor(0xFFFFFFFF);
+        thumbDot.setSize(dp(9), dp(9));
         foliaSeek.setThumb(thumbDot);
-        foliaSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFC9A5));
+        foliaSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
         foliaSeek.setProgressBackgroundTintList(
                 android.content.res.ColorStateList.valueOf(0x33FFFFFF));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        slp.leftMargin = dp(6);
-        slp.rightMargin = dp(6);
+        slp.leftMargin = dp(8);
+        slp.rightMargin = dp(8);
         seekRow.addView(foliaSeek, slp);
         foliaDur = new TextView(this);
-        foliaDur.setTextSize(8.5f);
-        foliaDur.setTextColor(0x80FFFFFF);
+        foliaDur.setTextSize(9.5f);
+        foliaDur.setTextColor(0x99FFFFFF);
         foliaDur.setText("00:00");
         seekRow.addView(foliaDur);
-        meta.addView(seekRow);
+        pill.addView(seekRow, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        foliaPlay = new ImageView(this);
-        Icons.set(foliaPlay, "play", 0xFF3A1E12);
-        foliaPlay.setPadding(dp(11), dp(11), dp(11), dp(11));
-        GradientDrawable playBg = new GradientDrawable();
-        playBg.setShape(GradientDrawable.OVAL);
-        playBg.setColor(0xFFFFC9A5);
-        foliaPlay.setBackground(playBg);
-        Icons.press(foliaPlay);
-        foliaPlay.setOnClickListener(v -> send("TOGGLE"));
-        pill.addView(foliaPlay, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        line.addView(pill, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        bottom.addView(pill, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        ImageView rightDot = iconButton("settings", 0xE6FFFFFF);
+        rightDot.setOnClickListener(v -> showDownloadSheet());
+        LinearLayout.LayoutParams rdot = new LinearLayout.LayoutParams(dp(46), dp(46));
+        rdot.leftMargin = dp(10);
+        line.addView(rightDot, rdot);
 
-        ImageView more = iconButton("spark", Icons.TEXT);
-        more.setOnClickListener(v -> showModeSheet());
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        mlp.gravity = Gravity.END;
-        mlp.topMargin = dp(10);
-        bottom.addView(more, mlp);
+        bottom.addView(line, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -494,6 +472,32 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 });
     }
 
+    /** 右下角那颗圆钮：模式、底色、下载都在这里，顶栏就能保持干净 */
+    private void showFoliaMenu() {
+        Sheet.show(this, "Folia",
+                new String[]{"album", "video", "layers", "camera", "download", "close"},
+                new String[]{"切换普通播放器", "换一段底色视频", "黑胶唱片",
+                        "移除底色视频", "下载这首", "收藏 / 取消收藏"},
+                which -> {
+                    if (which == 0) setFolia(false);
+                    else if (which == 1) pickVideo();
+                    else if (which == 2) {
+                        setFolia(false);
+                        startVinyl();
+                    } else if (which == 3) {
+                        prefs().edit().remove("folia_video").apply();
+                        applyBgVideo();
+                        Toast.makeText(this, "已移除底色视频", Toast.LENGTH_SHORT).show();
+                    } else if (which == 4) {
+                        showDownloadSheet();
+                    } else {
+                        if (currentRid.isEmpty()) return;
+                        boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
+                        Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
     private void setFolia(boolean on) {
         setFolia(on, true);
     }
@@ -517,56 +521,24 @@ public class MusicPlayerActivity extends AppCompatActivity {
             normal.setAlpha(animate ? 0f : 1f);
             if (animate) normal.animate().alpha(1f).setDuration(280).start();
         }
-        Icons.set(foliaMode, "list", Icons.TEXT);
     }
 
     /** 底层视频：用户导入的那段，静音循环播放 */
     private void applyBgVideo() {
         if (foliaVideo == null) return;
-        if (!foliaOn) {
-            if (bgPlayer != null) {
-                try {
-                    bgPlayer.stop();
-                } catch (Exception ignored) {
-                }
-            }
-            return;
-        }
         String u = prefs().getString("folia_video", "");
-        if (u == null || u.isEmpty()) {
-            if (bgPlayer != null) bgPlayer.stop();
-            foliaVideo.setVisibility(View.GONE);
+        if (!foliaOn || u == null || u.isEmpty()) {
+            foliaVideo.pause();
+            if (u == null || u.isEmpty()) foliaVideo.setVisibility(View.GONE);
             return;
         }
-        if (u.equals(bgUri) && bgPlayer != null) {
-            foliaVideo.setVisibility(View.VISIBLE);
-            bgPlayer.setPlayWhenReady(true);
-            return;
-        }
-        bgUri = u;
         foliaVideo.setVisibility(View.VISIBLE);
-        try {
-            if (bgPlayer == null) {
-                bgPlayer = new com.google.android.exoplayer2.ExoPlayer.Builder(this).build();
-                bgPlayer.setRepeatMode(com.google.android.exoplayer2.Player.REPEAT_MODE_ONE);
-                bgPlayer.setVolume(0f);
-                foliaVideo.setPlayer(bgPlayer);
-            }
-            bgPlayer.setMediaItem(com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(u)));
-            bgPlayer.prepare();
-            bgPlayer.setPlayWhenReady(true);
-        } catch (Exception e) {
-            Toast.makeText(this, "视频打不开，换一段试试", Toast.LENGTH_SHORT).show();
-        }
+        foliaVideo.setVideo(Uri.parse(u));
+        foliaVideo.resume();
     }
 
     private void stopBgVideo() {
-        if (bgPlayer != null) {
-            try {
-                bgPlayer.setPlayWhenReady(false);
-            } catch (Exception ignored) {
-            }
-        }
+        if (foliaVideo != null) foliaVideo.pause();
     }
 
     /** 方形封面慢转：暂停时也停住，不是空转 */
@@ -599,7 +571,20 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     new Thread(() -> {
                         final Bitmap soft = BlurUtil.blur(bmp, 34);
                         runOnUiThread(() -> {
-                            if (foliaCover != null && soft != null) foliaCover.setImageBitmap(soft);
+                            if (foliaCover != null && soft != null) {
+                                foliaCover.setImageBitmap(soft);
+                                android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+                                cm.setSaturation(1.55f);
+                                android.graphics.ColorMatrix bright = new android.graphics.ColorMatrix(
+                                        new float[]{
+                                                1.08f, 0, 0, 0, 8,
+                                                0, 1.06f, 0, 0, 6,
+                                                0, 0, 1.04f, 0, 4,
+                                                0, 0, 0, 1, 0});
+                                cm.postConcat(bright);
+                                foliaCover.setColorFilter(
+                                        new android.graphics.ColorMatrixColorFilter(cm));
+                            }
                         });
                     }).start();
                 }
@@ -646,7 +631,6 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     else if (which == 2) pickVideo();
                     else {
                         prefs().edit().remove("folia_video").apply();
-                        bgUri = "";
                         applyBgVideo();
                         Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
                     }
@@ -786,13 +770,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         stopVinyl();
         stopSquare();
         if (backdrop != null) backdrop.release();
-        if (bgPlayer != null) {
-            try {
-                bgPlayer.release();
-            } catch (Exception ignored) {
-            }
-            bgPlayer = null;
-        }
+        if (foliaVideo != null) foliaVideo.release();
         super.onDestroy();
     }
 

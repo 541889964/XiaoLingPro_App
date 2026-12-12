@@ -6,9 +6,6 @@ import android.net.Uri;
 import android.view.View;
 import android.widget.ImageView;
 
-import com.google.android.exoplayer2.MediaItem;
-import com.google.android.exoplayer2.SimpleExoPlayer;
-import com.google.android.exoplayer2.ui.PlayerView;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -20,10 +17,11 @@ import java.io.InputStream;
 public class WallpaperUtil {
 
     private final SharedPreferences sp;
-    private SimpleExoPlayer bgPlayer;
+    private final VideoBackdropView bgPlayer;
 
-    public WallpaperUtil(Context context, PlayerView bgPlayerView, ImageView bgImage) {
+    public WallpaperUtil(Context context, VideoBackdropView bgPlayerView, ImageView bgImage) {
         sp = context.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE);
+        bgPlayer = bgPlayerView;
         String prefix = prefix(context);
         String type = sp.getString(prefix + "type", "none");
         String path = sp.getString(prefix + "path", "");
@@ -38,13 +36,8 @@ public class WallpaperUtil {
         } else if (type.equals("video") && !path.isEmpty()) {
             bgImage.setVisibility(View.GONE);
             bgPlayerView.setVisibility(View.VISIBLE);
-            bgPlayer = new SimpleExoPlayer.Builder(context).build();
-            bgPlayerView.setPlayer(bgPlayer);
-            bgPlayer.setMediaItem(MediaItem.fromUri(toUri(path)));
-            bgPlayer.setRepeatMode(SimpleExoPlayer.REPEAT_MODE_ALL);
-            bgPlayer.setVolume(0f);
-            bgPlayer.prepare();
-            bgPlayer.play();
+            bgPlayerView.setVideo(toUri(path));
+            bgPlayerView.play();
         }
     }
 
@@ -100,9 +93,6 @@ public class WallpaperUtil {
     }
 
     public void release() {
-        if (bgPlayer != null) {
-            bgPlayer.release();
-            bgPlayer = null;
-        }
+        if (bgPlayer != null) bgPlayer.release();
     }
 }
