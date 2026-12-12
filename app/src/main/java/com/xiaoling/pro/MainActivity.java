@@ -23,6 +23,7 @@ public class MainActivity extends AppCompatActivity {
         rv.setLayoutManager(new LinearLayoutManager(this)); rv.setAdapter(adapter);
 
         findViewById(R.id.btnSettings).setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        findViewById(R.id.btnAuthor).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
         findViewById(R.id.btnSetBg).setOnClickListener(v -> showBgChooser());
         findViewById(R.id.btnSearch).setOnClickListener(v -> {
             String s = etInput.getText().toString();
