@@ -73,6 +73,7 @@ public class MainActivity extends AppCompatActivity {
     private String barRid = "";
     private String parseUrl = "";
     private String parseTitle = "";
+    private DouyinParser.Result parseResult;
 
     private WallpaperUtil wallpaper;
     private BroadcastReceiver rx;
@@ -763,6 +764,18 @@ public class MainActivity extends AppCompatActivity {
 
         meList.addView(card, blockLp(8));
 
+        // 下载任务：所有下载的进度和结果都在这，失败也能看到原因
+        meList.addView(sectionTitle("下载任务", "download"));
+        LinearLayout dlCard = new LinearLayout(this);
+        dlCard.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(dlCard, 20);
+        dlCard.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
+                Icons.dp(this, 6), Icons.dp(this, 4));
+        int running = DownloadCenter.runningCount();
+        dlCard.addView(miniRow("下载任务", running > 0 ? running + " 个进行中" : "查看全部记录",
+                "download", v -> showDownloads()));
+        meList.addView(dlCard, blockLp(8));
+
         meList.addView(sectionTitle("最近播放", "clock"));
         LinearLayout hist = new LinearLayout(this);
         hist.setOrientation(LinearLayout.VERTICAL);
@@ -1060,21 +1073,110 @@ public class MainActivity extends AppCompatActivity {
             toast("先粘贴抖音链接");
             return;
         }
-        tvParseInfo.setText("解析中…");
+        tvParseInfo.setText("解析中…（先本地直解，失败再走接口）");
+        parseResult = null;
+        parseUrl = "";
+        btnParsePlay.setVisibility(View.GONE);
+        btnParseDl.setVisibility(View.GONE);
         new Thread(() -> {
             try {
-                final String[] r = DouyinParser.parse(link);
+                final DouyinParser.Result r = DouyinParser.parse(link);
                 ui.post(() -> {
-                    parseUrl = r[0];
-                    parseTitle = r[1];
-                    tvParseInfo.setText("已解析：" + r[1]);
-                    btnParsePlay.setVisibility(View.VISIBLE);
+                    parseResult = r;
+                    parseTitle = r.title;
+                    parseUrl = r.best();
+                    tvParseInfo.setText(summaryOf(r));
                     btnParseDl.setVisibility(View.VISIBLE);
+                    if (r.isImageSet()) {
+                        btnParsePlay.setVisibility(View.GONE);
+                        showImageSheet(r);
+                    } else {
+                        btnParsePlay.setVisibility(View.VISIBLE);
+                        if (r.videos.size() > 1) showQualitySheet(r);
+                    }
                 });
-            } catch (Exception e) {
-                ui.post(() -> tvParseInfo.setText("解析失败：" + e.getMessage()));
+            } catch (final Exception e) {
+                ui.post(() -> tvParseInfo.setText(e.getMessage() == null ? "解析失败" : e.getMessage()));
             }
         }).start();
+    }
+
+    private String summaryOf(DouyinParser.Result r) {
+        StringBuilder sb = new StringBuilder("已解析：");
+        sb.append(r.title);
+        if (!r.author.isEmpty()) sb.append(" · @").append(r.author);
+        if (r.isImageSet()) sb.append(" · 图集 ").append(r.images.size()).append(" 张");
+        else if (r.videos.size() > 1) sb.append(" · ").append(r.videos.size()).append(" 个清晰度");
+        else sb.append(" · 已去水印");
+        return sb.toString();
+    }
+
+    /** 多个清晰度时先让人挑，选完再播 / 下载 */
+    private void showQualitySheet(final DouyinParser.Result r) {
+        if (r == null || r.videos.isEmpty()) return;
+        int n = Math.min(r.videos.size(), 6);
+        String[] labels = new String[n];
+        String[] icons = new String[n];
+        for (int i = 0; i < n; i++) {
+            labels[i] = r.videos.get(i).label;
+            icons[i] = i == 0 ? "video" : "play";
+        }
+        Sheet.show(this, "选择清晰度", icons, labels, index -> {
+            if (index >= 0 && index < r.videos.size()) {
+                parseUrl = r.videos.get(index).url;
+                toast("已选：" + r.videos.get(index).label);
+            }
+        });
+    }
+
+    /** 图集：一次存全部，或者只存第一张 */
+    private void showImageSheet(final DouyinParser.Result r) {
+        if (r == null || r.images.isEmpty()) return;
+        Sheet.show(this, "图集 " + r.images.size() + " 张", new String[]{"download", "image", "link"},
+                new String[]{"全部保存到相册", "只保存第一张", "复制第一张直链"}, index -> {
+                    if (index == 0) {
+                        toast("开始保存 " + r.images.size() + " 张");
+                        for (int i = 0; i < r.images.size(); i++) {
+                            final int no = i + 1;
+                            DownloadUtil.download(this, r.images.get(i),
+                                    safeName(r.title) + "_" + no + ".jpg", "image/jpeg",
+                                    new DownloadUtil.Callback() {
+                                        @Override
+                                        public void onDone(String path) {
+                                            ui.post(() -> toast("第 " + no + " 张已保存"));
+                                        }
+
+                                        @Override
+                                        public void onError(String msg) {
+                                            ui.post(() -> toast("第 " + no + " 张失败：" + msg));
+                                        }
+                                    });
+                        }
+                    } else if (index == 1) {
+                        DownloadUtil.download(this, r.images.get(0),
+                                safeName(r.title) + "_1.jpg", "image/jpeg",
+                                new DownloadUtil.Callback() {
+                                    @Override
+                                    public void onDone(String path) {
+                                        ui.post(() -> toast("已保存：" + path));
+                                    }
+
+                                    @Override
+                                    public void onError(String msg) {
+                                        ui.post(() -> toast("保存失败：" + msg));
+                                    }
+                                });
+                    } else if (index == 2) {
+                        copyText(r.images.get(0));
+                    }
+                });
+    }
+
+    private static String safeName(String s) {
+        if (s == null || s.isEmpty()) return "douyin";
+        String t = s.replaceAll("[\\\\/:*?\"<>|\n\r\t]", "").trim();
+        if (t.length() > 24) t = t.substring(0, 24);
+        return t.isEmpty() ? "douyin" : t;
     }
 
     private void openVideo() {
@@ -1086,13 +1188,20 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void downloadVideo() {
-        if (parseUrl.isEmpty()) return;
-        DownloadUtil.download(this, parseUrl,
-                (parseTitle.isEmpty() ? "douyin" : parseTitle) + ".mp4",
+        if (parseResult != null && parseResult.isImageSet()) {
+            showImageSheet(parseResult);
+            return;
+        }
+        if (parseUrl.isEmpty()) {
+            toast("先解析一条链接");
+            return;
+        }
+        toast("已加入下载任务，通知栏可看进度");
+        DownloadUtil.download(this, parseUrl, safeName(parseTitle) + ".mp4",
                 "video/mp4", new DownloadUtil.Callback() {
                     @Override
                     public void onDone(String path) {
-                        ui.post(() -> toast("已保存到相册：" + path));
+                        ui.post(() -> toast("已保存：" + path));
                     }
 
                     @Override
@@ -1100,7 +1209,136 @@ public class MainActivity extends AppCompatActivity {
                         ui.post(() -> toast("下载失败：" + msg));
                     }
                 });
-        toast("开始下载视频");
+    }
+
+    /** 下载任务面板：进度、失败原因、清空已完成 */
+    private void showDownloads() {
+        final android.app.Dialog d = new android.app.Dialog(this,
+                android.R.style.Theme_Translucent_NoTitleBar);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int pad = Icons.dp(this, 16);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.setBackground(new GlassDrawable(panel, Icons.dp(this, 24)));
+
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            list.removeAllViews();
+            java.util.List<DownloadCenter.Task> tasks = DownloadCenter.all();
+            if (tasks.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("还没有下载任务");
+                empty.setTextColor(Icons.DIM);
+                empty.setTextSize(12);
+                empty.setPadding(0, Icons.dp(this, 18), 0, Icons.dp(this, 18));
+                list.addView(empty);
+                return;
+            }
+            int max = Math.min(tasks.size(), 8);
+            for (int i = 0; i < max; i++) {
+                DownloadCenter.Task t = tasks.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(0, Icons.dp(this, 8), 0, Icons.dp(this, 8));
+
+                TextView name = new TextView(this);
+                name.setText(t.name);
+                name.setTextSize(12);
+                name.setTextColor(Icons.TEXT);
+                name.setSingleLine(true);
+                row.addView(name);
+
+                TextView state = new TextView(this);
+                state.setTextSize(10.5f);
+                String txt;
+                if (t.state == DownloadCenter.DONE) {
+                    state.setTextColor(0xFF9BD3A8);
+                    txt = "已完成 · 点击打开";
+                } else if (t.state == DownloadCenter.ERROR) {
+                    state.setTextColor(0xFFFF9E8A);
+                    txt = t.error;
+                } else {
+                    state.setTextColor(Icons.DIM);
+                    txt = t.total > 0 ? ("下载中 " + t.percent() + "%") : "下载中…";
+                }
+                state.setText(txt);
+                row.addView(state);
+
+                if (t.state == DownloadCenter.RUNNING) {
+                    ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                    pb.setMax(100);
+                    pb.setProgress(t.percent());
+                    row.addView(pb, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 3)));
+                }
+                if (t.state == DownloadCenter.DONE) {
+                    row.setOnClickListener(v -> {
+                        try {
+                            android.content.Intent i2 = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                            android.net.Uri u = android.net.Uri.parse("content://media/external/file");
+                            i2.setDataAndType(u, "video/*");
+                            startActivity(i2);
+                        } catch (Exception ignored) {
+                            toast("文件在 下载/XiaoLingPro 目录");
+                        }
+                    });
+                }
+                list.addView(row);
+            }
+        };
+        refresh[0].run();
+
+        DownloadCenter.Listener l = () -> ui.post(refresh[0]);
+        DownloadCenter.observe(l);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("下载任务");
+        title.setTextSize(14);
+        title.setTextColor(Icons.TEXT);
+        Icons.bold(title);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clear = new TextView(this);
+        clear.setText("清空已完成");
+        clear.setTextSize(11);
+        clear.setTextColor(0xFFFFB387);
+        clear.setPadding(Icons.dp(this, 10), Icons.dp(this, 6),
+                Icons.dp(this, 4), Icons.dp(this, 6));
+        clear.setOnClickListener(v -> {
+            DownloadCenter.clearFinished(MainActivity.this);
+            refresh[0].run();
+        });
+        head.addView(clear);
+
+        ImageView close = new ImageView(this);
+        Icons.set(close, "close", Icons.DIM);
+        close.setPadding(Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8));
+        close.setOnClickListener(v -> d.dismiss());
+        head.addView(close, new LinearLayout.LayoutParams(Icons.dp(this, 30), Icons.dp(this, 30)));
+
+        panel.addView(head);
+        android.widget.ScrollView sc = new android.widget.ScrollView(this);
+        sc.addView(list);
+        panel.addView(sc, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 220)));
+
+        d.setOnDismissListener(x -> DownloadCenter.stopObserve());
+        d.setContentView(panel);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+        }
+        d.show();
     }
 
     private void toggleLyric() {
@@ -1157,8 +1395,46 @@ public class MainActivity extends AppCompatActivity {
             else if (holo != null) holo.draw(c);
             GlassDrawable.BACKDROP = BlurUtil.blur(b, 26);
             refreshGlass(findViewById(R.id.root));
+            boolean hasWall = (img != null && img.getVisibility() == View.VISIBLE);
+            applyDim(b, hasWall);
         } catch (Exception ignored) {
         }
+    }
+
+    /** 壁纸亮的时候把整屏压暗一点，白字才看得清 */
+    private void applyDim(Bitmap b, boolean hasWall) {
+        View dim = findViewById(R.id.dimLayer);
+        if (dim == null) return;
+        if (!hasWall) {
+            dim.setAlpha(0f);
+            return;
+        }
+        float lum = 0.5f;
+        try {
+            int w = b.getWidth(), h = b.getHeight();
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            long sum = 0;
+            int n = 0;
+            int step = Math.max(1, (w * h) / 6000);
+            for (int i = 0; i < px.length; i += step) {
+                int p = px[i];
+                sum += (((p >> 16) & 0xFF) * 30 + ((p >> 8) & 0xFF) * 59 + (p & 0xFF) * 11) / 100;
+                n++;
+            }
+            if (n > 0) lum = sum / (float) n / 255f;
+        } catch (Exception ignored) {
+        }
+        int level = getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).getInt("dim_level", 1);
+        float a;
+        if (level == 1) {
+            a = 0.38f;
+        } else if (level == 2) {
+            a = 0.54f;
+        } else {
+            a = Math.max(0.16f, Math.min(0.52f, 0.16f + lum * 0.56f));
+        }
+        dim.setAlpha(a);
     }
 
     private void refreshGlass(View v) {

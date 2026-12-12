@@ -1,6 +1,8 @@
 package com.xiaoling.pro;
 
+import android.content.Context;
 import android.content.Intent;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -46,6 +48,12 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageView btnBack;
     private String url, title;
     private boolean dragging, softDecodeRetried;
+
+    // 手势：左右滑调进度、右侧上下滑调音量、双击播放/暂停
+    private float downX, downY, lastTapAt;
+    private long gestureSeekTo = -1;
+    private boolean gestureVolume;
+    private int startVolume;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -114,6 +122,76 @@ public class PlayerActivity extends AppCompatActivity {
         });
 
         initPlayer(false);
+    }
+
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        int h = getWindow().getDecorView().getHeight();
+        int w = getWindow().getDecorView().getWidth();
+        switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+                downX = e.getX();
+                downY = e.getY();
+                gestureSeekTo = -1;
+                gestureVolume = false;
+                // 进度条和底部按钮区不参与手势，避免抢拖动
+                if (downY > h - dp(96)) return super.dispatchTouchEvent(e);
+                startVolume = volumeManager().getStreamVolume(AudioManager.STREAM_MUSIC);
+                break;
+            case android.view.MotionEvent.ACTION_MOVE: {
+                float dx = e.getX() - downX;
+                float dy = e.getY() - downY;
+                if (Math.abs(dx) > dp(18) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                    if (player != null && player.getLength() > 0) {
+                        long delta = (long) (dx / Math.max(1, w) * 90000);
+                        gestureSeekTo = Math.max(0, Math.min(player.getLength(),
+                                player.getTime() + delta));
+                        tvPos.setText(fmt(gestureSeekTo) + "  ⟵ 松开跳到这");
+                    }
+                } else if (Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.6f
+                        && downX > w * 0.55f) {
+                    gestureVolume = true;
+                    int max = volumeManager().getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int v = startVolume - (int) (dy / Math.max(1, h) * max * 1.4f);
+                    v = Math.max(0, Math.min(max, v));
+                    volumeManager().setStreamVolume(AudioManager.STREAM_MUSIC, v, 0);
+                }
+                break;
+            }
+            case android.view.MotionEvent.ACTION_UP: {
+                float dx = e.getX() - downX;
+                float dy = e.getY() - downY;
+                if (gestureSeekTo >= 0 && player != null) {
+                    player.setTime(gestureSeekTo);
+                    gestureSeekTo = -1;
+                    return true;
+                }
+                if (!gestureVolume && Math.abs(dx) < dp(14) && Math.abs(dy) < dp(14)) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastTapAt < 320) {
+                        lastTapAt = 0;
+                        togglePlay();
+                        return true;
+                    }
+                    lastTapAt = now;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    private AudioManager audio;
+
+    private AudioManager volumeManager() {
+        if (audio == null) audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        return audio;
     }
 
     private void initPlayer(boolean forceSoftDecode) {

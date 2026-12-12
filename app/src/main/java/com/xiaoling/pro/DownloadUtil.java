@@ -36,12 +36,16 @@ public class DownloadUtil {
     /** 后台线程下载到「下载/XiaoLingPro」目录，回调已切回主线程 */
     public static void download(final Context ctx, final String url, final String fileName,
                                 final String mime, final Callback cb) {
+        final DownloadCenter.Task task = DownloadCenter.begin(ctx, fileName);
         new Thread(() -> {
             try {
-                String savedPath = doDownload(ctx, url, fileName, mime);
+                String savedPath = doDownload(ctx, url, fileName, mime, task);
+                DownloadCenter.finish(task, savedPath);
                 if (cb != null) cb.onDone(savedPath);
             } catch (Exception e) {
-                if (cb != null) cb.onError(e.getMessage() == null ? "下载失败" : e.getMessage());
+                String msg = e.getMessage() == null ? "下载失败" : e.getMessage();
+                DownloadCenter.fail(task, msg);
+                if (cb != null) cb.onError(msg);
             }
         }).start();
     }
@@ -108,6 +112,11 @@ public class DownloadUtil {
     }
 
     private static String doDownload(Context ctx, String url, String fileName, String mime) throws Exception {
+        return doDownload(ctx, url, fileName, mime, null);
+    }
+
+    private static String doDownload(Context ctx, String url, String fileName, String mime,
+                                     DownloadCenter.Task task) throws Exception {
         Request req = new Request.Builder()
                 .url(url)
                 .header("User-Agent", UA)
@@ -152,10 +161,18 @@ public class DownloadUtil {
         byte[] buffer = new byte[256 * 1024];
         int len;
         long total = 0;
+        // 服务端偶尔不给 Content-Length，这时显示不确定进度
+        long expect = body.contentLength();
+        long lastPost = 0;
         try {
             while ((len = is.read(buffer)) != -1) {
                 os.write(buffer, 0, len);
                 total += len;
+                long now = System.currentTimeMillis();
+                if (task != null && now - lastPost > 200) {
+                    lastPost = now;
+                    DownloadCenter.progress(task, total, expect > 0 ? expect : 0);
+                }
             }
             os.flush();
         } finally {

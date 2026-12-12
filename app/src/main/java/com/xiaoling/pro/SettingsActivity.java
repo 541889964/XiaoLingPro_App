@@ -74,6 +74,19 @@ public class SettingsActivity extends AppCompatActivity {
                     restartLyric();
                 }));
 
+        final TextView btnDim = findViewById(R.id.btnDim);
+        final int dimLevel = getSharedPreferences("wallpaper_prefs", MODE_PRIVATE)
+                .getInt("dim_level", 1);
+        btnDim.setText("壁纸压暗 · " + (dimLevel == 0 ? "跟随壁纸" : (dimLevel == 1 ? "标准" : "加强")));
+        btnDim.setOnClickListener(v -> Sheet.show(this, "壁纸压暗", new String[]{"sun", "layers", "grid"},
+                new String[]{"跟随壁纸亮度（推荐）", "标准压暗", "加强压暗"},
+                which -> {
+                    getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit()
+                            .putInt("dim_level", which).apply();
+                    btnDim.setText("壁纸压暗 · " + (which == 0 ? "跟随壁纸" : (which == 1 ? "标准" : "加强")));
+                    Toast.makeText(this, "返回首页生效", Toast.LENGTH_SHORT).show();
+                }));
+
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();
             stopService(new Intent(this, LyricService.class));

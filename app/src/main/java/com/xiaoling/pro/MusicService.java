@@ -297,6 +297,7 @@ public class MusicService extends Service {
                     player.setMediaItem(MediaItem.fromUri(url));
                     player.prepare();
                     player.play();
+                    restoreVolume();
                     updateNotification();
                     broadcastState();
                 });
@@ -307,6 +308,10 @@ public class MusicService extends Service {
                 });
             }
         }).start();
+    }
+
+    private void restoreVolume() {
+        if (player != null) player.setVolume(1f);
     }
 
     private void handleEnded() {
@@ -335,11 +340,23 @@ public class MusicService extends Service {
         playIndex(index);
     }
 
+    private static final long FADE_MS = 30000;
+
     private void checkSleep() {
-        if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) {
+        if (sleepAt <= 0 || player == null) return;
+        long left = sleepAt - System.currentTimeMillis();
+        if (left <= 0) {
             sleepAt = 0;
-            if (player != null) player.pause();
+            player.setVolume(1f);
+            player.pause();
             broadcastState();
+            updateNotification();
+            return;
+        }
+        // 最后 30 秒把音量线性收下去，别一刀切断
+        if (left <= FADE_MS) {
+            float v = Math.max(0f, left / (float) FADE_MS);
+            player.setVolume(v);
         }
     }
 
@@ -436,7 +453,8 @@ public class MusicService extends Service {
                 .setContentTitle(currentName.isEmpty() ? "小灵 Pro" : currentName)
                 .setContentText(currentSinger.isEmpty() ? "小灵 Pro 音乐" : currentSinger)
                 .setSubText((index + 1) + " / " + Math.max(queue.size(), 1)
-                        + (speed != 1f ? " · " + speed + "x" : ""))
+                        + (speed != 1f ? " · " + speed + "x" : "")
+                        + (sleepAt > 0 ? " · 定时 " + Math.max(0, (sleepAt - System.currentTimeMillis()) / 60000) + " 分" : ""))
                 .setContentIntent(pi)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -466,16 +484,30 @@ public class MusicService extends Service {
         return b.build();
     }
 
+    private boolean foreground = false;
+
     private void updateNotification() {
         try {
+            Notification n = buildNotification();
+            // 只要是我们在放歌，就确保是前台服务通知，否则系统会把后台服务掐掉、通知也跟着没了
+            if (!foreground && player != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                } else {
+                    startForeground(NOTIFY_ID, n);
+                }
+                foreground = true;
+                return;
+            }
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null) nm.notify(NOTIFY_ID, buildNotification());
+            if (nm != null) nm.notify(NOTIFY_ID, n);
         } catch (Exception ignored) {
         }
     }
 
     private void startForegroundCompat() {
         Notification n = buildNotification();
+        foreground = true;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
