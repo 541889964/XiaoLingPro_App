@@ -11,11 +11,17 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * 酷我接口封装，链路与 9178.py 完全一致：
+ * 搜索 search.kuwo.cn/r.s → 播放地址 nmobi.kuwo.cn/mobi.s（DES 签名，48k AAC）。
+ * 只有在 mobi 拿不到时才退 antiserver。
+ */
 public class MusicApi {
 
-    private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36";
+    private static final String UA =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36";
 
-    /** 搜索：返回 [rid, 歌名, 歌手] */
+    /** 搜索：返回 {rid, 歌名, 歌手} */
     public static List<String[]> search(String kw) throws Exception {
         String api = "https://search.kuwo.cn/r.s?all=" + URLEncoder.encode(kw, "UTF-8")
                 + "&ft=music&client=kt&mobi=1&vipver=1&pn=0&rn=30&rformat=json&encoding=utf8";
@@ -25,7 +31,6 @@ public class MusicApi {
         try {
             arr = new JSONObject(body).optJSONArray("abslist");
         } catch (Exception ignore) {
-            // 酷我偶尔返回单引号伪 JSON，退化处理一次
             try {
                 arr = new JSONObject(body.replace('\'', '"')).optJSONArray("abslist");
             } catch (Exception ignored) {
@@ -35,7 +40,8 @@ public class MusicApi {
         List<String[]> list = new ArrayList<>();
         if (arr == null) return list;
         for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.getJSONObject(i);
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
             String rid = o.optString("MUSICRID").replace("MUSIC_", "");
             if (rid.isEmpty()) continue;
             list.add(new String[]{rid, clean(o.optString("NAME")), clean(o.optString("ARTIST"))});
@@ -43,42 +49,87 @@ public class MusicApi {
         return list;
     }
 
-    /** 把酷我的转换接口解析成真正的音频直链（跟着 302 走），mp3 拿不到就退 aac */
     public static String resolve(String rid) throws Exception {
-        String[] formats = new String[]{"mp3", "aac"};
-        Exception last = null;
-        for (String fmt : formats) {
-            try {
-                String got = resolveOne(rid, fmt);
-                if (got != null && got.startsWith("http")) return got;
-            } catch (Exception e) {
-                last = e;
-            }
-        }
-        throw last == null ? new Exception("无播放地址") : last;
+        return resolve(rid, 48);
     }
 
-    private static String resolveOne(String rid, String fmt) throws Exception {
-        String api = "http://antiserver.kuwo.cn/anti.s?type=convert_url&format=" + fmt
-                + "&response=url&rid=MUSIC_" + rid;
-        HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();
-        c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(8000);
-        c.setRequestProperty("User-Agent", UA);
-        int code = c.getResponseCode();
-        if (code >= 300 && code < 400) {
-            String loc = c.getHeaderField("Location");
-            if (loc != null && loc.startsWith("http")) return loc;
+    /**
+     * 拿播放直链。br=48 走 aac（就是 9178.py 那套，能播且稳），br=128/320 走 mp3。
+     */
+    public static String resolve(String rid, int br) throws Exception {
+        String fmt = br <= 48 ? "aac" : "mp3";
+        String url = mobi(rid, br, fmt);
+        if (url != null) return url;
+
+        if (br > 48) {
+            url = mobi(rid, 128, "mp3");
+            if (url != null) return url;
         }
-        String body = read(c);
-        body = body == null ? "" : body.trim();
-        if (body.startsWith("http")) return body;
+        url = mobi(rid, 48, "aac");
+        if (url != null) return url;
+
+        // 兜底：老接口（部分歌只有它会回直链）
+        url = anti(rid, "mp3");
+        if (url != null) return url;
+        url = anti(rid, "aac");
+        if (url != null) return url;
+
+        throw new Exception("这首歌没有可用音源");
+    }
+
+    /** nmobi 加密接口：返回可播放直链 */
+    private static String mobi(String rid, int br, String fmt) {
+        HttpURLConnection c = null;
+        try {
+            String api = KuwoDes.mobiUrl(rid, br, fmt);
+            c = (HttpURLConnection) new URL(api).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", UA);
+            if (c.getResponseCode() != 200) return null;
+            String body = read(c);
+
+            String url = null;
+            String bitrate = "0";
+            for (String line : body.split("\n")) {
+                int i = line.indexOf('=');
+                if (i <= 0) continue;
+                String k = line.substring(0, i).trim();
+                String v = line.substring(i + 1).trim();
+                if ("url".equals(k)) url = v;
+                else if ("bitrate".equals(k)) bitrate = v;
+            }
+            if (url != null && url.startsWith("http") && !"0".equals(bitrate)) return url;
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
         return null;
     }
 
-    public static String getUrl(String rid) {
-        return "http://antiserver.kuwo.cn/anti.s?type=convert_url&format=mp3&response=url&rid=MUSIC_" + rid;
+    private static String anti(String rid, String fmt) {
+        HttpURLConnection c = null;
+        try {
+            String api = "http://antiserver.kuwo.cn/anti.s?type=convert_url&format=" + fmt
+                    + "&response=url&rid=MUSIC_" + rid;
+            c = (HttpURLConnection) new URL(api).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", UA);
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = c.getHeaderField("Location");
+                if (loc != null && loc.startsWith("http")) return loc;
+            }
+            String body = read(c);
+            body = body == null ? "" : body.trim();
+            if (body.startsWith("http")) return body;
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return null;
     }
 
     private static String get(String api) throws Exception {
@@ -86,14 +137,16 @@ public class MusicApi {
         c.setConnectTimeout(8000);
         c.setReadTimeout(10000);
         c.setRequestProperty("User-Agent", UA);
-        return read(c);
+        String s = read(c);
+        c.disconnect();
+        return s;
     }
 
     private static String read(HttpURLConnection c) throws Exception {
         StringBuilder sb = new StringBuilder();
         BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
         String line;
-        while ((line = r.readLine()) != null) sb.append(line);
+        while ((line = r.readLine()) != null) sb.append(line).append('\n');
         r.close();
         return sb.toString();
     }

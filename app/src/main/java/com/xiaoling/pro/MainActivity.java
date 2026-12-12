@@ -1,317 +1,403 @@
 package com.xiaoling.pro;
 
-import android.Manifest;
-import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.view.LayoutInflater;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.android.exoplayer2.ui.PlayerView;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * 主界面：搜索 / 收藏 / 我的，全部玻璃卡片，图标全部代码绘制。
+ */
 public class MainActivity extends AppCompatActivity {
 
-    private static final int MODE_HOME = 0, MODE_FAV = 1, MODE_HISTORY = 2, MODE_ME = 3;
-    private static final int REQ_PICK_IMAGE = 101, REQ_PICK_VIDEO = 102, REQ_NOTIFY = 103;
+    private static final int TAB_HOME = 0;
+    private static final int TAB_FAV = 1;
+    private static final int TAB_ME = 2;
 
-    private final List<String[]> homeList = new ArrayList<>();
-    private SongAdapter homeAdapter, favAdapter, historyAdapter;
+    private int tab = TAB_HOME;
 
-    private EditText etInput;
-    private LinearLayout playerBar, searchArea;
-    private LinearLayout chipRow;
-    private RecyclerView rvHome, rvFav, rvHistory;
-    private View emptyView, scrollMe;
-    private TextView tvEmpty, tvSongName, tvTime, tvLoop, btnPlayPause;
-    private SeekBar seekBar;
-    private TextView navHome, navFav, navMe;
+    private final List<String[]> data = new ArrayList<>();
+    private RecyclerView rv;
+    private SongAdapter adapter;
 
-    private WallpaperUtil wallpaperUtil;
-    private BroadcastReceiver musicReceiver;
-    private boolean dragging;
-    private int mode = MODE_HOME;
+    private EditText etSearch;
+    private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
+    private TextView tvNavHome, tvNavFav, tvNavMe;
+    private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
+    private View emptyBox, loading, playerBar, meArea, listArea, chipScroll, avatarBox, searchBox, navBar;
+    private ImageView iconNavHome, iconNavFav, iconNavMe;
+    private LinearLayout chipRow, meList;
+
+    private EditText etLink;
+    private TextView tvParseInfo;
+    private ImageView btnParsePlay, btnParseDl;
+
+    private boolean playing = false;
+    private String parseUrl = "";
+    private String parseTitle = "";
+
+    private WallpaperUtil wallpaper;
+    private BroadcastReceiver rx;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private ActivityResultLauncher<String[]> pickAvatar, pickWallImage, pickWallVideo;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        PlayerView bgPlayer = findViewById(R.id.bgPlayer);
-        ImageView bgImage = findViewById(R.id.bgImage);
-        wallpaperUtil = new WallpaperUtil(this, bgPlayer, bgImage);
-
-        etInput = findViewById(R.id.etInput);
-        searchArea = findViewById(R.id.searchArea);
-        chipRow = findViewById(R.id.chipRow);
-        playerBar = findViewById(R.id.playerBar);
-        tvSongName = findViewById(R.id.tvSongName);
-        tvTime = findViewById(R.id.tvTime);
-        tvLoop = findViewById(R.id.tvLoop);
-        btnPlayPause = findViewById(R.id.btnPlayPause);
-        seekBar = findViewById(R.id.seekBar);
-        emptyView = findViewById(R.id.emptyView);
-        tvEmpty = findViewById(R.id.tvEmpty);
-        scrollMe = findViewById(R.id.scrollMe);
-        navHome = findViewById(R.id.navHome);
-        navFav = findViewById(R.id.navFav);
-        navMe = findViewById(R.id.navMe);
-
-        rvHome = findViewById(R.id.rvHome);
-        rvFav = findViewById(R.id.rvFav);
-        rvHistory = findViewById(R.id.rvHistory);
-
-        homeAdapter = new SongAdapter(homeList, MODE_HOME);
-        favAdapter = new SongAdapter(MusicStore.favorites(this), MODE_FAV);
-        historyAdapter = new SongAdapter(MusicStore.history(this), MODE_HISTORY);
-
-        rvHome.setLayoutManager(new LinearLayoutManager(this));
-        rvHome.setAdapter(homeAdapter);
-        rvFav.setLayoutManager(new LinearLayoutManager(this));
-        rvFav.setAdapter(favAdapter);
-        rvHistory.setLayoutManager(new LinearLayoutManager(this));
-        rvHistory.setAdapter(historyAdapter);
-
-        findViewById(R.id.btnAuthor).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
-        findViewById(R.id.btnSettings).setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        findViewById(R.id.btnSetBg).setOnClickListener(v -> showBgChooser());
-        findViewById(R.id.btnSearch).setOnClickListener(v -> doAction());
-
-        navHome.setOnClickListener(v -> setMode(MODE_HOME));
-        navFav.setOnClickListener(v -> setMode(MODE_FAV));
-        navMe.setOnClickListener(v -> setMode(MODE_ME));
-
-        findViewById(R.id.meFav).setOnClickListener(v -> setMode(MODE_FAV));
-        findViewById(R.id.meHistory).setOnClickListener(v -> setMode(MODE_HISTORY));
-        findViewById(R.id.meAuthor).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
-        findViewById(R.id.meSettings).setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        findViewById(R.id.meClear).setOnClickListener(v -> {
-            MusicStore.clearKeywords(this);
-            buildChips();
-            Toast.makeText(this, "搜索缓存已清空", Toast.LENGTH_SHORT).show();
-        });
-        findViewById(R.id.meLyric).setOnClickListener(v -> {
-            if (LyricService.canOverlay(this)) {
-                startService(new Intent(this, LyricService.class));
-                Toast.makeText(this, "悬浮歌词已开启", Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "去设置里打开悬浮窗权限", Toast.LENGTH_SHORT).show();
-                startActivity(new Intent(this, SettingsActivity.class));
-            }
-        });
-
-        btnPlayPause.setOnClickListener(v -> sendAction("TOGGLE"));
-        findViewById(R.id.btnPrev).setOnClickListener(v -> sendAction("PREV"));
-        findViewById(R.id.btnNext).setOnClickListener(v -> sendAction("NEXT"));
-        tvLoop.setOnClickListener(v -> sendAction("LOOP"));
-        tvSongName.setOnClickListener(v -> startActivity(new Intent(this, MusicPlayerActivity.class)));
-
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-                dragging = true;
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                dragging = false;
-                Intent i = new Intent(MainActivity.this, MusicService.class);
-                i.setAction("SEEK");
-                i.putExtra("pos", (long) sb.getProgress());
-                startService(i);
-            }
-        });
+        bindViews();
+        initStyle();
+        initLaunchers();
+        initSearch();
+        initNav();
+        initPlayer();
+        initReceiver();
+        initWallpaper();
 
         buildChips();
-        setMode(MODE_HOME);
+        buildMe();
+        setTab(TAB_HOME);
+        bindAvatar();
+        render();
+    }
 
-        if (LyricService.canOverlay(this)) {
-            startService(new Intent(this, LyricService.class));
+    // ==================== 视图 ====================
+    private void bindViews() {
+        rv = findViewById(R.id.rvList);
+        etSearch = findViewById(R.id.etSearch);
+        tvEmpty = findViewById(R.id.emptyText);
+        emptyBox = findViewById(R.id.emptyBox);
+        loading = findViewById(R.id.loading);
+        playerBar = findViewById(R.id.playerBar);
+        meArea = findViewById(R.id.meArea);
+        listArea = findViewById(R.id.listArea);
+        chipScroll = findViewById(R.id.chipScroll);
+        chipRow = findViewById(R.id.chipRow);
+        meList = findViewById(R.id.meList);
+        tvSongName = findViewById(R.id.tvSongName);
+        tvSongSinger = findViewById(R.id.tvSongSinger);
+        ivCoverIcon = findViewById(R.id.ivCoverIcon);
+        btnPlayMini = findViewById(R.id.btnPlayMini);
+        ivAvatar = findViewById(R.id.ivAvatar);
+        tvAvatarLetter = findViewById(R.id.tvAvatarLetter);
+        avatarBox = findViewById(R.id.avatarBox);
+        searchBox = findViewById(R.id.searchBox);
+        navBar = findViewById(R.id.navBar);
+        iconNavHome = findViewById(R.id.iconNavHome);
+        iconNavFav = findViewById(R.id.iconNavFav);
+        iconNavMe = findViewById(R.id.iconNavMe);
+        tvNavHome = findViewById(R.id.tvNavHome);
+        tvNavFav = findViewById(R.id.tvNavFav);
+        tvNavMe = findViewById(R.id.tvNavMe);
+    }
+
+    private void initStyle() {
+        Glass.apply(searchBox, 27);
+        Glass.apply(playerBar, 22);
+        Glass.apply(navBar, 27);
+
+        // 头像是渐变光环 + 玻璃底
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(0x14000000);
+        ring.setStroke(Icons.dp(this, 1.2f), 0x663FE3F2);
+        avatarBox.setBackground(ring);
+
+        Icons.set(findViewById(R.id.iconSearch), "search", 0x99CFE3F2);
+        Icons.set(findViewById(R.id.btnClear), "close", 0x668FA9BC);
+        Icons.set(findViewById(R.id.btnGo), "bolt", Icons.CYAN);
+        Icons.set(findViewById(R.id.btnScan), "video", Icons.TEXT);
+        Icons.set(findViewById(R.id.btnAuthorTop), "user", Icons.TEXT);
+        Icons.set(findViewById(R.id.emptyIcon), "wave", 0x667FE7FF);
+        Icons.set(ivCoverIcon, "music", Icons.CYAN);
+        Icons.set(btnPlayMini, "play", Icons.TEXT);
+        Icons.set(findViewById(R.id.btnNextMini), "next", Icons.TEXT);
+
+        Icons.set(iconNavHome, "home", Icons.CYAN);
+        Icons.set(iconNavFav, "heart", Icons.DIM);
+        Icons.set(iconNavMe, "user", Icons.DIM);
+
+        Icons.press(btnPlayMini);
+        Icons.press(findViewById(R.id.btnNextMini));
+        Icons.press(findViewById(R.id.btnGo));
+        Icons.press(findViewById(R.id.btnScan));
+        Icons.press(findViewById(R.id.btnAuthorTop));
+        Icons.press(avatarBox);
+
+        Icons.bold(tvSongName);
+        Icons.space(tvSongSinger, 0.06f);
+
+        adapter = new SongAdapter();
+        rv.setLayoutManager(new LinearLayoutManager(this));
+        rv.setAdapter(adapter);
+        rv.setItemAnimator(null);
+
+        findViewById(R.id.btnScan).setOnClickListener(v -> {
+            setTab(TAB_ME);
+            if (etLink != null) etLink.requestFocus();
+        });
+        findViewById(R.id.btnAuthorTop).setOnClickListener(v ->
+                startActivity(new Intent(this, AuthorActivity.class)));
+    }
+
+    private void initLaunchers() {
+        pickAvatar = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) return;
+            keepPermission(uri);
+            UserProfile.setAvatar(this, uri.toString());
+            bindAvatar();
+            toast("头像已更新");
+        });
+        pickWallImage = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) return;
+            keepPermission(uri);
+            WallpaperUtil.setWallpaper(this, "image", uri.toString());
+            applyWallpaper();
+            toast("背景已更换");
+        });
+        pickWallVideo = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) return;
+            keepPermission(uri);
+            WallpaperUtil.setWallpaper(this, "video", uri.toString());
+            applyWallpaper();
+            toast("动态背景已更换");
+        });
+
+        avatarBox.setOnClickListener(v -> pickAvatar.launch(new String[]{"image/*"}));
+        avatarBox.setOnLongClickListener(v -> {
+            UserProfile.setAvatar(this, "");
+            bindAvatar();
+            toast("已恢复默认头像");
+            return true;
+        });
+    }
+
+    private void keepPermission(Uri uri) {
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {
         }
-        requestNotifyPermission();
     }
 
-    private void requestNotifyPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+    private void bindAvatar() {
+        String saved = UserProfile.avatar(this);
+        int fallback = getResources().getIdentifier("author_avatar", "drawable", getPackageName());
+        Object src = null;
+        if (!saved.isEmpty()) src = Uri.parse(saved);
+        else if (fallback != 0) src = fallback;
+
+        if (src == null) {
+            ivAvatar.setVisibility(View.GONE);
+            tvAvatarLetter.setVisibility(View.VISIBLE);
+        } else {
+            ivAvatar.setVisibility(View.VISIBLE);
+            tvAvatarLetter.setVisibility(View.GONE);
+            Glide.with(this).load(src).transform(new CircleCrop()).into(ivAvatar);
         }
     }
 
-    // ==================== 模式切换 ====================
-    private void setMode(int newMode) {
-        mode = newMode;
-        searchArea.setVisibility(newMode == MODE_HOME || newMode == MODE_FAV || newMode == MODE_HISTORY ? View.VISIBLE : View.GONE);
-        rvHome.setVisibility(newMode == MODE_HOME ? View.VISIBLE : View.GONE);
-        rvFav.setVisibility(newMode == MODE_FAV ? View.VISIBLE : View.GONE);
-        rvHistory.setVisibility(newMode == MODE_HISTORY ? View.VISIBLE : View.GONE);
-        scrollMe.setVisibility(newMode == MODE_ME ? View.VISIBLE : View.GONE);
-
-        navHome.setTextColor(newMode == MODE_HOME ? 0xFF0A84FF : 0x8AFFFFFF);
-        navFav.setTextColor(newMode == MODE_FAV ? 0xFF0A84FF : 0x8AFFFFFF);
-        navMe.setTextColor(newMode == MODE_ME ? 0xFF0A84FF : 0x8AFFFFFF);
-        navHome.setBackgroundResource(newMode == MODE_HOME ? R.drawable.bg_glass_pill : 0);
-        navFav.setBackgroundResource(newMode == MODE_FAV ? R.drawable.bg_glass_pill : 0);
-        navMe.setBackgroundResource(newMode == MODE_ME ? R.drawable.bg_glass_pill : 0);
-
-        if (newMode == MODE_FAV) {
-            favAdapter.replaceAll(MusicStore.favorites(this));
-        } else if (newMode == MODE_HISTORY) {
-            historyAdapter.replaceAll(MusicStore.history(this));
-        }
-        updateEmpty();
+    // ==================== 搜索 ====================
+    private void initSearch() {
+        etSearch.setOnEditorActionListener((v, action, event) -> {
+            if (action == EditorInfo.IME_ACTION_SEARCH) {
+                doSearch(etSearch.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        findViewById(R.id.btnGo).setOnClickListener(v -> doSearch(etSearch.getText().toString()));
+        findViewById(R.id.btnClear).setOnClickListener(v -> {
+            etSearch.setText("");
+            data.clear();
+            render();
+        });
     }
 
-    private RecyclerView currentRecycler() {
-        if (mode == MODE_FAV) return rvFav;
-        if (mode == MODE_HISTORY) return rvHistory;
-        return rvHome;
-    }
-
-    private void updateEmpty() {
-        boolean showEmpty;
-        if (mode == MODE_ME) {
-            emptyView.setVisibility(View.GONE);
+    private void doSearch(String kw) {
+        final String key = kw == null ? "" : kw.trim();
+        if (key.isEmpty()) {
+            toast("输入歌名或歌手");
             return;
         }
-        if (mode == MODE_FAV) {
-            showEmpty = favAdapter.getItemCount() == 0;
-            tvEmpty.setText("还没有收藏，长按歌曲收藏");
-        } else if (mode == MODE_HISTORY) {
-            showEmpty = historyAdapter.getItemCount() == 0;
-            tvEmpty.setText("还没有播放记录");
-        } else {
-            showEmpty = homeAdapter.getItemCount() == 0;
-            tvEmpty.setText("搜首歌听听吧");
-        }
-        emptyView.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
-        currentRecycler().setVisibility(showEmpty ? View.GONE : View.VISIBLE);
-    }
+        MusicStore.addKeyword(this, key);
+        buildChips();
+        setTab(TAB_HOME);
 
-    // ==================== 搜索 / 解析 ====================
-    private void doAction() {
-        String text = etInput.getText().toString().trim();
-        if (text.isEmpty()) {
-            Toast.makeText(this, "输入歌名或粘贴抖音链接", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (text.contains("douyin.com") || text.contains("iesdouyin.com") || text.startsWith("http")) {
-            parseVideo(text);
-        } else {
-            MusicStore.addKeyword(this, text);
-            buildChips();
-            searchMusic(text);
-        }
-    }
+        loading.setVisibility(View.VISIBLE);
+        emptyBox.setVisibility(View.GONE);
 
-    private void searchMusic(final String keyword) {
-        Toast.makeText(this, "搜索中…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
+            List<String[]> r = null;
+            String err = null;
             try {
-                final List<String[]> res = MusicApi.search(keyword);
-                runOnUiThread(() -> {
-                    homeList.clear();
-                    homeList.addAll(res);
-                    homeAdapter.notifyDataSetChanged();
-                    setMode(MODE_HOME);
-                    if (res.isEmpty()) {
-                        tvEmpty.setText("没搜到，换个关键词试试");
-                    }
-                    updateEmpty();
-                });
+                r = MusicApi.search(key);
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "搜索失败，检查网络", Toast.LENGTH_SHORT).show());
+                err = e.getMessage();
             }
-        }).start();
-    }
-
-    private void parseVideo(final String text) {
-        Toast.makeText(this, "解析中…", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                final String[] r = DouyinParser.parse(text);
-                runOnUiThread(() -> PlayerActivity.start(MainActivity.this, r[0], r[1]));
-            } catch (Exception e) {
-                final String msg = e.getMessage() == null ? "解析失败" : e.getMessage();
-                runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
-            }
+            final List<String[]> result = r;
+            final String error = err;
+            ui.post(() -> {
+                loading.setVisibility(View.GONE);
+                if (result == null) {
+                    toast("搜索失败：" + error);
+                    return;
+                }
+                data.clear();
+                data.addAll(result);
+                render();
+            });
         }).start();
     }
 
     private void buildChips() {
         chipRow.removeAllViews();
-        List<String> chips = new ArrayList<>();
-        List<String> recent = MusicStore.keywords(this);
-        chips.addAll(recent);
-        for (String hot : Arrays.asList("周杰伦", "薛之谦", "林俊杰", "抖音热歌", "纯音乐")) {
-            if (chips.size() >= 10) break;
-            if (!chips.contains(hot)) chips.add(hot);
+        List<String> words = new ArrayList<>(MusicStore.keywords(this));
+        String[] hot = {"周杰伦", "林俊杰", "薛之谦", "陈奕迅", "邓紫棋", "毛不易"};
+        for (String h : hot) if (!words.contains(h)) words.add(h);
+        if (words.isEmpty()) {
+            chipScroll.setVisibility(View.GONE);
+            return;
         }
-        for (final String kw : chips) {
-            TextView tv = new TextView(this);
-            tv.setText(kw);
-            tv.setTextSize(11);
-            tv.setTextColor(0xCCFFFFFF);
-            tv.setBackgroundResource(R.drawable.bg_glass_pill);
-            int p = (int) (12 * getResources().getDisplayMetrics().density);
-            tv.setPadding(p, p / 2, p, p / 2);
+        chipScroll.setVisibility(View.VISIBLE);
+        int max = Math.min(words.size(), 12);
+        for (int i = 0; i < max; i++) {
+            final String w = words.get(i);
+            TextView chip = new TextView(this);
+            chip.setText(w);
+            chip.setTextSize(11);
+            chip.setTextColor(i < MusicStore.keywords(this).size() ? Icons.CYAN : 0x99CFE3F2);
+            chip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
+                    Icons.dp(this, 14), Icons.dp(this, 8));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(this, 14));
+            bg.setColor(0x14FFFFFF);
+            bg.setStroke(Icons.dp(this, 0.8f), i == 0 ? 0x663FE3F2 : 0x22FFFFFF);
+            chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMarginEnd(p / 2);
-            tv.setLayoutParams(lp);
-            tv.setOnClickListener(v -> {
-                etInput.setText(kw);
-                etInput.setSelection(kw.length());
-                searchMusic(kw);
+            lp.rightMargin = Icons.dp(this, 8);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                etSearch.setText(w);
+                doSearch(w);
             });
-            chipRow.addView(tv);
+            Icons.press(chip);
+            chipRow.addView(chip);
         }
-        if (chips.isEmpty()) {
-            chipRow.setVisibility(View.GONE);
-        } else {
-            chipRow.setVisibility(View.VISIBLE);
+    }
+
+    // ==================== 导航 ====================
+    private void initNav() {
+        findViewById(R.id.navHome).setOnClickListener(v -> setTab(TAB_HOME));
+        findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
+        findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
+    }
+
+    private void setTab(int t) {
+        tab = t;
+        Icons.set(iconNavHome, "home", t == TAB_HOME ? Icons.CYAN : Icons.DIM);
+        Icons.set(iconNavFav, "heart", t == TAB_FAV ? Icons.CYAN : Icons.DIM);
+        Icons.set(iconNavMe, "user", t == TAB_ME ? Icons.CYAN : Icons.DIM);
+        tvNavHome.setTextColor(t == TAB_HOME ? Icons.CYAN : 0x8CA9BDD1);
+        tvNavFav.setTextColor(t == TAB_FAV ? Icons.CYAN : 0x8CA9BDD1);
+        tvNavMe.setTextColor(t == TAB_ME ? Icons.CYAN : 0x8CA9BDD1);
+
+        boolean me = t == TAB_ME;
+        listArea.setVisibility(me ? View.GONE : View.VISIBLE);
+        meArea.setVisibility(me ? View.VISIBLE : View.GONE);
+        chipScroll.setVisibility(me ? View.GONE : View.VISIBLE);
+        searchBox.setEnabled(!me);
+
+        if (me) return;
+
+        data.clear();
+        if (t == TAB_FAV) {
+            data.addAll(MusicStore.favorites(this));
+        } else if (!searchCache.isEmpty()) {
+            data.addAll(searchCache);
+        }
+        render();
+        animateList();
+    }
+
+    private final List<String[]> searchCache = new ArrayList<>();
+
+    private void animateList() {
+        rv.setAlpha(0f);
+        rv.setTranslationY(Icons.dp(this, 12));
+        rv.animate().alpha(1f).translationY(0f).setDuration(220).start();
+    }
+
+    private void render() {
+        if (tab == TAB_HOME && !data.isEmpty()) {
+            searchCache.clear();
+            searchCache.addAll(data);
+        }
+        adapter.notifyDataSetChanged();
+
+        boolean empty = data.isEmpty();
+        emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
+        rv.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty) {
+            if (tab == TAB_FAV) {
+                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x667FE7FF);
+                tvEmpty.setText("还没有收藏，长按歌曲试试");
+            } else {
+                Icons.set(findViewById(R.id.emptyIcon), "wave", 0x667FE7FF);
+                tvEmpty.setText("输入歌名，开始扫描");
+            }
         }
     }
 
     // ==================== 播放 ====================
+    private void initPlayer() {
+        btnPlayMini.setOnClickListener(v -> sendAction("TOGGLE"));
+        findViewById(R.id.btnNextMini).setOnClickListener(v -> sendAction("NEXT"));
+        playerBar.setOnClickListener(v ->
+                startActivity(new Intent(this, MusicPlayerActivity.class)));
+        Icons.press(playerBar);
+    }
+
     private void playFrom(List<String[]> list, int position) {
-        if (list.isEmpty()) return;
+        if (list == null || list.isEmpty() || position < 0 || position >= list.size()) return;
         ArrayList<String> queue = new ArrayList<>();
-        for (String[] s : list) {
-            queue.add(s[0] + "\u0001" + s[1] + "\u0001" + s[2]);
-        }
+        for (String[] s : list) queue.add(s[0] + "\u0001" + s[1] + "\u0001" + s[2]);
         Intent i = new Intent(this, MusicService.class);
         i.setAction("PLAY_QUEUE");
         i.putStringArrayListExtra("queue", queue);
@@ -320,7 +406,9 @@ public class MainActivity extends AppCompatActivity {
 
         playerBar.setVisibility(View.VISIBLE);
         tvSongName.setText(list.get(position)[1]);
+        tvSongSinger.setText(list.get(position)[2]);
         MusicStore.addHistory(this, list.get(position)[0], list.get(position)[1], list.get(position)[2]);
+        toast("正在解析音源…");
     }
 
     private void sendAction(String action) {
@@ -329,25 +417,54 @@ public class MainActivity extends AppCompatActivity {
         startService(i);
     }
 
-    private void showSongMenu(final List<String[]> list, final int position) {
-        final String[] song = list.get(position);
-        final boolean fav = MusicStore.isFavorite(this, song[0]);
-        String[] items = new String[]{
-                "播放", fav ? "取消收藏" : "收藏", "下载 MP3", "复制歌名", "分享"
+    private void initReceiver() {
+        rx = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String name = intent.getStringExtra("name");
+                String singer = intent.getStringExtra("singer");
+                boolean isPlaying = intent.getBooleanExtra("playing", false);
+                String error = intent.getStringExtra("error");
+
+                if (error != null && !error.isEmpty()) toast(error);
+
+                playing = isPlaying;
+                Icons.set(btnPlayMini, isPlaying ? "pause" : "play", Icons.TEXT);
+
+                if (name != null && !name.isEmpty()) {
+                    playerBar.setVisibility(View.VISIBLE);
+                    tvSongName.setText(name);
+                    tvSongSinger.setText(singer == null ? "—" : singer);
+                }
+            }
         };
-        new AlertDialog.Builder(this)
-                .setTitle(song[1] + " - " + song[2])
-                .setItems(items, (dialog, which) -> {
-                    switch (which) {
+        ContextCompat.registerReceiver(this, rx, new IntentFilter(MusicService.ACTION_STATE),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    // ==================== 歌曲菜单 ====================
+    private void showSongSheet(final int position) {
+        if (position < 0 || position >= data.size()) return;
+        final String[] song = data.get(position);
+        final boolean fav = MusicStore.isFavorite(this, song[0]);
+        Sheet.show(this, song[1] + " · " + song[2],
+                new String[]{"play", "heart", "download", "link", "share"},
+                new String[]{"播放", fav ? "取消收藏" : "收藏", "下载音频", "复制歌名", "分享"},
+                index -> {
+                    switch (index) {
                         case 0:
-                            playFrom(list, position);
+                            playFrom(data, position);
                             break;
-                        case 1: {
-                            boolean added = MusicStore.toggleFavorite(this, song[0], song[1], song[2]);
-                            Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
-                            favAdapter.replaceAll(MusicStore.favorites(this));
+                        case 1:
+                            boolean added = MusicStore.toggleFavorite(MainActivity.this,
+                                    song[0], song[1], song[2]);
+                            toast(added ? "已收藏" : "已取消收藏");
+                            if (tab == TAB_FAV) {
+                                data.clear();
+                                data.addAll(MusicStore.favorites(MainActivity.this));
+                                render();
+                            }
                             break;
-                        }
                         case 2:
                             download(song);
                             break;
@@ -355,37 +472,35 @@ public class MainActivity extends AppCompatActivity {
                             copyText(song[1] + " - " + song[2]);
                             break;
                         case 4:
-                            share(song);
+                            shareText(song[1] + " - " + song[2] + "\n来自 小灵 Pro");
                             break;
                         default:
                             break;
                     }
-                })
-                .show();
+                });
     }
 
     private void download(final String[] song) {
-        Toast.makeText(this, "开始下载 " + song[1], Toast.LENGTH_SHORT).show();
+        toast("开始下载：" + song[1]);
         new Thread(() -> {
             try {
-                final String url = MusicApi.resolve(song[0]);
-                runOnUiThread(() -> DownloadUtil.download(this, url,
-                        song[1] + ".mp3", "audio/mpeg", new DownloadUtil.Callback() {
+                String url = MusicApi.resolve(song[0], UserProfile.quality(MainActivity.this));
+                final boolean aac = url.contains(".m4a") || url.contains("format$aac");
+                final String file = song[1] + (aac ? ".m4a" : ".mp3");
+                DownloadUtil.download(MainActivity.this, url, file,
+                        aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
                             @Override
                             public void onDone(String path) {
-                                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                        "已保存到 " + path, Toast.LENGTH_LONG).show());
+                                ui.post(() -> toast("已保存到相册：" + path));
                             }
 
                             @Override
                             public void onError(String msg) {
-                                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                        "下载失败：" + msg, Toast.LENGTH_LONG).show());
+                                ui.post(() -> toast("下载失败：" + msg));
                             }
-                        }));
+                        });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                        "拿不到播放地址，可能是 VIP 或已下架", Toast.LENGTH_SHORT).show());
+                ui.post(() -> toast("这首歌没有可用音源"));
             }
         }).start();
     }
@@ -394,161 +509,447 @@ public class MainActivity extends AppCompatActivity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("song", text));
-            Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+            toast("已复制");
         }
     }
 
-    private void share(String[] song) {
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_TEXT, song[1] + " - " + song[2]);
-        startActivity(Intent.createChooser(send, "分享歌曲"));
+    private void shareText(String text) {
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(i, "分享到"));
     }
 
-    // ==================== 背景 ====================
-    private void showBgChooser() {
-        new AlertDialog.Builder(this)
-                .setTitle("设置当前屏幕背景")
-                .setItems(new String[]{"静态图片", "动态视频", "恢复默认"},
-                        (dialog, which) -> {
-                            if (which == 2) {
-                                getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();
-                                recreate();
-                                return;
-                            }
-                            Intent intent = new Intent(Intent.ACTION_PICK);
-                            intent.setType(which == 0 ? "image/*" : "video/*");
-                            startActivityForResult(intent, which == 0 ? REQ_PICK_IMAGE : REQ_PICK_VIDEO);
-                        })
-                .show();
-    }
+    // ==================== 我的 ====================
+    private void buildMe() {
+        meList.removeAllViews();
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode == RESULT_OK && data != null) {
-            Uri uri = data.getData();
-            if (requestCode == REQ_PICK_IMAGE) WallpaperUtil.setWallpaper(this, "image", uri.toString());
-            else if (requestCode == REQ_PICK_VIDEO) WallpaperUtil.setWallpaper(this, "video", uri.toString());
-            recreate();
-        }
-    }
+        meList.addView(sectionTitle("抖音解析", "video"));
 
-    // ==================== 播放状态 ====================
-    @Override
-    protected void onStart() {
-        super.onStart();
-        musicReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                String err = intent.getStringExtra("error");
-                if (err != null) {
-                    Toast.makeText(MainActivity.this, err, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                String name = intent.getStringExtra("name");
-                boolean playing = intent.getBooleanExtra("playing", false);
-                long pos = intent.getLongExtra("pos", 0);
-                long dur = intent.getLongExtra("dur", 0);
-                int loop = intent.getIntExtra("loop", 0);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(Icons.dp(this, 14), Icons.dp(this, 14),
+                Icons.dp(this, 14), Icons.dp(this, 14));
+        Glass.apply(card, 20);
 
-                if (name != null && !name.isEmpty()) {
-                    playerBar.setVisibility(View.VISIBLE);
-                    tvSongName.setText(name);
-                    btnPlayPause.setText(playing ? "暂停" : "播放");
-                }
-                tvLoop.setText(loop == 1 ? "单曲" : (loop == 2 ? "随机" : "顺序"));
-                if (!dragging) {
-                    seekBar.setMax((int) Math.max(dur, 1));
-                    seekBar.setProgress((int) pos);
-                }
-                tvTime.setText(fmt(pos) + " / " + fmt(dur));
-            }
-        };
-        IntentFilter filter = new IntentFilter(MusicService.ACTION_STATE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(musicReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        etLink = new EditText(this);
+        etLink.setHint("粘贴抖音分享链接");
+        etLink.setTextSize(13);
+        etLink.setSingleLine(true);
+        etLink.setTextColor(Icons.TEXT);
+        etLink.setHintTextColor(0x668FA9BC);
+        etLink.setBackground(null);
+        etLink.setPadding(0, Icons.dp(this, 6), 0, Icons.dp(this, 6));
+        card.addView(etLink, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 46)));
+
+        LinearLayout parseRow = new LinearLayout(this);
+        parseRow.setOrientation(LinearLayout.HORIZONTAL);
+        parseRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView btnParse = new TextView(this);
+        btnParse.setText("解析");
+        btnParse.setTextSize(13);
+        btnParse.setTextColor(0xFF051016);
+        btnParse.setGravity(Gravity.CENTER);
+        btnParse.setPadding(Icons.dp(this, 18), Icons.dp(this, 10),
+                Icons.dp(this, 18), Icons.dp(this, 10));
+        GradientDrawable btnBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF3FE3F2, 0xFF7FD8FF});
+        btnBg.setCornerRadius(Icons.dp(this, 14));
+        btnParse.setBackground(btnBg);
+        btnParse.setOnClickListener(v -> doParse());
+        Icons.press(btnParse);
+        parseRow.addView(btnParse);
+
+        btnParsePlay = new ImageView(this);
+        Icons.set(btnParsePlay, "play", Icons.TEXT);
+        btnParsePlay.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
+                Icons.dp(this, 10), Icons.dp(this, 10));
+        btnParsePlay.setVisibility(View.GONE);
+        btnParsePlay.setOnClickListener(v -> openVideo());
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 40), Icons.dp(this, 40));
+        plp.leftMargin = Icons.dp(this, 8);
+        parseRow.addView(btnParsePlay, plp);
+
+        btnParseDl = new ImageView(this);
+        Icons.set(btnParseDl, "download", Icons.TEXT);
+        btnParseDl.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
+                Icons.dp(this, 10), Icons.dp(this, 10));
+        btnParseDl.setVisibility(View.GONE);
+        btnParseDl.setOnClickListener(v -> downloadVideo());
+        parseRow.addView(btnParseDl, new LinearLayout.LayoutParams(
+                Icons.dp(this, 40), Icons.dp(this, 40)));
+
+        card.addView(parseRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tvParseInfo = new TextView(this);
+        tvParseInfo.setTextSize(11);
+        tvParseInfo.setTextColor(0x99CFE3F2);
+        tvParseInfo.setPadding(0, Icons.dp(this, 10), 0, 0);
+        card.addView(tvParseInfo);
+
+        meList.addView(card, blockLp(8));
+
+        meList.addView(sectionTitle("最近播放", "clock"));
+        LinearLayout hist = new LinearLayout(this);
+        hist.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(hist, 20);
+        hist.setPadding(Icons.dp(this, 6), Icons.dp(this, 6),
+                Icons.dp(this, 6), Icons.dp(this, 6));
+
+        List<String[]> history = MusicStore.history(this);
+        if (history.isEmpty()) {
+            hist.addView(miniRow("还没有播放记录", "", "clock", null));
         } else {
-            registerReceiver(musicReceiver, filter);
+            int max = Math.min(history.size(), 6);
+            for (int i = 0; i < max; i++) {
+                final String[] h = history.get(i);
+                hist.addView(miniRow(h[1], h[2], "music", v -> {
+                    List<String[]> one = new ArrayList<>();
+                    one.add(h);
+                    playFrom(one, 0);
+                }));
+            }
         }
+        meList.addView(hist, blockLp(8));
+
+        meList.addView(sectionTitle("设置", "settings"));
+
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(rows, 20);
+        rows.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
+                Icons.dp(this, 6), Icons.dp(this, 4));
+
+        rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
+        rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));
+        rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v ->
+                startActivity(new Intent(this, MusicPlayerActivity.class))));
+        rows.addView(featureRow("mic", "桌面歌词", "悬浮歌词开关", v -> toggleLyric()));
+        rows.addView(featureRow("settings", "更多设置", "缓存 / 关于 / 清理", v ->
+                startActivity(new Intent(this, SettingsActivity.class))));
+        rows.addView(featureRow("user", "作者主页", "玄意 · 抖音号 · 邮箱", v ->
+                startActivity(new Intent(this, AuthorActivity.class))));
+        rows.addView(featureRow("share", "分享本应用", "发给朋友", v ->
+                shareText("小灵 Pro：抖音无水印 + 酷我音乐，都在一个 App 里")));
+        rows.addView(featureRow("trash", "清空搜索记录", "只清历史关键词", v -> {
+            MusicStore.clearKeywords(this);
+            buildChips();
+            toast("已清空搜索记录");
+        }));
+
+        meList.addView(rows, blockLp(8));
     }
 
-    @Override
-    protected void onStop() {
-        super.onStop();
-        if (musicReceiver != null) {
+    private LinearLayout.LayoutParams blockLp(int bottom) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Icons.dp(this, bottom);
+        return lp;
+    }
+
+    private LinearLayout sectionTitle(String text, String icon) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Icons.dp(this, 4), Icons.dp(this, 14),
+                Icons.dp(this, 4), Icons.dp(this, 8));
+
+        ImageView ic = new ImageView(this);
+        Icons.set(ic, icon, 0x803FE3F2);
+        row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 14), Icons.dp(this, 14)));
+
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(11);
+        t.setLetterSpacing(0.22f);
+        t.setTextColor(0x99CFE3F2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Icons.dp(this, 8);
+        row.addView(t, lp);
+        return row;
+    }
+
+    private View miniRow(String title, String sub, String icon, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Icons.dp(this, 12), Icons.dp(this, 11),
+                Icons.dp(this, 12), Icons.dp(this, 11));
+
+        ImageView ic = new ImageView(this);
+        Icons.set(ic, icon, 0x993FE3F2);
+        row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 16), Icons.dp(this, 16)));
+
+        TextView t = new TextView(this);
+        t.setText(sub.isEmpty() ? title : title + "  ·  " + sub);
+        t.setTextSize(13);
+        t.setTextColor(0xFFD6E6F2);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = Icons.dp(this, 12);
+        row.addView(t, lp);
+
+        if (click != null) {
+            row.setOnClickListener(click);
+            Icons.press(row);
+        }
+        return row;
+    }
+
+    private LinearLayout featureRow(String icon, String title, String sub,
+                                    View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Icons.dp(this, 10), Icons.dp(this, 12),
+                Icons.dp(this, 10), Icons.dp(this, 12));
+
+        ImageView ic = new ImageView(this);
+        Icons.set(ic, icon, 0xCC3FE3F2);
+        row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 20), Icons.dp(this, 20)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Icons.dp(this, 14);
+        row.addView(texts, tlp);
+
+        TextView tt = new TextView(this);
+        tt.setText(title);
+        tt.setTextSize(13);
+        tt.setTextColor(Icons.TEXT);
+        texts.addView(tt);
+
+        TextView st = new TextView(this);
+        st.setText(sub);
+        st.setTextSize(10);
+        st.setTextColor(0x7A9BB0C4);
+        st.setPadding(0, Icons.dp(this, 3), 0, 0);
+        texts.addView(st);
+
+        ImageView chev = new ImageView(this);
+        Icons.set(chev, "back", 0x55AFC4D4);
+        chev.setRotation(180f);
+        row.addView(chev, new LinearLayout.LayoutParams(Icons.dp(this, 14), Icons.dp(this, 14)));
+
+        row.setOnClickListener(click);
+        Icons.press(row);
+        return row;
+    }
+
+    private String qualityName() {
+        int br = UserProfile.quality(this);
+        if (br >= 320) return "320k 高品质";
+        if (br >= 128) return "128k 标准";
+        return "48k AAC · 省流";
+    }
+
+    private void pickQuality() {
+        Sheet.show(this, "音质", new String[]{"speed", "wave", "bolt"},
+                new String[]{"48k AAC（省流，最稳）", "128k MP3（标准）", "320k MP3（高品）"},
+                index -> {
+                    int br = index == 0 ? 48 : (index == 1 ? 128 : 320);
+                    UserProfile.setQuality(this, br);
+                    buildMe();
+                    toast("音质已切换");
+                });
+    }
+
+    private void pickWallpaper() {
+        Sheet.show(this, "背景", new String[]{"camera", "video", "back"},
+                new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
+                index -> {
+                    if (index == 0) pickWallImage.launch(new String[]{"image/*"});
+                    else if (index == 1) pickWallVideo.launch(new String[]{"video/*"});
+                    else {
+                        WallpaperUtil.setWallpaper(this, "none", "");
+                        applyWallpaper();
+                        toast("已恢复默认背景");
+                    }
+                });
+    }
+
+    // ==================== 抖音 ====================
+    private void doParse() {
+        final String link = etLink == null ? "" : etLink.getText().toString().trim();
+        if (link.isEmpty()) {
+            toast("先粘贴抖音链接");
+            return;
+        }
+        tvParseInfo.setText("解析中…");
+        new Thread(() -> {
             try {
-                unregisterReceiver(musicReceiver);
+                final String[] r = DouyinParser.parse(link);
+                ui.post(() -> {
+                    parseUrl = r[0];
+                    parseTitle = r[1];
+                    tvParseInfo.setText("已解析：" + r[1]);
+                    btnParsePlay.setVisibility(View.VISIBLE);
+                    btnParseDl.setVisibility(View.VISIBLE);
+                });
+            } catch (Exception e) {
+                ui.post(() -> tvParseInfo.setText("解析失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void openVideo() {
+        if (parseUrl.isEmpty()) return;
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra(PlayerActivity.EXTRA_URL, parseUrl);
+        i.putExtra(PlayerActivity.EXTRA_TITLE, parseTitle);
+        startActivity(i);
+    }
+
+    private void downloadVideo() {
+        if (parseUrl.isEmpty()) return;
+        DownloadUtil.download(this, parseUrl,
+                (parseTitle.isEmpty() ? "douyin" : parseTitle) + ".mp4",
+                "video/mp4", new DownloadUtil.Callback() {
+                    @Override
+                    public void onDone(String path) {
+                        ui.post(() -> toast("已保存到相册：" + path));
+                    }
+
+                    @Override
+                    public void onError(String msg) {
+                        ui.post(() -> toast("下载失败：" + msg));
+                    }
+                });
+        toast("开始下载视频");
+    }
+
+    private void toggleLyric() {
+        if (LyricService.canOverlay(this)) {
+            startService(new Intent(this, LyricService.class));
+            toast("桌面歌词已开启");
+        } else {
+            toast("请先授予悬浮窗权限");
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
             } catch (Exception ignored) {
             }
-            musicReceiver = null;
         }
     }
 
-    private String fmt(long ms) {
-        long total = ms / 1000;
-        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
+    // ==================== 壁纸 ====================
+    private void initWallpaper() {
+        wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
+        findViewById(R.id.root).post(this::buildBackdrop);
+    }
+
+    private void applyWallpaper() {
+        if (wallpaper != null) wallpaper.release();
+        wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
+        findViewById(R.id.root).post(this::buildBackdrop);
+    }
+
+    /** 取背景层渲染成图再模糊，玻璃卡片才有真实的“透”感 */
+    private void buildBackdrop() {
+        View holo = findViewById(R.id.holo);
+        View img = findViewById(R.id.bgImage);
+        try {
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int h = getResources().getDisplayMetrics().heightPixels;
+            Bitmap b = Bitmap.createBitmap(Math.max(w / 3, 1), Math.max(h / 3, 1), Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            c.scale(b.getWidth() / (float) w, b.getHeight() / (float) h);
+            if (img != null && img.getVisibility() == View.VISIBLE) img.draw(c);
+            else if (holo != null) holo.draw(c);
+            GlassDrawable.BACKDROP = BlurUtil.blur(b, 26);
+            refreshGlass(findViewById(R.id.root));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void refreshGlass(View v) {
+        if (v == null) return;
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) refreshGlass(g.getChildAt(i));
+        }
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        bindAvatar();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (wallpaperUtil != null) wallpaperUtil.release();
+        try {
+            unregisterReceiver(rx);
+        } catch (Exception ignored) {
+        }
+        if (wallpaper != null) wallpaper.release();
     }
 
     // ==================== 列表 ====================
-    class SongAdapter extends RecyclerView.Adapter<SongAdapter.VH> {
+    private class SongAdapter extends RecyclerView.Adapter<SongAdapter.VH> {
 
-        private final List<String[]> data;
-        private final int from;
+        class VH extends RecyclerView.ViewHolder {
+            ImageView cover, more;
+            TextView name, singer, index;
 
-        SongAdapter(List<String[]> data, int from) {
-            this.data = data;
-            this.from = from;
-        }
-
-        void replaceAll(List<String[]> list) {
-            data.clear();
-            data.addAll(list);
-            notifyDataSetChanged();
-            updateEmpty();
-        }
-
-        @NonNull
-        @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            return new VH(LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_song, parent, false));
+            VH(View v) {
+                super(v);
+                cover = v.findViewById(R.id.ivCover);
+                more = v.findViewById(R.id.btnMore);
+                name = v.findViewById(R.id.tvName);
+                singer = v.findViewById(R.id.tvSinger);
+                index = v.findViewById(R.id.tvIndex);
+            }
         }
 
         @Override
-        public void onBindViewHolder(@NonNull VH h, int position) {
-            final String[] item = data.get(position);
-            h.n.setText(item[1]);
-            h.s.setText(MusicStore.isFavorite(MainActivity.this, item[0]) ? "★ " + item[2] : item[2]);
+        public VH onCreateViewHolder(ViewGroup parent, int viewType) {
+            View v = getLayoutInflater().inflate(R.layout.item_song, parent, false);
+            return new VH(v);
+        }
+
+        @Override
+        public void onBindViewHolder(VH h, int position) {
+            final int pos = h.getAdapterPosition();
+            if (pos < 0 || pos >= data.size()) return;
+            final String[] song = data.get(pos);
+
+            Glass.apply(h.itemView, 18);
+            Icons.set(h.cover, "music", 0xCC3FE3F2);
+            Icons.set(h.more, "more", 0x77AFC4D4);
+            h.name.setText(song[1]);
+            h.singer.setText(song[2]);
+            h.index.setText(String.format(Locale.US, "%02d", pos + 1));
+
             h.itemView.setOnClickListener(v -> playFrom(data, h.getAdapterPosition()));
-            h.itemView.setOnLongClickListener(v -> {
-                showSongMenu(data, h.getAdapterPosition());
+            View.OnLongClickListener menu = v -> {
+                showSongSheet(h.getAdapterPosition());
                 return true;
-            });
-            h.d.setOnClickListener(v -> download(item));
+            };
+            h.itemView.setOnLongClickListener(menu);
+            h.more.setOnClickListener(v -> showSongSheet(h.getAdapterPosition()));
+            Icons.press(h.itemView);
         }
 
         @Override
         public int getItemCount() {
             return data.size();
-        }
-
-        class VH extends RecyclerView.ViewHolder {
-            TextView n, s;
-            ImageView d;
-
-            VH(View v) {
-                super(v);
-                n = v.findViewById(R.id.tvName);
-                s = v.findViewById(R.id.tvSinger);
-                d = v.findViewById(R.id.btnDownload);
-            }
         }
     }
 }

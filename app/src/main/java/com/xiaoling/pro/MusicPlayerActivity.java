@@ -47,6 +47,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         btnPlay = findViewById(R.id.btnPlay);
         btnFav = findViewById(R.id.btnFav);
         seekBar = findViewById(R.id.seekBar);
+        initLook();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         btnPlay.setOnClickListener(v -> send("TOGGLE"));
@@ -115,6 +116,33 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 startService(i);
             }
         });
+    }
+
+
+    /** 播放页也换成代码图标 + 玻璃 */
+    private void initLook() {
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnFav), "heart", Icons.CYAN);
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnPrev), "prev", Icons.TEXT);
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnNext), "next", Icons.TEXT);
+        Icons.set(btnPlay, "play", 0xFF051016);
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
+        Icons.set((android.widget.ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
+
+        Glass.apply(findViewById(R.id.btnBack), 20);
+        Glass.apply(findViewById(R.id.btnFav), 20);
+        Glass.apply(findViewById(R.id.btnLoop), 18);
+        Glass.apply(findViewById(R.id.btnSpeed), 18);
+        Glass.apply(findViewById(R.id.btnSleep), 18);
+        Glass.apply(findViewById(R.id.btnShare), 18);
+        Glass.apply(findViewById(R.id.btnPlay), 34);
+        Glass.apply(findViewById(R.id.btnPrev), 28);
+        Glass.apply(findViewById(R.id.btnNext), 28);
+
+        for (int id : new int[]{R.id.btnBack, R.id.btnFav, R.id.btnPrev, R.id.btnNext,
+                R.id.btnLoop, R.id.btnSpeed, R.id.btnSleep, R.id.btnShare, R.id.btnPlay}) {
+            Icons.press(findViewById(id));
+        }
     }
 
     private void send(String action) {

@@ -18,6 +18,8 @@ import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
+import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -63,7 +65,15 @@ public class MusicService extends Service {
         loopMode = MusicStore.getInt(this, "loop", LOOP_SEQUENCE);
         speed = MusicStore.getFloat(this, "speed", 1f);
 
-        player = new ExoPlayer.Builder(this).build();
+        // 酷我的直链需要移动端 UA + Referer，否则 302 或 403
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setUserAgent("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(
+                        java.util.Collections.singletonMap("Referer", "https://www.kuwo.cn/"));
+        player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+                .build();
         player.addListener(new Player.Listener() {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
@@ -182,7 +192,7 @@ public class MusicService extends Service {
 
         new Thread(() -> {
             try {
-                final String url = MusicApi.resolve(song[0]);
+                final String url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
                 handler.post(() -> {
                     player.setPlaybackParameters(new PlaybackParameters(speed));
                     player.setMediaItem(MediaItem.fromUri(url));
@@ -193,7 +203,7 @@ public class MusicService extends Service {
                 });
             } catch (Exception e) {
                 handler.post(() -> {
-                    broadcastError("这首歌拿不到地址：" + song[1]);
+                    broadcastError("《" + song[1] + "》音源解析失败，已自动跳下一首");
                     if (queue.size() > 1) next();
                 });
             }

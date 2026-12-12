@@ -13,6 +13,8 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
@@ -31,30 +33,59 @@ public class AuthorActivity extends AppCompatActivity {
     public static final String DOUYIN_PKG = "com.ss.android.ugc.aweme";
     public static final String DOUYIN_WEB = "https://www.douyin.com/";
 
+    private ActivityResultLauncher<String[]> pickAvatar;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_author);
 
+        pickAvatar = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) return;
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            UserProfile.setAvatar(this, uri.toString());
+            bindAvatar();
+            Toast.makeText(this, "头像已更新", Toast.LENGTH_SHORT).show();
+        });
         bindAvatar();
         bindInfo();
         bindActions();
         playEnterAnimation();
     }
 
-    /** 有 author_avatar 这张图就用它，没有就用「玄」字兜底 */
+    /** 优先用用户选的头像，其次 author_avatar，都没有才是「玄」字 */
     private void bindAvatar() {
-        TextView fallback = findViewById(R.id.tvAvatar);
-        ImageView avatar = findViewById(R.id.ivAvatar);
+        final TextView fallback = findViewById(R.id.tvAvatar);
+        final ImageView avatar = findViewById(R.id.ivAvatar);
+        String saved = UserProfile.avatar(this);
         int resId = getResources().getIdentifier("author_avatar", "drawable", getPackageName());
-        if (resId != 0) {
+
+        Object src = null;
+        if (!saved.isEmpty()) src = Uri.parse(saved);
+        else if (resId != 0) src = resId;
+
+        if (src == null) {
+            fallback.setVisibility(View.VISIBLE);
+            avatar.setVisibility(View.GONE);
+        } else {
             fallback.setVisibility(View.GONE);
             avatar.setVisibility(View.VISIBLE);
-            Glide.with(this)
-                    .load(resId)
-                    .transform(new CircleCrop())
-                    .into(avatar);
+            Glide.with(this).load(src).transform(new CircleCrop()).into(avatar);
         }
+
+        View.OnClickListener pick = v -> pickAvatar.launch(new String[]{"image/*"});
+        avatar.setOnClickListener(pick);
+        fallback.setOnClickListener(pick);
+        avatar.setOnLongClickListener(v -> {
+            UserProfile.setAvatar(this, "");
+            bindAvatar();
+            Toast.makeText(this, "已恢复默认头像", Toast.LENGTH_SHORT).show();
+            return true;
+        });
     }
 
     private void bindInfo() {
