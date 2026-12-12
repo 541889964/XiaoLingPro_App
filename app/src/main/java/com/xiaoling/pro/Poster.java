@@ -271,7 +271,7 @@ public final class Poster {
         if (n == 0) {
             p.setColor(0x66F7F0EB);
             p.setTextSize(32);
-            c.drawText("还没有播放记录", 80, y);
+            c.drawText("还没有播放记录", 80, y, p);
         }
 
         p.setTextSize(24);

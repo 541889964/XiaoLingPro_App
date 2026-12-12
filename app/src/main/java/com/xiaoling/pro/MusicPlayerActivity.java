@@ -42,7 +42,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private com.google.android.exoplayer2.ExoPlayer bgPlayer;
     private VinylView foliaDisc;
     private VinylView normalDisc;
-    private View normalCoverFrame;
+    private FrameLayout normalCoverFrame;
     private ImageView foliaPlay, foliaMode, foliaDl;
     private LyricView foliaLyric;
     private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
