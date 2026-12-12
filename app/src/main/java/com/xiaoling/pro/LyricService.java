@@ -77,7 +77,8 @@ public class LyricService extends Service {
                 type, 0, PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.START;
         params.x = sp.getInt("x", Icons.dp(this, 12));
-        params.y = sp.getInt("y", Icons.dp(this, 120));
+        int defY = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+        params.y = sp.getInt("y", defY);
         applyFlags();
 
         try {

@@ -159,8 +159,23 @@ public class MusicApi {
         return null;
     }
 
-    /** 歌词：返回 {毫秒, 文本} 列表 */
+    /** 这个接口只认特定 UA，换 UA 就报“音乐查询失败”，所以多试几个 */
+    private static final String[] LYRIC_UAS = {
+            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36",
+            "Mozilla/5.0 (Linux; Android 11; Redmi Note 9S) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+    };
+
     public static List<String[]> lyrics(String rid) {
+        for (String ua : LYRIC_UAS) {
+            List<String[]> r = lyricsWith(rid, ua);
+            if (r != null && !r.isEmpty()) return r;
+        }
+        return new ArrayList<>();
+    }
+
+    /** 歌词：返回 {毫秒, 文本} 列表 */
+    private static List<String[]> lyricsWith(String rid, String ua) {
         List<String[]> out = new ArrayList<>();
         HttpURLConnection c = null;
         try {
@@ -169,7 +184,7 @@ public class MusicApi {
             c = (HttpURLConnection) new URL(api).openConnection();
             c.setConnectTimeout(6000);
             c.setReadTimeout(6000);
-            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("User-Agent", ua);
             if (c.getResponseCode() != 200) return out;
             String body = read(c);
             JSONObject root = new JSONObject(body);

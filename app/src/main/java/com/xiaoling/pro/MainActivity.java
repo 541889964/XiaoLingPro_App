@@ -177,16 +177,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initLaunchers() {
-        pickAvatar = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+        pickAvatar = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
             if (uri == null) return;
-            keepPermission(uri);
             UserProfile.saveAvatar(this, uri);
             bindAvatar();
             toast("头像已更新");
         });
-        pickWallImage = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+        pickWallImage = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
             if (uri == null) return;
-            keepPermission(uri);
             if (WallpaperUtil.importMedia(this, uri, false)) {
                 applyWallpaper();
                 toast("背景已更换（已保存）");
@@ -194,9 +192,8 @@ public class MainActivity extends AppCompatActivity {
                 toast("这张图导入失败了，换一张试试");
             }
         });
-        pickWallVideo = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+        pickWallVideo = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
             if (uri == null) return;
-            keepPermission(uri);
             if (WallpaperUtil.importMedia(this, uri, true)) {
                 applyWallpaper();
                 toast("动态背景已更换（已保存）");
@@ -205,7 +202,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        avatarBox.setOnClickListener(v -> pickAvatar.launch(new String[]{"image/*"}));
+        avatarBox.setOnClickListener(v -> pickAvatar.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()));
         avatarBox.setOnLongClickListener(v -> {
             UserProfile.setAvatar(this, "");
             bindAvatar();
@@ -797,8 +795,10 @@ public class MainActivity extends AppCompatActivity {
         Sheet.show(this, "背景", new String[]{"camera", "video", "back"},
                 new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
                 index -> {
-                    if (index == 0) pickWallImage.launch(new String[]{"image/*"});
-                    else if (index == 1) pickWallVideo.launch(new String[]{"video/*"});
+                    if (index == 0) pickWallImage.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                            .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
+                    else if (index == 1) pickWallVideo.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                            .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly).build());
                     else {
                         WallpaperUtil.setWallpaper(this, "none", "");
                         applyWallpaper();

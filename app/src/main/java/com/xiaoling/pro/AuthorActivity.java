@@ -39,14 +39,10 @@ public class AuthorActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_author);
+        Backdrop.apply(this);
 
-        pickAvatar = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+        pickAvatar = registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), uri -> {
             if (uri == null) return;
-            try {
-                getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (Exception ignored) {
-            }
             UserProfile.saveAvatar(this, uri);
             bindAvatar();
             Toast.makeText(this, "头像已更新", Toast.LENGTH_SHORT).show();
@@ -77,7 +73,8 @@ public class AuthorActivity extends AppCompatActivity {
             Glide.with(this).load(src).transform(new CircleCrop()).into(avatar);
         }
 
-        View.OnClickListener pick = v -> pickAvatar.launch(new String[]{"image/*"});
+        View.OnClickListener pick = v -> pickAvatar.launch(new ActivityResultContracts.PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build());
         avatar.setOnClickListener(pick);
         fallback.setOnClickListener(pick);
         avatar.setOnLongClickListener(v -> {

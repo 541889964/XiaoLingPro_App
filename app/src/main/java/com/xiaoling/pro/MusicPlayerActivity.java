@@ -40,6 +40,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_music_player);
+        Backdrop.apply(this);
 
         tvTitle = findViewById(R.id.tvTitle);
         tvSinger = findViewById(R.id.tvSinger);
