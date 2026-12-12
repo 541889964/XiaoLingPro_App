@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="20dp" android:gravity="center_horizontal">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="作者：玄意" android:textSize="18sp" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="抖音号：Xuanyi521ybz1314" />
-    <ImageView android:layout_width="260dp" android:layout_height="260dp" android:src="@drawable/author_qr" android:layout_marginTop="20dp"/>
-</LinearLayout>

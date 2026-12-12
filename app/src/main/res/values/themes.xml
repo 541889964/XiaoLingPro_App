@@ -1,1 +1,8 @@
-<resources><style name="Theme.XiaoLing" parent="Theme.MaterialComponents.DayNight.NoActionBar"><item name="android:windowBackground">@android:color/transparent</item></style></resources>
+
+<resources>
+    <style name="Theme.XiaoLing" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
