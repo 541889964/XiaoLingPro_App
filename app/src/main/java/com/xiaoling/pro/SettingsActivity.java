@@ -54,10 +54,9 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnFoliaVideo).setOnClickListener(v -> pickVideo.launch(true));
 
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
-        btnStyle.setOnClickListener(v -> Sheet.show(this, "悬浮歌词样式",
-                new String[]{"dot", "layers", "album", "island"},
-                new String[]{"胶囊双行（竖条进度）", "极简单行（纯逐字染色）",
-                        "卡片（带进度线）", "灵动岛（顶部药丸）"},
+        btnStyle.setOnClickListener(v -> Sheet.show(this, "桌面歌词样式",
+                new String[]{"dot", "layers", "album"},
+                new String[]{"胶囊双行（底部进度）", "极简单行（纯逐字染色）", "卡片（带来源）"},
                 which -> {
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("style", which).apply();
@@ -111,6 +110,27 @@ public class SettingsActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                 }
             }
+        });
+
+        android.widget.Switch swIsland = findViewById(R.id.swIsland);
+        swIsland.setChecked(getSharedPreferences("lyric_prefs", MODE_PRIVATE)
+                .getBoolean("island_on", true));
+        swIsland.setOnCheckedChangeListener((b, on) -> {
+            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
+                    .putBoolean("island_on", on).apply();
+            restartLyric();
+            Toast.makeText(this, on ? "灵动岛已打开" : "灵动岛已关闭", Toast.LENGTH_SHORT).show();
+        });
+
+        android.widget.Switch swIslandLyric = findViewById(R.id.swIslandLyric);
+        swIslandLyric.setChecked(getSharedPreferences("lyric_prefs", MODE_PRIVATE)
+                .getBoolean("island_lyric", false));
+        swIslandLyric.setOnCheckedChangeListener((b, on) -> {
+            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
+                    .putBoolean("island_lyric", on).apply();
+            restartLyric();
+            Toast.makeText(this, on ? "歌词已移入灵动岛，桌面歌词窗收起" : "歌词回到桌面浮窗",
+                    Toast.LENGTH_SHORT).show();
         });
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {

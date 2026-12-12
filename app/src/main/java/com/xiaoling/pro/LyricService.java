@@ -8,8 +8,11 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -18,22 +21,38 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 桌面悬浮歌词：
- * · 显示真实歌词（当前句 + 下一句），随播放进度滚动
- * · 可任意拖动，位置自动记住
- * · 锁定后穿透点击，不会挡住任何按键
+ * 桌面歌词 + 灵动岛。
+ *
+ * 两个独立浮窗，各管一件事：
+ * · 歌词窗：可拖动的歌词卡片，唱到哪个字哪个字变色
+ * · 灵动岛：贴顶居中、不能拖动，只用来控制歌曲（上一首 / 暂停 / 下一首 / 锁定 / 隐藏）
+ *
+ * 设置里可以打开「岛内显示歌词」：打开后歌词窗收起来，歌词改在岛里逐字显示。
  */
 public class LyricService extends Service {
 
     public static final String ACTION_TOGGLE_LOCK = "com.xiaoling.pro.LYRIC_TOGGLE_LOCK";
 
-    /** 通知栏 / 设置页都能调这个来锁定、解锁悬浮歌词 */
+    public static final int STYLE_CAPSULE = 0;
+    public static final int STYLE_MINIMAL = 1;
+    public static final int STYLE_CARD = 2;
+
+    public static String styleLabel(int s) {
+        switch (s) {
+            case STYLE_MINIMAL:
+                return "极简单行";
+            case STYLE_CARD:
+                return "卡片带来源";
+            default:
+                return "胶囊双行";
+        }
+    }
+
     public static void toggleLock(Context c) {
         try {
             Intent i = new Intent(c, LyricService.class);
@@ -47,46 +66,41 @@ public class LyricService extends Service {
         return c.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE).getBoolean("lock", false);
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_TOGGLE_LOCK.equals(intent.getAction())) {
-            setLocked(!locked);
-            android.widget.Toast.makeText(this,
-                    locked ? "歌词已锁定，不会挡到按键" : "歌词已解锁，可以拖动",
-                    android.widget.Toast.LENGTH_SHORT).show();
-        }
-        return START_STICKY;
+    public static boolean canOverlay(Context ctx) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx);
     }
 
+    // ---------------- 状态 ----------------
 
     private WindowManager wm;
-    private LinearLayout panel;
-    private FloatLyricView lyricText;
-    private ImageView btnLock;
-    private LinearLayout btns;
-    private LinearLayout islandRow;
-    private ImageView islandPlay;
-    private boolean islandExpanded = false;
-    private boolean islandHidden = false;
-    private android.database.ContentObserver volumeWatcher;
-    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
-    private WindowManager.LayoutParams params;
-    private BroadcastReceiver receiver;
     private SharedPreferences sp;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
+    private LinearLayout lyricPanel;
+    private LyricCard lyricCard;
+    private ImageView btnLock;
+    private LinearLayout lyricBtns;
+    private WindowManager.LayoutParams lyricParams;
+
+    private IslandBar island;
+    private WindowManager.LayoutParams islandParams;
+
+    private BroadcastReceiver receiver;
     private boolean locked = false;
-
-    /** 小灵自己在前台时把浮窗隐掉，免得盖住搜索框、抖音解析这些界面 */
-    private final BroadcastReceiver uiRx = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            boolean fg = intent.getBooleanExtra("foreground", false);
-            if (panel != null) panel.setVisibility(fg ? View.GONE : View.VISIBLE);
-        }
-    };
     private String currentRid = "";
     private final List<String[]> lines = new ArrayList<>();
     private int currentLine = -1;
+
+    private boolean islandOn = true;
+    private boolean islandLyric = false;
+    private boolean ourAppForeground = false;
+
+    private String songName = "";
+    private String songSinger = "";
+    private boolean playing = false;
+
+    private android.database.ContentObserver volumeWatcher;
+    private AudioManager audio;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -107,240 +121,474 @@ public class LyricService extends Service {
         }
         sp = getSharedPreferences("lyric_prefs", MODE_PRIVATE);
         locked = sp.getBoolean("lock", false);
+        islandOn = sp.getBoolean("island_on", true);
+        islandLyric = sp.getBoolean("island_lyric", false);
+        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
 
-        buildPanel();
+        if (!sp.getBoolean("closed", false)) buildLyricWindow();
+        if (islandOn) buildIslandWindow();
 
+        registerUiReceiver();
+        registerMusicReceiver();
+        watchVolumeKeys();
+        applyMode();
+    }
 
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+    // ---------------- 歌词窗 ----------------
 
-        params = new WindowManager.LayoutParams(
+    private void buildLyricWindow() {
+        lyricPanel = new LinearLayout(this);
+        lyricPanel.setOrientation(LinearLayout.HORIZONTAL);
+        lyricPanel.setGravity(Gravity.CENTER_VERTICAL);
+
+        lyricCard = new LyricCard(this);
+        lyricCard.setBgAlpha(sp.getInt("bg_alpha", 168));
+        lyricCard.setStyle(Math.min(sp.getInt("style", STYLE_CAPSULE), STYLE_CARD));
+        int fsIdx = sp.getInt("fs", 1);
+        lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
+        lyricCard.setLines("小灵 Pro", "拖动移动 · 长按换样式 · 双击换字号");
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lyricPanel.addView(lyricCard, clp);
+
+        lyricBtns = new LinearLayout(this);
+        lyricBtns.setOrientation(LinearLayout.VERTICAL);
+        lyricBtns.setGravity(Gravity.CENTER);
+        lyricPanel.addView(lyricBtns);
+
+        btnLock = circleBtn(locked ? "lock" : "unlock");
+        btnLock.setOnClickListener(v -> {
+            setLocked(!locked);
+            toast(locked ? "歌词已锁定，不会挡按键（通知栏可解锁）" : "歌词已解锁，可以拖动");
+            applyMode();
+        });
+        lyricBtns.addView(btnLock, circleLp(0));
+
+        ImageView btnClose = circleBtn("close");
+        btnClose.setOnClickListener(v -> {
+            sp.edit().putBoolean("closed", true).apply();
+            removeLyricWindow();
+            toast("已关闭桌面歌词（设置里可再开）");
+        });
+        lyricBtns.addView(btnClose, circleLp(6));
+
+        lyricParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                type, 0, PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.START;
-        params.x = sp.getInt("x", Icons.dp(this, 12));
+                overlayType(), 0, PixelFormat.TRANSLUCENT);
+        lyricParams.gravity = Gravity.TOP | Gravity.START;
+        lyricParams.x = sp.getInt("x", Icons.dp(this, 12));
         int defY = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
-        params.y = sp.getInt("y", defY);
-        applyFlags();
+        lyricParams.y = sp.getInt("y", defY);
+        applyLyricFlags();
 
         try {
-            wm.addView(panel, params);
+            wm.addView(lyricPanel, lyricParams);
         } catch (Exception e) {
-            stopSelf();
+            lyricPanel = null;
             return;
         }
-        panel.post(this::clampPosition);
-        panel.postDelayed(() -> applyStyle(sp.getInt("style", FloatLyricView.STYLE_CAPSULE)), 60);
-        islandHidden = sp.getBoolean("island_hidden", false);
-        panel.postDelayed(this::refreshIsland, 120);
-        watchVolumeKeys();
+        lyricPanel.post(this::clampLyric);
+        lyricPanel.setOnTouchListener(new DragTouch());
+        refreshLyricButtons();
+    }
 
-        IntentFilter uiFilter = new IntentFilter(XLApp.ACTION_UI);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(uiRx, uiFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(uiRx, uiFilter);
+    private ImageView circleBtn(String icon) {
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, icon, 0xCCFFF1E9);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0x44000000);
+        iv.setBackground(g);
+        iv.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
+                Icons.dp(this, 7), Icons.dp(this, 7));
+        return iv;
+    }
+
+    private LinearLayout.LayoutParams circleLp(int topMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 30), Icons.dp(this, 30));
+        lp.leftMargin = Icons.dp(this, 6);
+        lp.topMargin = Icons.dp(this, topMargin);
+        return lp;
+    }
+
+    private int overlayType() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    private class DragTouch implements View.OnTouchListener {
+        float downX, downY;
+        int startX, startY;
+        long downAt, lastTap;
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downAt = System.currentTimeMillis();
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = lyricParams.x;
+                    startY = lyricParams.y;
+                    lyricPanel.animate().scaleX(1.03f).scaleY(1.03f).alpha(0.94f)
+                            .setDuration(110).start();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (locked) return true;
+                    lyricParams.x = startX + (int) (e.getRawX() - downX);
+                    lyricParams.y = startY + (int) (e.getRawY() - downY);
+                    safeUpdateLyric();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    lyricPanel.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(160).start();
+                    clampLyric();
+                    sp.edit().putInt("x", lyricParams.x).putInt("y", lyricParams.y).apply();
+                    boolean still = Math.abs(e.getRawX() - downX) < 10
+                            && Math.abs(e.getRawY() - downY) < 10;
+                    if (!still) return true;
+                    if (System.currentTimeMillis() - downAt > 620) {
+                        cycleStyle();
+                        return true;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastTap < 320) {
+                        lastTap = 0;
+                        cycleFontSize();
+                    } else {
+                        lastTap = now;
+                        openPlayer();
+                    }
+                    return true;
+                default:
+                    return false;
+            }
         }
+    }
 
+    private void clampLyric() {
+        if (lyricPanel == null || lyricParams == null) return;
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            int w = lyricPanel.getWidth() > 0 ? lyricPanel.getWidth() : sw - Icons.dp(this, 24);
+            int h = lyricPanel.getHeight() > 0 ? lyricPanel.getHeight() : Icons.dp(this, 80);
+            lyricParams.x = Math.max(0, Math.min(lyricParams.x, Math.max(0, sw - w)));
+            lyricParams.y = Math.max(0, Math.min(lyricParams.y, Math.max(0, sh - h - Icons.dp(this, 24))));
+            safeUpdateLyric();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void safeUpdateLyric() {
+        try {
+            if (lyricPanel != null) wm.updateViewLayout(lyricPanel, lyricParams);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void applyLyricFlags() {
+        if (lyricParams == null) return;
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        if (locked) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        lyricParams.flags = flags;
+        safeUpdateLyric();
+    }
+
+    private void removeLyricWindow() {
+        try {
+            if (lyricPanel != null) wm.removeView(lyricPanel);
+        } catch (Exception ignored) {
+        }
+        lyricPanel = null;
+        lyricCard = null;
+    }
+
+    private void refreshLyricButtons() {
+        if (lyricBtns != null) lyricBtns.setVisibility(locked ? View.GONE : View.VISIBLE);
+        if (btnLock != null) Icons.set(btnLock, locked ? "lock" : "unlock",
+                locked ? Icons.CYAN : 0xCCFFF1E9);
+    }
+
+    // ---------------- 灵动岛 ----------------
+
+    private void buildIslandWindow() {
+        island = new IslandBar(this);
+        island.setLyricMode(islandLyric);
+        island.setListener(new IslandBar.Listener() {
+            @Override
+            public void onPrev() {
+                sendMusic("PREV");
+            }
+
+            @Override
+            public void onToggle() {
+                sendMusic("TOGGLE");
+            }
+
+            @Override
+            public void onNext() {
+                sendMusic("NEXT");
+            }
+
+            @Override
+            public void onLock() {
+                setLocked(!locked);
+                toast(locked ? "歌词已锁定" : "歌词已解锁");
+                applyMode();
+            }
+
+            @Override
+            public void onHide() {
+                islandOn = false;
+                sp.edit().putBoolean("island_on", false).apply();
+                removeIslandWindow();
+                toast("灵动岛已隐藏 · 按音量键可唤回，或在设置里重新打开");
+            }
+
+            @Override
+            public void onOpen() {
+                scheduleCollapse();
+            }
+        });
+
+        islandParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(), 0, PixelFormat.TRANSLUCENT);
+        islandParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        islandParams.y = statusBarHeight() + Icons.dp(this, 6);
+        islandParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        try {
+            wm.addView(island, islandParams);
+        } catch (Exception e) {
+            island = null;
+        }
+    }
+
+    private void removeIslandWindow() {
+        try {
+            if (island != null) wm.removeView(island);
+        } catch (Exception ignored) {
+        }
+        island = null;
+    }
+
+    private void scheduleCollapse() {
+        if (island == null) return;
+        ui.postDelayed(() -> {
+            if (island != null) island.setExpanded(false);
+        }, 6000);
+    }
+
+    private int statusBarHeight() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (id > 0) return getResources().getDimensionPixelSize(id);
+        return Icons.dp(this, 24);
+    }
+
+    /** 岛内歌词 与 歌词窗 只留一个；两个都关时也不强留 */
+    private void applyMode() {
+        boolean showLyricWin = lyricPanel != null && !islandLyric && !ourAppForeground;
+        if (lyricPanel != null) lyricPanel.setVisibility(showLyricWin ? View.VISIBLE : View.GONE);
+        if (island != null) {
+            island.setLyricMode(islandLyric);
+            island.setVisibility(ourAppForeground ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    // ---------------- 设置动作 ----------------
+
+    private void cycleStyle() {
+        int next = (sp.getInt("style", STYLE_CAPSULE) + 1) % 3;
+        sp.edit().putInt("style", next).apply();
+        if (lyricCard != null) lyricCard.setStyle(next);
+        toast("歌词样式：" + styleLabel(next));
+    }
+
+    private void cycleFontSize() {
+        int idx = (sp.getInt("fs", 1) + 1) % 3;
+        sp.edit().putInt("fs", idx).apply();
+        if (lyricCard != null) lyricCard.setTextSizeSp(idx == 0 ? 15f : (idx == 1 ? 17f : 19f));
+        toast("字号 " + (idx == 0 ? "15" : (idx == 1 ? "17" : "19")));
+    }
+
+    private void setLocked(boolean v) {
+        locked = v;
+        sp.edit().putBoolean("lock", v).apply();
+        applyLyricFlags();
+        refreshLyricButtons();
+    }
+
+    // ---------------- 音量键 ----------------
+
+    /** 音量键改的是系统音量，监听这个值就知道按了；按下时把岛叫出来并显示音量 */
+    private void watchVolumeKeys() {
+        try {
+            volumeWatcher = new android.database.ContentObserver(ui) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    super.onChange(selfChange);
+                    onVolumeChanged();
+                }
+            };
+            getContentResolver().registerContentObserver(
+                    Settings.System.getUriFor("volume_music"), false, volumeWatcher);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void onVolumeChanged() {
+        int pct = 0;
+        try {
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            pct = max <= 0 ? 0 : Math.round(cur * 100f / max);
+        } catch (Exception ignored) {
+        }
+        if (!islandOn) {
+            islandOn = true;
+            sp.edit().putBoolean("island_on", true).apply();
+        }
+        if (island == null) buildIslandWindow();
+        if (island == null) return;
+        island.setVisibility(View.VISIBLE);
+        island.showVolume(pct);
+        scheduleCollapse();
+    }
+
+    // ---------------- 广播 ----------------
+
+    private void registerUiReceiver() {
+        BroadcastReceiver uiRx = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                ourAppForeground = intent.getBooleanExtra("foreground", false);
+                applyMode();
+            }
+        };
+        IntentFilter f = new IntentFilter(XLApp.ACTION_UI);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(uiRx, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(uiRx, f);
+        }
+    }
+
+    private void registerMusicReceiver() {
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 String rid = intent.getStringExtra("rid");
-                long pos = intent.getLongExtra("pos", 0);
                 String name = intent.getStringExtra("name");
+                String singer = intent.getStringExtra("singer");
+                playing = intent.getBooleanExtra("playing", false);
+                long pos = intent.getLongExtra("pos", 0);
+                if (name != null && !name.isEmpty()) songName = name;
+                if (singer != null) songSinger = singer;
+                if (island != null) {
+                    island.setSong(songName, songSinger);
+                    island.setPlaying(playing);
+                }
                 if (rid != null && !rid.isEmpty() && !rid.equals(currentRid)) {
                     currentRid = rid;
-                    loadLyric(rid, name, intent.getStringExtra("singer"));
-                } else if (lines.isEmpty() && name != null && lyricText != null) {
-                    lyricText.setLines(name, "歌词加载中…");
-                }
-                boolean playing = intent.getBooleanExtra("playing", false);
-                if (islandPlay != null) {
-                    Icons.set(islandPlay, playing ? "pause" : "play", 0xE6FFFFFF);
+                    loadLyric(rid, name, singer);
+                } else if (lines.isEmpty() && lyricCard != null && name != null) {
+                    lyricCard.setLines(name, "歌词加载中…");
                 }
                 updateLine(pos, playing);
             }
         };
-        IntentFilter filter = new IntentFilter(MusicService.ACTION_STATE);
+        IntentFilter f = new IntentFilter(MusicService.ACTION_STATE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            registerReceiver(receiver, filter);
+            registerReceiver(receiver, f);
         }
     }
 
-    private void buildPanel() {
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setGravity(Gravity.CENTER_VERTICAL);
+    private void loadLyric(final String rid, final String name, final String singer) {
+        lines.clear();
+        currentLine = -1;
+        if (lyricCard != null && name != null) lyricCard.setLines(name, "歌词加载中…");
+        fetch(rid, name, singer, 0);
+    }
 
-        // 歌词本体：自绘，按宽度折行，绝不省略；背景几乎全透明
-        lyricText = new FloatLyricView(this);
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int maxTextW = screenW - Icons.dp(this, 152);
-        lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150), maxTextW));
-        lyricText.setBgAlpha(sp.getInt("bg_alpha", 42));
-        int initStyle = Math.min(sp.getInt("style", FloatLyricView.STYLE_CAPSULE),
-                FloatLyricView.STYLE_COUNT - 1);
-        lyricText.setStyle(initStyle);
-        lyricText.setTextSizeSp(sp.getInt("fs", 1) == 0 ? 15f : (sp.getInt("fs", 1) == 1 ? 17f : 19f));
-        lyricText.setLines("小灵 Pro", "拖动移动 · 双击换字号");
-        panel.addView(lyricText, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.VERTICAL);
-        btns.setGravity(Gravity.CENTER);
-        panel.addView(btns, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        btnLock = new ImageView(this);
-        Icons.set(btnLock, locked ? "lock" : "unlock", locked ? 0xFFFF9DAF : 0xCCFFF1E9);
-        GradientDrawable lockBg = new GradientDrawable();
-        lockBg.setShape(GradientDrawable.OVAL);
-        lockBg.setColor(0x33000000);
-        btnLock.setBackground(lockBg);
-        btnLock.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
-                Icons.dp(this, 7), Icons.dp(this, 7));
-        LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 30), Icons.dp(this, 30));
-        lockLp.leftMargin = Icons.dp(this, 6);
-        btns.addView(btnLock, lockLp);
-
-        ImageView btnClose = new ImageView(this);
-        Icons.set(btnClose, "close", 0xCCFFF1E9);
-        GradientDrawable closeBg = new GradientDrawable();
-        closeBg.setShape(GradientDrawable.OVAL);
-        closeBg.setColor(0x33000000);
-        btnClose.setBackground(closeBg);
-        btnClose.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
-                Icons.dp(this, 7), Icons.dp(this, 7));
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 30), Icons.dp(this, 30));
-        closeLp.leftMargin = Icons.dp(this, 6);
-        closeLp.topMargin = Icons.dp(this, 6);
-        btns.addView(btnClose, closeLp);
-
-        // 灵动岛展开后就是通知栏那一排：上一首 / 播暂停 / 下一首 / 锁定 / 隐藏
-        islandRow = new LinearLayout(this);
-        islandRow.setOrientation(LinearLayout.HORIZONTAL);
-        islandRow.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable irBg = new GradientDrawable();
-        irBg.setColor(0xF0000000);
-        irBg.setCornerRadius(Icons.dp(this, 24));
-        islandRow.setBackground(irBg);
-        islandRow.setPadding(Icons.dp(this, 8), Icons.dp(this, 6),
-                Icons.dp(this, 8), Icons.dp(this, 6));
-
-        islandRow.addView(islandBtn("prev", v -> sendMusic("PREV")), islandLp());
-        islandPlay = islandBtn("play", v -> sendMusic("TOGGLE"));
-        islandRow.addView(islandPlay, islandLp());
-        islandRow.addView(islandBtn("next", v -> sendMusic("NEXT")), islandLp());
-        islandRow.addView(islandBtn("lock", v -> {
-            setLocked(!locked);
-            android.widget.Toast.makeText(this, locked ? "歌词已锁定" : "歌词已解锁",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            refreshIsland();
-        }), islandLp());
-        islandRow.addView(islandBtn("close", v -> hideIsland()), islandLp());
-        islandRow.setVisibility(View.GONE);
-        panel.addView(islandRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        btnLock.setOnClickListener(v -> {
-            setLocked(!locked);
-            android.widget.Toast.makeText(this,
-                    locked ? "已锁定：不会挡住点击，去通知栏可解锁" : "已解锁：可以拖动",
-                    android.widget.Toast.LENGTH_SHORT).show();
-        });
-        btnClose.setOnClickListener(v -> {
-            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit().putBoolean("closed", true).apply();
-            android.widget.Toast.makeText(this, "已关闭悬浮歌词（设置里可再开）",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            stopSelf();
-        });
-
-        panel.setOnTouchListener(new View.OnTouchListener() {
-            float downX, downY;
-            int startX, startY;
-            long lastTap = 0;
-            long downAt = 0;
-
-            @Override
-            public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downAt = System.currentTimeMillis();
-                        downX = e.getRawX();
-                        downY = e.getRawY();
-                        startX = params.x;
-                        startY = params.y;
-                        panel.animate().scaleX(1.03f).scaleY(1.03f).alpha(0.94f)
-                                .setDuration(110).start();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        boolean islandNow = lyricText != null
-                                && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
-                        if (locked && !islandNow) return true;
-                        params.x = islandNow ? 0 : startX + (int) (e.getRawX() - downX);
-                        params.y = startY + (int) (e.getRawY() - downY);
-                        safeUpdate();
-                        return true;
-                    case MotionEvent.ACTION_CANCEL:
-                    case MotionEvent.ACTION_UP:
-                        panel.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                                .setDuration(160).start();
-                        clampPosition();
-                        sp.edit().putInt("x", params.x).putInt("y", params.y).apply();
-                        if (System.currentTimeMillis() - downAt > 620
-                                && Math.abs(e.getRawX() - downX) < 12
-                                && Math.abs(e.getRawY() - downY) < 12) {
-                            cycleStyle();
-                            return true;
-                        }
-                        if (Math.abs(e.getRawX() - downX) < 8 && Math.abs(e.getRawY() - downY) < 8) {
-                            long now = System.currentTimeMillis();
-                            boolean island = lyricText != null
-                                    && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
-                            if (now - lastTap < 320) {
-                                lastTap = 0;
-                                if (island) openPlayer();
-                                else cycleFontSize();
-                            } else {
-                                lastTap = now;
-                                if (island) toggleIslandExpanded();
-                                else openPlayer();
-                            }
-                        }
-                        return true;
-                    default:
-                        return false;
-                }
+    private void fetch(final String rid, final String name, final String singer, final int round) {
+        MusicMeta.Cb cb = info -> {
+            if (!rid.equals(currentRid)) return;
+            lines.clear();
+            if (info != null && info.lyric != null) lines.addAll(info.lyric);
+            if (!lines.isEmpty()) {
+                currentLine = -1;
+                if (lyricCard != null) lyricCard.setTag("歌词来源 " + sourceOf(info));
+                return;
             }
-        });
+            if (round < 2) {
+                if (lyricCard != null) lyricCard.setLines(name == null ? "" : name, "歌词加载中…");
+                ui.postDelayed(() -> fetch(rid, name, singer, round + 1), 1500);
+            } else if (lyricCard != null) {
+                lyricCard.setLines(name == null ? "" : name, "没取到歌词 · 点开播放页可重试");
+            }
+        };
+        if (round == 0) MusicMeta.load(rid, name, singer, cb);
+        else MusicMeta.reload(rid, name, singer, cb);
     }
 
-    private LinearLayout.LayoutParams islandLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 34), Icons.dp(this, 34));
-        lp.leftMargin = Icons.dp(this, 2);
-        lp.rightMargin = Icons.dp(this, 2);
-        return lp;
+    private String sourceOf(MusicMeta.Info info) {
+        try {
+            return info == null || info.source == null ? "" : info.source;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
-    private ImageView islandBtn(String icon, View.OnClickListener l) {
-        ImageView iv = new ImageView(this);
-        Icons.set(iv, icon, 0xE6FFFFFF);
-        iv.setPadding(Icons.dp(this, 8), Icons.dp(this, 8),
-                Icons.dp(this, 8), Icons.dp(this, 8));
-        iv.setOnClickListener(v -> {
-            l.onClick(v);
-            scheduleCollapse();
-        });
-        Icons.press(iv);
-        return iv;
+    private void updateLine(long pos, boolean isPlaying) {
+        if (lines.isEmpty()) return;
+        int idx = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            long t;
+            try {
+                t = Long.parseLong(lines.get(i)[0]);
+            } catch (Exception e) {
+                t = 0;
+            }
+            if (t <= pos) idx = i;
+            else break;
+        }
+        long start = idx >= 0 ? timeOf(idx) : 0;
+        long end = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
+        if (end <= start) end = start + 6000;
+
+        if (lyricCard != null) {
+            lyricCard.setTiming(start, end, pos, isPlaying);
+            if (idx != currentLine) {
+                currentLine = idx;
+                String now = idx >= 0 ? lines.get(idx)[1] : "小灵 Pro";
+                String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
+                lyricCard.setLines(now, nxt);
+            }
+        }
+        if (island != null) {
+            island.setTiming(start, end, pos, isPlaying);
+            if (idx >= 0) island.setLyric(lines.get(idx)[1]);
+        }
+    }
+
+    private long timeOf(int i) {
+        try {
+            return Long.parseLong(lines.get(i)[0]);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private void sendMusic(String action) {
@@ -361,291 +609,33 @@ public class LyricService extends Service {
         }
     }
 
-    /** 岛展不展开、按钮露不露，全在这里统一算 */
-    private void refreshIsland() {
-        if (panel == null || lyricText == null) return;
-        boolean island = lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
-        panel.setVisibility(islandHidden ? View.GONE : View.VISIBLE);
-        if (islandRow != null) {
-            islandRow.setVisibility(island && islandExpanded ? View.VISIBLE : View.GONE);
+    private void toast(String s) {
+        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_TOGGLE_LOCK.equals(intent.getAction())) {
+            setLocked(!locked);
+            toast(locked ? "歌词已锁定" : "歌词已解锁");
+            return START_STICKY;
         }
-        lyricText.setVisibility(island && islandExpanded ? View.GONE : View.VISIBLE);
-        if (btns != null) btns.setVisibility(island || locked ? View.GONE : View.VISIBLE);
-        if (btnLock != null) btnLock.setVisibility(locked ? View.GONE : View.VISIBLE);
-    }
-
-    private void toggleIslandExpanded() {
-        if (islandExpanded) {
-            islandExpanded = false;
-            refreshIsland();
-            return;
-        }
-        islandExpanded = true;
-        refreshIsland();
-        scheduleCollapse();
-    }
-
-    private void scheduleCollapse() {
-        ui.removeCallbacks(collapseTask);
-        ui.postDelayed(collapseTask, 6000);
-    }
-
-    private final Runnable collapseTask = () -> {
-        if (!islandExpanded) return;
-        islandExpanded = false;
-        refreshIsland();
-    };
-
-    /** 手动收起灵动岛；之后按音量键会自己回来 */
-    private void hideIsland() {
-        islandHidden = true;
-        islandExpanded = false;
-        sp.edit().putBoolean("island_hidden", true).apply();
-        refreshIsland();
-        android.widget.Toast.makeText(this, "灵动岛已隐藏 · 按音量键可唤回",
-                android.widget.Toast.LENGTH_SHORT).show();
-    }
-
-    /** 音量键会改系统音量值，监听它就等于监听了音量键 */
-    private void watchVolumeKeys() {
-        try {
-            volumeWatcher = new android.database.ContentObserver(ui) {
-                @Override
-                public void onChange(boolean selfChange) {
-                    super.onChange(selfChange);
-                    if (lyricText == null
-                            || lyricText.getStyle() != FloatLyricView.STYLE_ISLAND) return;
-                    if (!islandHidden) return;
-                    islandHidden = false;
-                    sp.edit().putBoolean("island_hidden", false).apply();
-                    refreshIsland();
-                }
-            };
-            getContentResolver().registerContentObserver(
-                    android.provider.Settings.System.getUriFor("volume_music"),
-                    false, volumeWatcher);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private int statusBarHeight() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (id > 0) return getResources().getDimensionPixelSize(id);
-        return Icons.dp(this, 24);
-    }
-
-    /** 窗口不能跑出屏幕，否则右边被切掉——这就是“歌词显示不全”的另一个原因 */
-    private void clampPosition() {
-        try {
-            int sw = getResources().getDisplayMetrics().widthPixels;
-            int sh = getResources().getDisplayMetrics().heightPixels;
-            int w = panel.getWidth() > 0 ? panel.getWidth() : sw - Icons.dp(this, 24);
-            int h = panel.getHeight() > 0 ? panel.getHeight() : Icons.dp(this, 80);
-            if (params.x < 0) params.x = 0;
-            if (params.y < 0) params.y = Icons.dp(this, 40);
-            if (params.x + w > sw) params.x = Math.max(0, sw - w);
-            if (params.y + h > sh) params.y = Math.max(0, sh - h - Icons.dp(this, 24));
-            safeUpdate();
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** 长按换样式：胶囊 → 极简 → 卡片（设置里也能选） */
-    private void cycleStyle() {
-        int s = sp.getInt("style", FloatLyricView.STYLE_CAPSULE);
-        int next = (s + 1) % FloatLyricView.STYLE_COUNT;
-        applyStyle(next);
-        android.widget.Toast.makeText(this, "悬浮歌词样式：" + styleLabel(next),
-                android.widget.Toast.LENGTH_SHORT).show();
-    }
-
-    public static String styleLabel(int s) {
-        switch (s) {
-            case FloatLyricView.STYLE_MINIMAL:
-                return "极简单行";
-            case FloatLyricView.STYLE_CARD:
-                return "卡片带进度";
-            case FloatLyricView.STYLE_ISLAND:
-                return "灵动岛";
-            default:
-                return "胶囊双行";
-        }
-    }
-
-    /** 切样式：不重建窗口（重建会黑一下），只让视图自己过渡 */
-    private void applyStyle(int next) {
-        if (next < 0 || next >= FloatLyricView.STYLE_COUNT) next = 0;
-        sp.edit().putInt("style", next).apply();
-        if (lyricText == null) return;
-        lyricText.setStyle(next);
-        boolean island = next == FloatLyricView.STYLE_ISLAND;
-        // 灵动岛贴着顶部中间，其它样式恢复可自由摆放
-        params.gravity = island
-                ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
-                : (Gravity.TOP | Gravity.START);
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        if (island) {
-            params.x = 0;
-            params.y = statusBarHeight() + Icons.dp(this, 8);
-            // 岛自己判断能占多宽：最多六成屏幕，避免盖住状态栏图标和刘海
-            lyricText.setMaxTextWidth((int) (screenW * 0.62f));
-        } else {
-            lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150),
-                    screenW - Icons.dp(this, 152)));
-        }
-        if (!island && params.x == 0 && params.y == Icons.dp(this, 10)) {
-            params.x = sp.getInt("x", Icons.dp(this, 12));
-            params.y = sp.getInt("y", (int) (getResources().getDisplayMetrics().heightPixels * 0.62f));
-        }
-        // 岛形态只留药丸本身，两个按钮收起来
-        panel.post(() -> {
-            for (int i = 1; i < panel.getChildCount(); i++) {
-                panel.getChildAt(i).setVisibility(island || locked ? View.GONE : View.VISIBLE);
+        // 设置页改完开关会重新 startService，这里按最新偏好补齐窗口
+        if (sp != null) {
+            islandLyric = sp.getBoolean("island_lyric", false);
+            boolean wantIsland = sp.getBoolean("island_on", true);
+            if (wantIsland && island == null) buildIslandWindow();
+            if (!wantIsland && island != null) removeIslandWindow();
+            if (!sp.getBoolean("closed", false) && lyricPanel == null) buildLyricWindow();
+            if (lyricCard != null) {
+                lyricCard.setStyle(Math.min(sp.getInt("style", STYLE_CAPSULE), STYLE_CARD));
+                int fsIdx = sp.getInt("fs", 1);
+                lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
+                lyricCard.setBgAlpha(sp.getInt("bg_alpha", 168));
             }
-            refreshIsland();
-            panel.requestLayout();
-            safeUpdate();
-            panel.post(this::clampPosition);
-        });
-    }
-
-    /** 背景浓淡 */
-    private void cycleBg() {
-        int a = sp.getInt("bg_alpha", 42);
-        int next = a <= 42 ? 90 : (a <= 90 ? 140 : 42);
-        sp.edit().putInt("bg_alpha", next).apply();
-        if (lyricText != null) lyricText.setBgAlpha(next);
-        String label = next <= 42 ? "更透明" : (next <= 90 ? "轻微磨砂" : "深一点");
-        android.widget.Toast.makeText(this, "背景：" + label, android.widget.Toast.LENGTH_SHORT).show();
-    }
-
-    /** 双击浮窗切字号：15 / 17 / 19 */
-    private void cycleFontSize() {
-        int idx = sp.getInt("fs", 1);
-        idx = (idx + 1) % 3;
-        sp.edit().putInt("fs", idx).apply();
-        float size = idx == 0 ? 15f : (idx == 1 ? 17f : 19f);
-        if (lyricText != null) lyricText.setTextSizeSp(size);
-        android.widget.Toast.makeText(this, "字号 " + (int) size, android.widget.Toast.LENGTH_SHORT).show();
-    }
-
-    private void safeUpdate() {
-        try {
-            wm.updateViewLayout(panel, params);
-        } catch (Exception ignored) {
+            applyMode();
         }
-    }
-
-    private void applyFlags() {
-        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        // 灵动岛锁定时仍然要能点：岛上的锁按钮就是解锁入口；其它样式锁了才是完全穿透
-        boolean island = lyricText != null && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
-        if (locked && !island) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        params.flags = flags;
-        safeUpdate();
-        if (btnLock != null) btnLock.setVisibility(locked ? View.GONE : View.VISIBLE);
-        // 锁定后整组按钮都收起来：之前锁了还能看到叉，虽然点不到但很碍眼
-        if (btns != null) {
-            boolean islandNow = lyricText != null
-                    && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
-            btns.setVisibility(locked || islandNow ? View.GONE : View.VISIBLE);
-        }
-    }
-
-    private void setLocked(boolean v) {
-        locked = v;
-        sp.edit().putBoolean("lock", v).apply();
-        if (btnLock != null) Icons.set(btnLock, v ? "lock" : "unlock", v ? Icons.CYAN : 0x88F0D6C6);
-        applyFlags();
-    }
-
-    private String lyricRid = "";
-
-    private void loadLyric(final String rid, final String name, final String singer) {
-        lyricRid = rid;
-        lines.clear();
-        currentLine = -1;
-        if (lyricText != null && name != null) lyricText.setLines(name, "歌词加载中…");
-        fetch(rid, name, singer, 0);
-    }
-
-    /** 悬浮歌词也要会重试，不能一次失败就挂在那儿 */
-    private void fetch(final String rid, final String name, final String singer, final int round) {
-        MusicMeta.load(rid, name, singer, info -> {
-            if (!rid.equals(lyricRid)) return;
-            lines.clear();
-            if (info != null && info.lyric != null) lines.addAll(info.lyric);
-            if (!lines.isEmpty()) {
-                currentLine = -1;
-                if (lyricText != null) lyricText.setTag("歌词来源 " + sourceOf(info));
-                return;
-            }
-            if (round < 2) {
-                if (lyricText != null) lyricText.setLines(name == null ? "" : name, "歌词加载中…");
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        () -> fetch(rid, name, singer, round + 1), 1500);
-            } else if (lyricText != null) {
-                lyricText.setLines(name == null ? "" : name, "没取到歌词 · 点浮窗进播放页重试");
-            }
-        });
-    }
-
-    private String sourceOf(MusicMeta.Info info) {
-        try {
-            return info == null || info.source == null ? "" : info.source;
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private void updateLine(long pos) {
-        updateLine(pos, true);
-    }
-
-    private void updateLine(long pos, boolean playing) {
-        if (lines.isEmpty() || lyricText == null) return;
-        int idx = -1;
-        for (int i = 0; i < lines.size(); i++) {
-            long t;
-            try {
-                t = Long.parseLong(lines.get(i)[0]);
-            } catch (Exception e) {
-                t = 0;
-            }
-            if (t <= pos) idx = i;
-            else break;
-        }
-        long start = idx >= 0 ? timeOf(idx) : 0;
-        long end = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
-        if (end <= start) end = start + 6000;
-        // 每帧都推时间轴：字是逐字染色的，不能只在换句时更新
-        lyricText.setTiming(start, end, pos, playing);
-        if (idx == currentLine) {
-            if (idx >= 0) {
-                String nowText = lines.get(idx)[1];
-                String nextText = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
-                lyricText.setLines(nowText, nextText);
-            }
-            return;
-        }
-        currentLine = idx;
-        String now = idx >= 0 ? lines.get(idx)[1] : "小灵 Pro";
-        String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
-        lyricText.setLines(now, nxt);
-    }
-
-    private long timeOf(int i) {
-        try {
-            return Long.parseLong(lines.get(i)[0]);
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    public static boolean canOverlay(Context ctx) {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx);
+        return START_STICKY;
     }
 
     @Override
@@ -656,22 +646,10 @@ public class LyricService extends Service {
         } catch (Exception ignored) {
         }
         try {
-            unregisterReceiver(uiRx);
+            unregisterReceiver(receiver);
         } catch (Exception ignored) {
         }
-        if (receiver != null) {
-            try {
-                unregisterReceiver(receiver);
-            } catch (Exception ignored) {
-            }
-            receiver = null;
-        }
-        if (panel != null && wm != null) {
-            try {
-                wm.removeView(panel);
-            } catch (Exception ignored) {
-            }
-            panel = null;
-        }
+        removeLyricWindow();
+        removeIslandWindow();
     }
 }
