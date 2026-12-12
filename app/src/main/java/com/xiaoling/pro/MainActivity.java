@@ -103,6 +103,7 @@ public class MainActivity extends AppCompatActivity {
         bindAvatar();
         render();
         handleIntent(getIntent());
+        UpdateChecker.autoCheck(this);
     }
 
     /** 外部（歌手电台等）带关键词进来时直接搜 */

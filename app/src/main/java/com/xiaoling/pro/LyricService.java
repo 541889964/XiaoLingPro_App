@@ -178,9 +178,22 @@ public class LyricService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType(), 0, PixelFormat.TRANSLUCENT);
         lyricParams.gravity = Gravity.TOP | Gravity.START;
-        lyricParams.x = sp.getInt("x", Icons.dp(this, 12));
-        int defY = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
-        lyricParams.y = sp.getInt("y", defY);
+
+        int sw0 = getResources().getDisplayMetrics().widthPixels;
+        int sh0 = getResources().getDisplayMetrics().heightPixels;
+        int xPct = sp.getInt("x_pct", -1);
+        int yPct = sp.getInt("y_pct", -1);
+        if (xPct >= 0) {
+            lyricParams.x = (int) (sw0 * xPct / 100f);
+        } else {
+            lyricParams.x = sp.getInt("x", Icons.dp(this, 12));
+        }
+        if (yPct >= 0) {
+            lyricParams.y = (int) (sh0 * yPct / 100f);
+        } else {
+            int defY = (int) (sh0 * 0.62f);
+            lyricParams.y = sp.getInt("y", defY);
+        }
         applyLyricFlags();
 
         try {
@@ -248,7 +261,12 @@ public class LyricService extends Service {
                     lyricPanel.animate().scaleX(1f).scaleY(1f).alpha(1f)
                             .setDuration(160).start();
                     clampLyric();
-                    sp.edit().putInt("x", lyricParams.x).putInt("y", lyricParams.y).apply();
+                    int sw = getResources().getDisplayMetrics().widthPixels;
+                    int shh = getResources().getDisplayMetrics().heightPixels;
+                    sp.edit().putInt("x", lyricParams.x).putInt("y", lyricParams.y)
+                            .putInt("x_pct", (int) (lyricParams.x * 100f / Math.max(1, sw)))
+                            .putInt("y_pct", (int) (lyricParams.y * 100f / Math.max(1, shh)))
+                            .apply();
                     boolean still = Math.abs(e.getRawX() - downX) < 10
                             && Math.abs(e.getRawY() - downY) < 10;
                     if (!still) return true;

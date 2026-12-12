@@ -133,6 +133,45 @@ public class SettingsActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT).show();
         });
 
+        // ---- 悬浮歌词位置：上下 / 左右 ----
+        final TextView btnPos = findViewById(R.id.btnLyricPos);
+        final String[] vLabels = {"靠上（避开状态栏）", "偏上", "中间", "偏下（默认）", "靠下（避让键盘）"};
+        final int[] vPct = {6, 26, 44, 64, 82};
+        btnPos.setText("悬浮歌词上下位置 · " + vLabels[posIndex(getSharedPreferences(
+                "lyric_prefs", MODE_PRIVATE).getInt("y_pct", 64))]);
+        btnPos.setOnClickListener(v -> Sheet.show(this, "悬浮歌词上下位置",
+                new String[]{"layers", "layers", "layers", "layers", "layers"}, vLabels,
+                which -> {
+                    getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
+                            .putInt("y_pct", vPct[which]).remove("y").apply();
+                    btnPos.setText("悬浮歌词上下位置 · " + vLabels[which]);
+                    restartLyric();
+                }));
+
+        final TextView btnAlign = findViewById(R.id.btnLyricAlign);
+        final String[] hLabels = {"靠左（默认）", "居中", "靠右"};
+        final int[] hPct = {2, 34, 66};
+        btnAlign.setText("悬浮歌词左右位置 · " + hLabels[hIndex(getSharedPreferences(
+                "lyric_prefs", MODE_PRIVATE).getInt("x_pct", 2))]);
+        btnAlign.setOnClickListener(v -> Sheet.show(this, "悬浮歌词左右位置",
+                new String[]{"grid", "grid", "grid"}, hLabels,
+                which -> {
+                    getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
+                            .putInt("x_pct", hPct[which]).remove("x").apply();
+                    btnAlign.setText("悬浮歌词左右位置 · " + hLabels[which]);
+                    restartLyric();
+                }));
+
+        // ---- 检查更新 ----
+        final TextView btnUpdate = findViewById(R.id.btnUpdate);
+        btnUpdate.setText("检查更新 · 当前 v" + BuildConfig.VERSION_NAME);
+        btnUpdate.setOnClickListener(v -> {
+            btnUpdate.setText("检查更新 · 正在检查…");
+            UpdateChecker.check(this, false);
+            btnUpdate.postDelayed(() -> btnUpdate.setText("检查更新 · 当前 v"
+                    + BuildConfig.VERSION_NAME), 2600);
+        });
+
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();
             stopService(new Intent(this, LyricService.class));
@@ -157,6 +196,20 @@ public class SettingsActivity extends AppCompatActivity {
                 Toast.makeText(this, "已关闭悬浮歌词", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private static int posIndex(int pct) {
+        if (pct <= 12) return 0;
+        if (pct <= 34) return 1;
+        if (pct <= 52) return 2;
+        if (pct <= 72) return 3;
+        return 4;
+    }
+
+    private static int hIndex(int pct) {
+        if (pct <= 12) return 0;
+        if (pct <= 50) return 1;
+        return 2;
     }
 
     /** 改完悬浮歌词外观要重启一下服务才生效 */

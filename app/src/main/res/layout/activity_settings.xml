@@ -192,6 +192,33 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
 
+
+        <TextView
+            android:id="@+id/btnLyricPos"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="悬浮歌词上下位置"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/btnLyricAlign"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="悬浮歌词左右位置"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
         <TextView
             android:id="@+id/btnDim"
             android:layout_width="match_parent"
@@ -342,6 +369,20 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
 
+
+        <TextView
+            android:id="@+id/btnUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="检查更新"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
         <TextView
             android:id="@+id/btnBg"
             android:layout_width="match_parent"
@@ -360,7 +401,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:gravity="center"
-            android:text="小灵 Pro v11.1\n解码内核 libVLC · 音乐引擎 ExoPlayer"
+            android:text="小灵 Pro v11.2\n解码内核 libVLC · 音乐引擎 ExoPlayer"
             android:textColor="#66FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>
