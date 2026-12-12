@@ -3,7 +3,10 @@ package com.xiaoling.pro;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -17,37 +20,45 @@ import android.view.View;
 import java.lang.ref.WeakReference;
 
 /**
- * 液态玻璃：真模糊底片 + 半透明填充 + 顶部高光 + 渐变描边 + 内阴影。
- * 底片（BACKDROP）由 MainActivity 用当前壁纸实时算出来，玻璃才能真的“透”。
+ * 液态玻璃 v2。
+ * 关键点：底片是真的按屏幕坐标从模糊壁纸上切一块，跟随控件位置移动，
+ * 再叠加折射放大、亮度渐变、左上高光、内高光和外描边，才有“玻璃”而不是“深色卡片”。
  */
 public class GlassDrawable extends Drawable {
 
+    /** 整屏模糊底片 */
     public static Bitmap BACKDROP;
+    /** 底片对应的屏幕尺寸 */
+    public static int[] SCREEN = new int[]{0, 0};
 
     private final WeakReference<View> host;
     private final float radius;
-    private float tintTop = 0x1FFFFFFF;
-    private float tintBottomAlpha;
 
+    private final Paint backdropPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private final Path clip = new Path();
     private final RectF rect = new RectF();
-    private final RectF tmp = new RectF();
-    private final Rect srcRect = new Rect();
-    private final Rect dstRect = new Rect();
+    private final RectF innerRect = new RectF();
     private final int[] loc = new int[2];
+    private final Matrix matrix = new Matrix();
 
     public GlassDrawable(View host, float radius) {
         this.host = new WeakReference<>(host);
         this.radius = radius;
+        ColorMatrix cm = new ColorMatrix();
+        cm.setSaturation(1.18f);
+        backdropPaint.setColorFilter(new ColorMatrixColorFilter(cm));
+        backdropPaint.setAlpha(236);
     }
 
     @Override
     public void draw(Canvas c) {
         Rect b = getBounds();
+        if (b.width() <= 0 || b.height() <= 0) return;
         rect.set(b);
 
         clip.reset();
@@ -56,66 +67,81 @@ public class GlassDrawable extends Drawable {
         int save = c.save();
         c.clipPath(clip);
 
-        boolean drew = false;
-        if (BACKDROP != null && !BACKDROP.isRecycled() && host != null) {
-            View v = host.get();
-            if (v != null && v.isAttachedToWindow()) {
-                v.getLocationInWindow(loc);
-                float sx = (float) BACKDROP.getWidth() / Math.max(v.getRootView().getWidth(), 1);
-                float sy = (float) BACKDROP.getHeight() / Math.max(v.getRootView().getHeight(), 1);
-                srcRect.set(Math.round(loc[0] * sx), Math.round(loc[1] * sy),
-                        Math.round((loc[0] + b.width()) * sx),
-                        Math.round((loc[1] + b.height()) * sy));
-                dstRect.set(b);
-                try {
-                    c.drawBitmap(BACKDROP, srcRect, dstRect, null);
-                    drew = true;
-                } catch (Exception ignored) {
-                }
-            }
-        }
+        boolean hasBackdrop = drawBackdrop(c, b);
 
-        // 玻璃本体：上面亮、下面暗一点，压缩底片对比度
-        fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                0x33FFFFFF, 0x14FFFFFF, Shader.TileMode.CLAMP));
-        c.drawRect(rect, fill);
-
-        if (drew) {
+        if (hasBackdrop) {
+            // 冷色玻璃底色，压住壁纸的杂色，保证文字对比
             fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    0x66040710, 0x33040710, Shader.TileMode.CLAMP));
+                    0x4D060B14, 0x2E060B14, Shader.TileMode.CLAMP));
+            c.drawRect(rect, fill);
+        } else {
+            fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
+                    0x33FFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
             c.drawRect(rect, fill);
         }
 
-        // 左上高光
-        sheen.setShader(new RadialGradient(b.left + b.width() * 0.22f, b.top - b.height() * 0.15f,
-                Math.max(b.width(), b.height()) * 0.9f,
-                new int[]{0x40FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        // 磨砂白雾，上浓下淡
+        fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
+                0x26FFFFFF, 0x0AFFFFFF, Shader.TileMode.CLAMP));
+        c.drawRect(rect, fill);
+
+        // 左上镜面高光
+        sheen.setShader(new RadialGradient(b.left + b.width() * 0.18f, b.top - b.height() * 0.2f,
+                Math.max(b.width(), b.height()) * 0.85f,
+                new int[]{0x42FFFFFF, 0x10FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
-        // 底部内阴影，制造厚度
-        shadow.setShader(new LinearGradient(b.left, b.bottom - b.height() * 0.55f, b.left, b.bottom,
-                0x00000000, 0x33000000, Shader.TileMode.CLAMP));
-        c.drawRect(rect, shadow);
+        // 底部内阴影，做出厚度
+        fill.setShader(new LinearGradient(b.left, b.bottom - b.height() * 0.5f, b.left, b.bottom,
+                0x00000000, 0x38000000, Shader.TileMode.CLAMP));
+        c.drawRect(rect, fill);
 
         c.restoreToCount(save);
 
-        // 渐变描边（左上亮、右下几乎不可见）
+        // 外描边：左上亮 → 右下几乎透明
         edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(Math.max(1f, b.width() > 0 ? 1.1f : 1f));
+        edge.setStrokeWidth(1.15f);
         edge.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                0x66FFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
+                0x8CFFFFFF, 0x1FFFFFFF, Shader.TileMode.CLAMP));
         c.drawRoundRect(rect, radius, radius, edge);
 
-        // 顶部一道高光弧
-        edge.setShader(new LinearGradient(b.left, b.top, b.left, b.top + b.height() * 0.5f,
-                0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-        c.drawLine(b.left + radius * 0.6f, b.top + 1.1f,
-                b.right - radius * 0.6f, b.top + 1.1f, edge);
+        // 内高光：贴边再画一圈更细的白线，玻璃边缘会更“脆”
+        inner.setStyle(Paint.Style.STROKE);
+        inner.setStrokeWidth(1f);
+        innerRect.set(b.left + 1.2f, b.top + 1.2f, b.right - 1.2f, b.bottom - 1.2f);
+        inner.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
+                0x59FFFFFF, 0x0DFFFFFF, Shader.TileMode.CLAMP));
+        c.drawRoundRect(innerRect, Math.max(0, radius - 1.2f), Math.max(0, radius - 1.2f), inner);
+
+        // 顶边一道亮弧（光源在上方）
+        inner.setShader(new LinearGradient(b.left, b.top, b.left, b.top + b.height() * 0.35f,
+                0x99FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        c.drawLine(b.left + radius * 0.75f, b.top + 1.1f,
+                b.right - radius * 0.75f, b.top + 1.1f, inner);
     }
 
-    public GlassDrawable tint(float topAlpha) {
-        tintTop = topAlpha;
-        return this;
+    /** 从整屏模糊底片里，按控件在屏幕上的位置取样，并轻微放大模拟折射 */
+    private boolean drawBackdrop(Canvas c, Rect b) {
+        if (BACKDROP == null || BACKDROP.isRecycled()) return false;
+        if (SCREEN[0] <= 0 || SCREEN[1] <= 0) return false;
+        View v = host.get();
+        if (v == null || !v.isAttachedToWindow()) return false;
+
+        v.getLocationOnScreen(loc);
+        float sx = (float) BACKDROP.getWidth() / SCREEN[0];
+        float sy = (float) BACKDROP.getHeight() / SCREEN[1];
+
+        // 折射：以控件中心为原点放大 1.06 倍
+        float cx = b.centerX();
+        float cy = b.centerY();
+        matrix.reset();
+        matrix.setScale(sx * 1.06f, sy * 1.06f);
+        matrix.postTranslate(-loc[0] * sx * 1.06f - cx * 0.06f * sx,
+                -loc[1] * sy * 1.06f - cy * 0.06f * sy);
+
+        c.drawBitmap(BACKDROP, matrix, backdropPaint);
+        return true;
     }
 
     @Override

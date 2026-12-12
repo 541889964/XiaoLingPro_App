@@ -66,6 +66,7 @@ public class MainActivity extends AppCompatActivity {
     private ImageView btnParsePlay, btnParseDl;
 
     private boolean playing = false;
+    private String barRid = "";
     private String parseUrl = "";
     private String parseTitle = "";
 
@@ -442,6 +443,12 @@ public class MainActivity extends AppCompatActivity {
                     tvSongName.setText(name);
                     tvSongSinger.setText(singer == null ? "—" : singer);
                 }
+
+                String rid = intent.getStringExtra("rid");
+                if (rid != null && !rid.isEmpty() && !rid.equals(barRid)) {
+                    barRid = rid;
+                    bindBarCover(rid);
+                }
             }
         };
         ContextCompat.registerReceiver(this, rx, new IntentFilter(MusicService.ACTION_STATE),
@@ -449,6 +456,22 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 歌曲菜单 ====================
+    /** 播放条显示专辑封面 */
+    private void bindBarCover(String rid) {
+        Icons.set(ivCoverIcon, "music", Icons.CYAN);
+        ivCoverIcon.setPadding(Icons.dp(this, 11), Icons.dp(this, 11),
+                Icons.dp(this, 11), Icons.dp(this, 11));
+        MusicMeta.load(rid, info -> {
+            if (info == null || info.cover == null || info.cover.isEmpty()) return;
+            ivCoverIcon.setPadding(0, 0, 0, 0);
+            ivCoverIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            Glide.with(MainActivity.this)
+                    .load(info.cover)
+                    .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(Icons.dp(MainActivity.this, 12)))
+                    .into(ivCoverIcon);
+        });
+    }
+
     private void showSongSheet(final int position) {
         if (position < 0 || position >= data.size()) return;
         final String[] song = data.get(position);

@@ -21,7 +21,9 @@ import java.util.Locale;
 public class MusicPlayerActivity extends AppCompatActivity {
 
     private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
-    private ImageView btnPlay, btnFav;
+    private ImageView btnPlay, btnFav, ivBigCover;
+    private LyricView lyricView;
+    private String boundRid = "";
     private SeekBar seekBar;
 
     private BroadcastReceiver receiver;
@@ -49,6 +51,15 @@ public class MusicPlayerActivity extends AppCompatActivity {
         btnPlay = findViewById(R.id.btnPlay);
         btnFav = findViewById(R.id.btnFav);
         seekBar = findViewById(R.id.seekBar);
+        ivBigCover = findViewById(R.id.ivBigCover);
+        lyricView = findViewById(R.id.lyricView);
+        Icons.set(ivBigCover, "album", 0x99CFE3F2);
+        lyricView.setOnSeekListener(ms -> {
+            Intent si = new Intent(this, MusicService.class);
+            si.setAction("SEEK");
+            si.putExtra("pos", ms);
+            startService(si);
+        });
         initLook();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
@@ -146,6 +157,21 @@ public class MusicPlayerActivity extends AppCompatActivity {
         }
     }
 
+    /** 拉封面和歌词 */
+    private void bindMeta(String rid) {
+        MusicMeta.load(rid, info -> {
+            if (info == null) return;
+            if (info.cover != null && !info.cover.isEmpty()) {
+                com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
+                        .load(info.cover)
+                        .transform(new com.bumptech.glide.load.resource.bitmap.CircleCrop())
+                        .into(ivBigCover);
+                ivBigCover.setPadding(0, 0, 0, 0);
+            }
+            lyricView.setLyric(info.lyric);
+        });
+    }
+
     private void send(String action) {
         Intent i = new Intent(this, MusicService.class);
         i.setAction(action);
@@ -175,6 +201,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (rid != null && !rid.isEmpty()) {
                     currentRid = rid;
                     Icons.set(btnFav, "heart", MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? 0xFFFF5C8A : 0xFF8FB6CB);
+                    if (!rid.equals(boundRid)) {
+                        boundRid = rid;
+                        bindMeta(rid);
+                        lyricView.setLyric(null);
+                    }
                 }
                 if (singer != null) {
                     currentSinger = singer;
@@ -184,6 +215,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 Icons.set(btnPlay, playing ? "pause" : "play", 0xFF051016);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
                 tvSpeed.setText(formatSpeed(speed));
+
+                lyricView.setPosition(pos);
 
                 if (!dragging) {
                     seekBar.setMax((int) Math.max(dur, 1));

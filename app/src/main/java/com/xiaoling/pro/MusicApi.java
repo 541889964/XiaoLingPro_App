@@ -132,6 +132,67 @@ public class MusicApi {
         return null;
     }
 
+
+    /** 专辑封面（500px） */
+    public static String cover(String rid) {
+        HttpURLConnection c = null;
+        try {
+            String api = "http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic"
+                    + "&pictype=500&size=500&rid=" + rid;
+            c = (HttpURLConnection) new URL(api).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
+            c.setRequestProperty("User-Agent", UA);
+            if (c.getResponseCode() != 200) return null;
+            String body = read(c).trim();
+            int i = body.indexOf("http");
+            if (i >= 0) {
+                body = body.substring(i).trim();
+                int sp = body.indexOf(' ');
+                if (sp > 0) body = body.substring(0, sp);
+                return body;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return null;
+    }
+
+    /** 歌词：返回 {毫秒, 文本} 列表 */
+    public static List<String[]> lyrics(String rid) {
+        List<String[]> out = new ArrayList<>();
+        HttpURLConnection c = null;
+        try {
+            String api = "http://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=" + rid
+                    + "&httpsStatus=1";
+            c = (HttpURLConnection) new URL(api).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
+            c.setRequestProperty("User-Agent", UA);
+            if (c.getResponseCode() != 200) return out;
+            String body = read(c);
+            JSONObject root = new JSONObject(body);
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) return out;
+            JSONArray arr = data.optJSONArray("lrclist");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String t = o.optString("time", "0");
+                String line = o.optString("lineLyric", "");
+                if (line == null || line.trim().isEmpty()) continue;
+                long ms = (long) (Double.parseDouble(t.isEmpty() ? "0" : t) * 1000);
+                out.add(new String[]{String.valueOf(ms), clean(line)});
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return out;
+    }
+
     private static String get(String api) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();
         c.setConnectTimeout(8000);

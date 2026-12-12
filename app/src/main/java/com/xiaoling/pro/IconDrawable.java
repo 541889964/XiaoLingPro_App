@@ -404,6 +404,20 @@ public class IconDrawable extends Drawable {
                 path.lineTo(20.4f, 16.6f);
                 c.drawPath(path, p);
                 break;
+            case "lock":
+                rf.set(5.6f, 10.6f, 18.4f, 20.4f);
+                c.drawRoundRect(rf, 3f, 3f, p);
+                rf.set(8.2f, 5.4f, 15.8f, 12.6f);
+                c.drawArc(rf, 180f, 180f, false, p);
+                dot(c, 12f, 15.4f, 1.2f);
+                break;
+            case "unlock":
+                rf.set(5.6f, 10.6f, 18.4f, 20.4f);
+                c.drawRoundRect(rf, 3f, 3f, p);
+                rf.set(8.2f, 5.4f, 15.8f, 12.6f);
+                c.drawArc(rf, 180f, 110f, false, p);
+                dot(c, 12f, 15.4f, 1.2f);
+                break;
             case "dot":
             default:
                 dot(c, 12f, 12f, 1.6f);
