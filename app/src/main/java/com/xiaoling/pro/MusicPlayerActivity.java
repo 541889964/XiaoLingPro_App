@@ -1,13 +1,20 @@
 package com.xiaoling.pro;
 
 import android.content.BroadcastReceiver;
-import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -26,6 +33,20 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private android.animation.ObjectAnimator vinylAnim;
     private LyricView lyricView;
     private String boundRid = "";
+    private String currentCover = "";
+    private boolean playingNow = false;
+
+    // Folia 视频模式
+    private FrameLayout folia;
+    private com.google.android.exoplayer2.ui.PlayerView foliaVideo;
+    private com.google.android.exoplayer2.ExoPlayer bgPlayer;
+    private View foliaCoverBox;
+    private ImageView foliaCover, foliaPlay, foliaMode, foliaDl;
+    private LyricView foliaLyric;
+    private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
+    private SeekBar foliaSeek;
+    private android.animation.ObjectAnimator squareAnim;
+    private boolean foliaOn = false;
     private SeekBar seekBar;
 
     private BroadcastReceiver receiver;
@@ -59,24 +80,29 @@ public class MusicPlayerActivity extends AppCompatActivity {
         lyricView = findViewById(R.id.lyricView);
         ivBackdrop = findViewById(R.id.ivBackdrop);
         Icons.set(ivBigCover, "album", 0x99F0D6C6);
-        lyricView.setOnSeekListener(ms -> {
-            long target = Math.max(0, ms - Math.max(0, lyricView.getOffset()));
-            Intent si = new Intent(this, MusicService.class);
-            si.setAction("SEEK");
-            si.putExtra("pos", target);
-            startService(si);
-            // 立刻把进度条和歌词拨过去，不用等 500ms 广播，视觉上才是“跳”过去了
-            seekBar.setProgress((int) target);
-            tvPos.setText(fmt(target));
-            lyricView.setPosition(target, true);
-            Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
-        });
+        lyricView.setOnSeekListener(ms ->
+                seekTo(ms - Math.max(0, lyricView.getOffset())));
         lyricView.setOnOffsetListener(this::showOffsetDialog);
         lyricView.setOnRetryListener(this::forceReloadLyric);
         initLook();
+        buildFolia();
         playEnterAnimation();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+        ImageView btnMode = findViewById(R.id.btnMode);
+        ImageView btnDl = findViewById(R.id.btnDl);
+        Icons.set(btnMode, "video", Icons.TEXT);
+        Icons.set(btnDl, "download", Icons.TEXT);
+        Glass.apply(btnMode, 20);
+        Glass.apply(btnDl, 20);
+        Icons.press(btnMode);
+        Icons.press(btnDl);
+        btnMode.setOnClickListener(v -> {
+            if (foliaOn) setFolia(false);
+            else showModeSheet();
+        });
+        btnDl.setOnClickListener(v -> showDownloadSheet());
+        setFolia(prefs().getBoolean("folia_mode", false), false);
 
         // 封面手势：双击暂停/播放，上滑下一首，下滑关掉播放页，左右滑切歌
         final android.view.GestureDetector gd = new android.view.GestureDetector(this,
@@ -176,6 +202,448 @@ public class MusicPlayerActivity extends AppCompatActivity {
     }
 
 
+
+    // ==================== Folia 视频播放器 ====================
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("player_prefs", MODE_PRIVATE);
+    }
+
+    private int dp(int v) {
+        return Icons.dp(this, v);
+    }
+
+    private ImageView iconButton(String name, int color) {
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, name, color);
+        iv.setPadding(dp(11), dp(11), dp(11), dp(11));
+        Glass.apply(iv, 20);
+        Icons.press(iv);
+        return iv;
+    }
+
+    /** 视频模式整个界面都用代码搭，方便按屏幕尺寸摆位置 */
+    private void buildFolia() {
+        folia = findViewById(R.id.foliaLayer);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        float density = getResources().getDisplayMetrics().density;
+
+        // 1) 视频铺底
+        foliaVideo = new com.google.android.exoplayer2.ui.PlayerView(this);
+        foliaVideo.setUseController(false);
+        foliaVideo.setResizeMode(
+                com.google.android.exoplayer2.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+        foliaVideo.setShutterBackgroundColor(0x00000000);
+        folia.addView(foliaVideo, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 2) 上下压暗，保证字压得住视频
+        View scrim = new View(this);
+        GradientDrawable sg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xE60C0807, 0x330C0807, 0x6A0C0807, 0xF00A0706});
+        scrim.setBackground(sg);
+        folia.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 3) 顶部：返回 / 回普通模式 / 下载
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(14), dp(36), dp(14), 0);
+        ImageView back = iconButton("back", Icons.TEXT);
+        back.setOnClickListener(v -> finish());
+        top.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        foliaMode = iconButton("list", Icons.TEXT);
+        foliaMode.setOnClickListener(v -> setFolia(false));
+        top.addView(foliaMode, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        foliaDl = iconButton("download", Icons.TEXT);
+        foliaDl.setOnClickListener(v -> showDownloadSheet());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        dlp.leftMargin = dp(8);
+        top.addView(foliaDl, dlp);
+        folia.addView(top, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        // 4) 右侧方形封面（会慢慢转）
+        FrameLayout coverBox = new FrameLayout(this);
+        Glass.apply(coverBox, 24);
+        coverBox.setPadding(dp(6), dp(6), dp(6), dp(6));
+        foliaCover = new ImageView(this);
+        foliaCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Icons.set(foliaCover, "album", 0x99F0D6C6);
+        coverBox.addView(foliaCover, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(dp(146), dp(146),
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        clp.rightMargin = dp(18);
+        clp.topMargin = -dp(40);
+        folia.addView(coverBox, clp);
+        foliaCoverBox = coverBox;
+
+        // 5) 左侧倾斜歌词
+        foliaLyric = new LyricView(this);
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                (int) (screenW * 0.62f), dp(228), Gravity.START | Gravity.CENTER_VERTICAL);
+        llp.leftMargin = -dp(10);
+        llp.topMargin = -dp(20);
+        folia.addView(foliaLyric, llp);
+        foliaLyric.setRotationY(-16f);
+        foliaLyric.setRotationZ(-2f);
+        foliaLyric.setCameraDistance(13000f * density);
+        foliaLyric.setOnSeekListener(this::seekTo);
+        foliaLyric.setOnOffsetListener(this::showOffsetDialog);
+        foliaLyric.setOnRetryListener(this::forceReloadLyric);
+
+        // 6) 底部信息与控制
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setPadding(dp(22), 0, dp(22), dp(28));
+
+        foliaTitle = new TextView(this);
+        foliaTitle.setTextSize(21);
+        foliaTitle.setTextColor(0xFFFDF8F4);
+        foliaTitle.setTypeface(android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        foliaTitle.setSingleLine(true);
+        foliaTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        foliaTitle.setText("未在播放");
+        bottom.addView(foliaTitle);
+
+        foliaSinger = new TextView(this);
+        foliaSinger.setTextSize(12);
+        foliaSinger.setTextColor(0xA6FFFFFF);
+        foliaSinger.setPadding(0, dp(3), 0, dp(10));
+        bottom.addView(foliaSinger);
+
+        LinearLayout seekRow = new LinearLayout(this);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        foliaPos = new TextView(this);
+        foliaPos.setTextSize(10.5f);
+        foliaPos.setTextColor(0x99FFFFFF);
+        foliaPos.setText("00:00");
+        seekRow.addView(foliaPos);
+        foliaSeek = new SeekBar(this);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        slp.leftMargin = dp(8);
+        slp.rightMargin = dp(8);
+        seekRow.addView(foliaSeek, slp);
+        foliaDur = new TextView(this);
+        foliaDur.setTextSize(10.5f);
+        foliaDur.setTextColor(0x99FFFFFF);
+        foliaDur.setText("00:00");
+        seekRow.addView(foliaDur);
+        bottom.addView(seekRow);
+
+        LinearLayout ctrl = new LinearLayout(this);
+        ctrl.setOrientation(LinearLayout.HORIZONTAL);
+        ctrl.setGravity(Gravity.CENTER_VERTICAL);
+        ctrl.setPadding(0, dp(8), 0, 0);
+        ImageView prev = iconButton("prev", Icons.TEXT);
+        prev.setOnClickListener(v -> send("PREV"));
+        ctrl.addView(prev, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        foliaPlay = new ImageView(this);
+        Icons.set(foliaPlay, "play", 0xFF5A2A34);
+        foliaPlay.setPadding(dp(21), dp(21), dp(21), dp(21));
+        foliaPlay.setBackground(getResources().getDrawable(R.drawable.bg_avatar_btn, getTheme()));
+        Icons.press(foliaPlay);
+        foliaPlay.setOnClickListener(v -> send("TOGGLE"));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(70), dp(70));
+        plp.leftMargin = dp(14);
+        plp.rightMargin = dp(14);
+        ctrl.addView(foliaPlay, plp);
+        ImageView next = iconButton("next", Icons.TEXT);
+        next.setOnClickListener(v -> send("NEXT"));
+        ctrl.addView(next, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+        View spacer2 = new View(this);
+        ctrl.addView(spacer2, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        ImageView videoBtn = iconButton("video", Icons.TEXT);
+        videoBtn.setOnClickListener(v -> pickVideo());
+        ctrl.addView(videoBtn, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        ImageView favBtn = iconButton("heart", 0xFF8FB6CB);
+        favBtn.setOnClickListener(v -> {
+            if (currentRid.isEmpty()) return;
+            boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
+            Icons.set(favBtn, "heart", added ? 0xFFFF5C8A : 0xFF8FB6CB);
+            Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        flp.leftMargin = dp(8);
+        ctrl.addView(favBtn, flp);
+        bottom.addView(ctrl);
+
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+        folia.addView(bottom, blp);
+
+        foliaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) foliaPos.setText(fmt(progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
+                i.setAction("SEEK");
+                i.putExtra("pos", (long) sb.getProgress());
+                startService(i);
+            }
+        });
+    }
+
+    private void showModeSheet() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("播放器模式")
+                .setItems(new String[]{"普通播放器", "Folia 视频模式", "黑胶唱片（封面旋转）",
+                                "给 Folia 换一段视频", "移除视频底色"},
+                        (d, which) -> {
+                            if (which == 0) {
+                                setFolia(false);
+                                stopVinyl();
+                            } else if (which == 1) {
+                                stopVinyl();
+                                setFolia(true, true);
+                            } else if (which == 2) {
+                                setFolia(false);
+                                startVinyl();
+                                Toast.makeText(this, "封面转起来了，长按封面可停", Toast.LENGTH_SHORT).show();
+                            } else if (which == 3) pickVideo();
+                            else {
+                                prefs().edit().remove("folia_video").apply();
+                                applyBgVideo();
+                                Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                .show();
+    }
+
+    private void setFolia(boolean on, boolean animate) {
+        if (folia == null) return;
+        foliaOn = on;
+        prefs().edit().putBoolean("folia_mode", on).apply();
+        View normal = findViewById(R.id.normalLayer);
+        normal.setVisibility(on ? View.GONE : View.VISIBLE);
+        folia.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            applyBgVideo();
+            syncFolia();
+            if (playingNow) startSquare();
+            folia.setAlpha(animate ? 0f : 1f);
+            if (animate) folia.animate().alpha(1f).setDuration(280).start();
+        } else {
+            stopBgVideo();
+            stopSquare();
+            normal.setAlpha(animate ? 0f : 1f);
+            if (animate) normal.animate().alpha(1f).setDuration(280).start();
+        }
+        Icons.set(foliaMode, "list", Icons.TEXT);
+    }
+
+    /** 底层视频：用户导入的那段，静音循环播放 */
+    private void applyBgVideo() {
+        if (foliaVideo == null) return;
+        if (!foliaOn) {
+            if (bgPlayer != null) {
+                try {
+                    bgPlayer.stop();
+                } catch (Exception ignored) {
+                }
+            }
+            return;
+        }
+        String u = prefs().getString("folia_video", "");
+        if (u == null || u.isEmpty()) {
+            if (bgPlayer != null) bgPlayer.stop();
+            foliaVideo.setVisibility(View.GONE);
+            return;
+        }
+        foliaVideo.setVisibility(View.VISIBLE);
+        try {
+            if (bgPlayer == null) {
+                bgPlayer = new com.google.android.exoplayer2.ExoPlayer.Builder(this).build();
+                bgPlayer.setRepeatMode(com.google.android.exoplayer2.Player.REPEAT_MODE_ONE);
+                bgPlayer.setVolume(0f);
+                foliaVideo.setPlayer(bgPlayer);
+            }
+            bgPlayer.setMediaItem(com.google.android.exoplayer2.MediaItem.fromUri(Uri.parse(u)));
+            bgPlayer.prepare();
+            bgPlayer.setPlayWhenReady(true);
+        } catch (Exception e) {
+            Toast.makeText(this, "视频打不开，换一段试试", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopBgVideo() {
+        if (bgPlayer != null) {
+            try {
+                bgPlayer.setPlayWhenReady(false);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** 方形封面慢转：暂停时也停住，不是空转 */
+    private void startSquare() {
+        if (foliaCoverBox == null) return;
+        if (squareAnim == null) {
+            squareAnim = android.animation.ObjectAnimator.ofFloat(foliaCoverBox, "rotation", 0f, 360f);
+            squareAnim.setDuration(26000);
+            squareAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            squareAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        }
+        squareAnim.start();
+    }
+
+    private void stopSquare() {
+        if (squareAnim != null) squareAnim.pause();
+    }
+
+    /** 把当前歌的信息同步到视频模式那一套控件 */
+    private void syncFolia() {
+        if (folia == null) return;
+        foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
+        foliaSinger.setText(currentSinger);
+        if (foliaCover != null) {
+            if (currentCover != null && !currentCover.isEmpty()) {
+                com.bumptech.glide.Glide.with(this).load(currentCover)
+                        .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(dp(16)))
+                        .into(foliaCover);
+            } else {
+                Icons.set(foliaCover, "album", 0x99F0D6C6);
+            }
+        }
+        if (foliaLyric != null && boundRid.isEmpty()) foliaLyric.setEmpty();
+    }
+
+    private void pickVideo() {
+        // 用自建相册选视频，不再弹系统文件管理器
+        Intent i = new Intent(this, GalleryPickerActivity.class);
+        i.putExtra(GalleryPickerActivity.EXTRA_VIDEO, true);
+        startActivityForResult(i, REQ_VIDEO);
+        Toast.makeText(this, "选一段视频当底色", Toast.LENGTH_SHORT).show();
+    }
+
+    private static final int REQ_VIDEO = 88;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VIDEO && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            prefs().edit().putString("folia_video", uri.toString()).apply();
+            applyBgVideo();
+            Toast.makeText(this, "视频底色已更新", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ==================== 下载 ====================
+
+    private void showDownloadSheet() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("下载")
+                .setItems(new String[]{"下载这首歌（音频）", "下载歌词（.lrc）", "换视频底色", "移除视频底色"},
+                        (d, which) -> {
+                            if (which == 0) downloadSong();
+                            else if (which == 1) downloadLrc();
+                            else if (which == 2) pickVideo();
+                            else {
+                                prefs().edit().remove("folia_video").apply();
+                                applyBgVideo();
+                                Toast.makeText(this, "已移除视频底色", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                .show();
+    }
+
+    private void downloadSong() {
+        if (currentRid.isEmpty()) {
+            Toast.makeText(this, "还没在播放歌", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "开始下载：" + currentName, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                String url = MusicApi.resolve(currentRid, UserProfile.quality(MusicPlayerActivity.this));
+                final boolean aac = url.contains(".m4a") || url.contains("aac");
+                String file = currentName + (aac ? ".m4a" : ".mp3");
+                DownloadUtil.download(MusicPlayerActivity.this, url, file,
+                        aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
+                            @Override
+                            public void onDone(String path) {
+                                runOnUiThread(() -> Toast.makeText(MusicPlayerActivity.this,
+                                        "已保存：" + path, Toast.LENGTH_LONG).show());
+                            }
+
+                            @Override
+                            public void onError(String msg) {
+                                runOnUiThread(() -> Toast.makeText(MusicPlayerActivity.this,
+                                        "下载失败：" + msg, Toast.LENGTH_SHORT).show());
+                            }
+                        });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MusicPlayerActivity.this,
+                        "这首歌没有可用音源", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
+    }
+
+    private void downloadLrc() {
+        if (currentRid.isEmpty()) return;
+        MusicMeta.Info info = MusicMeta.cached(currentRid);
+        if (info == null || info.lyric == null || info.lyric.isEmpty()) {
+            Toast.makeText(this, "这首歌还没拿到歌词", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("[ti:").append(currentName).append("]\n");
+        sb.append("[ar:").append(currentSinger).append("]\n");
+        sb.append("[by:小灵 Pro]\n");
+        for (String[] l : info.lyric) {
+            long t = 0;
+            try {
+                t = Long.parseLong(l[0]);
+            } catch (Exception ignored) {
+            }
+            sb.append(String.format(Locale.US, "[%02d:%05.2f]", t / 60000, (t % 60000) / 1000f))
+                    .append(l[1]).append("\n");
+        }
+        DownloadUtil.saveText(this, currentName + ".lrc", sb.toString());
+    }
+
+    /** 统一跳转：进度条、歌词、播放内核一起动 */
+    private void seekTo(long ms) {
+        long target = Math.max(0, ms);
+        Intent si = new Intent(this, MusicService.class);
+        si.setAction("SEEK");
+        si.putExtra("pos", target);
+        startService(si);
+        seekBar.setProgress((int) target);
+        tvPos.setText(fmt(target));
+        lyricView.setPosition(target, true);
+        if (foliaSeek != null) {
+            foliaSeek.setProgress((int) target);
+            foliaPos.setText(fmt(target));
+        }
+        if (foliaLyric != null) foliaLyric.setPosition(target, true);
+        Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
+    }
+
     /** 黑胶模式：封面匀速转；长按封面随时开关 */
     private void initVinyl() {
         if (getIntent() != null && getIntent().getBooleanExtra("vinyl", false)) {
@@ -213,6 +681,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         stopVinyl();
+        stopSquare();
+        if (bgPlayer != null) {
+            try {
+                bgPlayer.release();
+            } catch (Exception ignored) {
+            }
+            bgPlayer = null;
+        }
         super.onDestroy();
     }
 
@@ -295,6 +771,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 return;
             }
             if (info.cover != null && !info.cover.isEmpty()) {
+                currentCover = info.cover;
+                syncFolia();
                 int r = Icons.dp(MusicPlayerActivity.this, 20);
                 com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
                         .load(info.cover)
@@ -304,6 +782,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
             }
             if (info.lyric != null && !info.lyric.isEmpty()) {
                 lyricView.setLyric(info.lyric, info.source == null ? "" : info.source);
+                if (foliaLyric != null) {
+                    foliaLyric.setLyric(info.lyric, info.source == null ? "" : info.source);
+                }
             } else {
                 retryLyric(rid, name, singer, 0);
             }
@@ -454,6 +935,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (!rid.equals(boundRid)) {
                         boundRid = rid;
                         lyricView.clear();          // 先清掉上一首，避免异步回调被覆盖
+                        if (foliaLyric != null) foliaLyric.clear();
+                        currentCover = "";
+                        syncFolia();
                         lyricView.setOffset(offsetOf(rid));
                         bindMeta(rid);
                     }
@@ -463,6 +947,21 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 tvSpeed.setText(formatSpeed(speed));
 
                 lyricView.setPosition(pos, playing);
+                playingNow = playing;
+                if (foliaOn) {
+                    if (foliaLyric != null) foliaLyric.setPosition(pos, playing);
+                    if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
+                    if (foliaSinger != null) foliaSinger.setText(currentSinger);
+                    if (foliaPlay != null) Icons.set(foliaPlay, playing ? "pause" : "play", 0xFF5A2A34);
+                    if (foliaSeek != null) {
+                        foliaSeek.setMax((int) Math.max(dur, 1));
+                        foliaSeek.setProgress((int) pos);
+                        foliaPos.setText(fmt(pos));
+                        foliaDur.setText(fmt(dur));
+                    }
+                    if (playing) startSquare();
+                    else stopSquare();
+                }
 
                 if (!dragging) {
                     seekBar.setMax((int) Math.max(dur, 1));
@@ -480,11 +979,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
             registerReceiver(receiver, filter);
         }
         startService(new Intent(this, MusicService.class));
+        if (foliaOn) applyBgVideo();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        stopBgVideo();
         if (receiver != null) {
             try {
                 unregisterReceiver(receiver);

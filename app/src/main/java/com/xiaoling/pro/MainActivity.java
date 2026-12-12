@@ -590,8 +590,8 @@ public class MainActivity extends AppCompatActivity {
         final String[] song = data.get(position);
         final boolean fav = MusicStore.isFavorite(this, song[0]);
         Sheet.show(this, song[1] + " · " + song[2],
-                new String[]{"play", "heart", "download", "link", "share"},
-                new String[]{"播放", fav ? "取消收藏" : "收藏", "下载音频", "复制歌名", "分享"},
+                new String[]{"play", "heart", "download", "edit", "link", "share"},
+                new String[]{"播放", fav ? "取消收藏" : "收藏", "下载音频", "下载歌词", "复制歌名", "分享"},
                 index -> {
                     switch (index) {
                         case 0:
@@ -611,9 +611,12 @@ public class MainActivity extends AppCompatActivity {
                             download(song);
                             break;
                         case 3:
-                            copyText(song[1] + " - " + song[2]);
+                            downloadLyric(song);
                             break;
                         case 4:
+                            copyText(song[1] + " - " + song[2]);
+                            break;
+                        case 5:
                             shareText(song[1] + " - " + song[2] + "\n来自 小灵 Pro");
                             break;
                         default:
@@ -645,6 +648,30 @@ public class MainActivity extends AppCompatActivity {
                 ui.post(() -> toast("这首歌没有可用音源"));
             }
         }).start();
+    }
+
+    /** 歌词下载成 .lrc，电脑上也能用 */
+    private void downloadLyric(final String[] song) {
+        MusicMeta.load(song[0], song[1], song[2], info -> {
+            if (info == null || info.lyric == null || info.lyric.isEmpty()) {
+                toast("这首歌还没拿到歌词");
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("[ti:").append(song[1]).append("]\n");
+            sb.append("[ar:").append(song[2]).append("]\n");
+            sb.append("[by:小灵 Pro]\n");
+            for (String[] l : info.lyric) {
+                long t = 0;
+                try {
+                    t = Long.parseLong(l[0]);
+                } catch (Exception ignored) {
+                }
+                sb.append(String.format(java.util.Locale.US, "[%02d:%05.2f]",
+                        t / 60000, (t % 60000) / 1000f)).append(l[1]).append("\n");
+            }
+            DownloadUtil.saveText(MainActivity.this, song[1] + ".lrc", sb.toString());
+        });
     }
 
     private void copyText(String text) {

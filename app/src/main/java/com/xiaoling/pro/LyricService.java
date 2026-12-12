@@ -167,6 +167,7 @@ public class LyricService extends Service {
         int maxTextW = screenW - Icons.dp(this, 152);
         lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150), maxTextW));
         lyricText.setBgAlpha(sp.getInt("bg_alpha", 42));
+        lyricText.setStyle(sp.getInt("style", FloatLyricView.STYLE_CAPSULE));
         lyricText.setTextSizeSp(sp.getInt("fs", 1) == 0 ? 15f : (sp.getInt("fs", 1) == 1 ? 17f : 19f));
         lyricText.setLines("小灵 Pro", "拖动移动 · 双击换字号");
         panel.addView(lyricText, new LinearLayout.LayoutParams(
@@ -250,7 +251,7 @@ public class LyricService extends Service {
                         if (System.currentTimeMillis() - downAt > 620
                                 && Math.abs(e.getRawX() - downX) < 12
                                 && Math.abs(e.getRawY() - downY) < 12) {
-                            cycleBg();
+                            cycleStyle();
                             return true;
                         }
                         if (Math.abs(e.getRawX() - downX) < 8 && Math.abs(e.getRawY() - downY) < 8) {
@@ -293,7 +294,19 @@ public class LyricService extends Service {
         }
     }
 
-    /** 长按切背景浓淡：几乎全透明 → 一点雾 → 稍暗，三档循环 */
+    /** 长按换样式：胶囊 → 极简 → 卡片（设置里也能选） */
+    private void cycleStyle() {
+        int s = sp.getInt("style", FloatLyricView.STYLE_CAPSULE);
+        int next = (s + 1) % 3;
+        sp.edit().putInt("style", next).apply();
+        if (lyricText != null) lyricText.setStyle(next);
+        String label = next == FloatLyricView.STYLE_CAPSULE ? "胶囊"
+                : (next == FloatLyricView.STYLE_MINIMAL ? "极简" : "卡片");
+        android.widget.Toast.makeText(this, "悬浮歌词样式：" + label,
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** 背景浓淡 */
     private void cycleBg() {
         int a = sp.getInt("bg_alpha", 42);
         int next = a <= 42 ? 90 : (a <= 90 ? 140 : 42);

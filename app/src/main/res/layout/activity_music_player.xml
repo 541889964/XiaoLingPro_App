@@ -17,7 +17,15 @@
         android:layout_height="match_parent"
         android:background="#99140E11" />
 
+    <!-- Folia 视频模式层：视频铺底 + 右侧方形旋转封面 + 左侧倾斜歌词 -->
+    <FrameLayout
+        android:id="@+id/foliaLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <ScrollView
+        android:id="@+id/normalLayer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
@@ -55,6 +63,20 @@
                     android:text="正在播放"
                     android:textColor="#B8FFFFFF"
                     android:textSize="11sp" />
+
+                <ImageView
+                    android:id="@+id/btnMode"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter" />
+
+                <ImageView
+                    android:id="@+id/btnDl"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter" />
 
                 <ImageView
                     android:id="@+id/btnFav"

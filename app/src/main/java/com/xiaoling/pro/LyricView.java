@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.util.AttributeSet;
@@ -14,12 +15,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 滚动歌词。这一版是重写的：
- * 1) 自己按系统时钟推算播放位置（每帧插值），不再靠 500ms 一条广播，高亮不会一顿一顿；
- * 2) 上下拖动可以浏览歌词，松手直接跳播；点某行跳到该行；
- * 3) 长按弹出歌词校时（-1s ~ +1s），按歌曲记忆；
- * 4) 加载中 / 失败可直接点重试，不再骗人说“暂无歌词”；
- * 5) 右上角小字显示歌词来源（酷我/酷狗/网易云/lrclib），一眼知道从哪来的。
+ * 滚动歌词（重写版）。
+ *
+ * 拖动这一块以前是错的：每一帧拿“当前滚动位置”再叠手指位移，越拖越偏，
+ * 松手又被广播拉回原处，看起来就是“拖不动 / 过几秒跳回去”。
+ * 现在按下时记住起点，位移只相对起点算一次；松手后保持停在你选的那一行，
+ * 直到播放进度真的走到那儿才交还给自动滚动。
  */
 public class LyricView extends View {
 
@@ -40,6 +41,8 @@ public class LyricView extends View {
     private final Paint boldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF accentRect = new RectF();
 
     private int current = -1;
     private float scroll = 0f;
@@ -61,9 +64,11 @@ public class LyricView extends View {
     private OnRetry onRetry;
 
     private float downY = 0;
-    private float acc = 0;
+    private float startScroll = 0;
     private boolean dragging = false;
-    private int dragIndex = -1;
+    private boolean moved = false;
+    private int holdIndex = -1;
+    private long holdUntil = 0;
     private boolean longFired = false;
     private long lastTouchAt = 0;
 
@@ -88,6 +93,7 @@ public class LyricView extends View {
         boldPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tagPaint.setTextAlign(Paint.Align.RIGHT);
         tagPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        accentPaint.setColor(0xFFFFB387);
         textBase = 15f * getResources().getDisplayMetrics().scaledDensity;
         try {
             SharedPreferences sp = c.getSharedPreferences("lyric_ui", Context.MODE_PRIVATE);
@@ -113,7 +119,8 @@ public class LyricView extends View {
         lines.clear();
         current = -1;
         scroll = 0f;
-        dragIndex = -1;
+        holdIndex = -1;
+        holdUntil = 0;
         dragging = false;
         source = "";
         state = 0;
@@ -125,11 +132,11 @@ public class LyricView extends View {
         if (data != null) lines.addAll(data);
         source = from == null ? "" : from;
         state = lines.isEmpty() ? 2 : 1;
-        // 立刻对齐到当前位置，进页面不会从第一行慢慢滚上去
         int idx = indexAt(pos());
         current = idx;
         scroll = Math.max(0, idx);
-        dragIndex = -1;
+        holdIndex = -1;
+        holdUntil = 0;
         dragging = false;
         lastTouchAt = 0;
         invalidate();
@@ -145,9 +152,9 @@ public class LyricView extends View {
         invalidate();
     }
 
-    /** 当前高亮那句歌词，长按菜单里用来复制/分享 */
     public String currentText() {
         if (lines.isEmpty()) return "";
+        if (holdIndex >= 0 && holdIndex < lines.size()) return lines.get(holdIndex)[1];
         int i = current < 0 ? 0 : Math.min(current, lines.size() - 1);
         return lines.get(i)[1];
     }
@@ -175,11 +182,18 @@ public class LyricView extends View {
         return scale;
     }
 
-    /** 每 500ms 收到的播放位置；播放中由本控件自己插值，看起来是连续滚动的 */
     public void setPosition(long ms, boolean isPlaying) {
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
         playing = isPlaying;
+        // 播放进度已经走到你手动停的那一行附近，就把控制权还给自动滚动
+        if (holdIndex >= 0 && holdUntil > 0) {
+            int at = indexAt(ms + offsetMs);
+            if (at >= holdIndex - 1) {
+                holdIndex = -1;
+                holdUntil = 0;
+            }
+        }
         invalidate();
     }
 
@@ -203,7 +217,6 @@ public class LyricView extends View {
         return idx;
     }
 
-    /** 让外层的 ScrollView 别抢走竖直方向的手势，否则拖不动歌词 */
     private void lockParent(boolean lock) {
         android.view.ViewParent p = getParent();
         int guard = 0;
@@ -219,6 +232,11 @@ public class LyricView extends View {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private int clampIndex(int i) {
+        if (lines.isEmpty()) return 0;
+        return Math.max(0, Math.min(lines.size() - 1, i));
     }
 
     @Override
@@ -237,52 +255,67 @@ public class LyricView extends View {
 
         long now = pos();
         int idx = indexAt(now);
-        if (idx != current) current = idx;
+        if (holdIndex < 0) current = idx;
 
-        // 拖动浏览时，画面跟着手指走；松手 2.2s 后才回到实时位置
-        boolean browsing = dragging || (SystemClock.uptimeMillis() - lastTouchAt < 4200 && dragIndex >= 0);
-        float target = browsing ? Math.max(0, dragIndex) : Math.max(0, current);
+        boolean browsing = dragging || SystemClock.uptimeMillis() < holdUntil;
+        float target = Math.max(0, browsing ? (holdIndex < 0 ? idx : holdIndex) : idx);
 
         float delta = target - scroll;
-        if (Math.abs(delta) > 6f) {
-            scroll = target;
-        } else if (Math.abs(delta) > 0.01f) {
-            scroll += delta * 0.3f;
-        }
-        if (Math.abs(target - scroll) < 0.01f) scroll = target;
+        if (Math.abs(delta) > 4f) scroll += delta * 0.34f;
+        else scroll = target;
 
-        drawSourceTag(canvas, w, browsing ? "浏览 · 松手跳转" : source);
+        drawSourceTag(canvas, w, browsing ? "松手跳到这一行" : source);
 
         for (int i = 0; i < lines.size(); i++) {
             float d = i - scroll;
             if (Math.abs(d) > 2.7f) continue;
             float y = cy + d * lineHeight;
             float t = Math.max(0f, 1f - Math.abs(d) / 2.3f);
-            boolean isCurrent = Math.abs(d) < 0.5f && !browsing;
+            boolean isCurrent = Math.abs(d) < 0.5f;
 
             Paint p = isCurrent ? boldPaint : paint;
-            p.setTextSize(textBase * scale * (isCurrent ? 1.08f : (0.78f + 0.24f * t)));
+            p.setTextSize(textBase * scale * (isCurrent ? 1.1f : (0.78f + 0.24f * t)));
             if (isCurrent) {
                 p.setColor(0xFFFFB387);
                 p.setAlpha(255);
-            } else if (browsing) {
-                p.setColor(0xFFFFE7D8);
-                p.setAlpha((int) (90 + 165 * t));
+                p.setShadowLayer(textBase * 0.7f, 0, 0, 0x55FFB387);
             } else {
-                p.setColor(0xFFF7F0EB);
-                p.setAlpha((int) (55 + 165 * t));
+                p.clearShadowLayer();
+                if (browsing) {
+                    p.setColor(0xFFFFE7D8);
+                    p.setAlpha((int) (90 + 165 * t));
+                } else {
+                    p.setColor(0xFFF7F0EB);
+                    p.setAlpha((int) (50 + 170 * t));
+                }
             }
-            drawWrapped(canvas, p, lines.get(i)[1], cx, y, w - 28);
+            float baseY = y + p.getTextSize() * 0.34f;
+            drawWrapped(canvas, p, lines.get(i)[1], cx, y, w - 30);
+
+            // 当前句下面一条细进度线，一句话唱到哪儿一眼看得出来
+            if (isCurrent) {
+                long start = time(i);
+                long end = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                float prog = end > start ? (now - start) / (float) (end - start) : 1f;
+                prog = Math.max(0f, Math.min(1f, prog));
+                float barW = Math.min(w * 0.42f, p.measureText(lines.get(i)[1]));
+                float left = cx - barW / 2f;
+                float barY = baseY + textBase * 0.62f;
+                accentRect.set(left, barY, left + barW, barY + Icons.dp(getContext(), 2));
+                accentPaint.setAlpha(38);
+                canvas.drawRoundRect(accentRect, 2, 2, accentPaint);
+                accentRect.set(left, barY, left + barW * prog, barY + Icons.dp(getContext(), 2));
+                accentPaint.setAlpha(200);
+                canvas.drawRoundRect(accentRect, 2, 2, accentPaint);
+            }
         }
 
-        // 播放中每帧刷新，歌词才跟得上（只靠 500ms 广播会明显跳）
-        if (playing || Math.abs(target - scroll) > 0.01f) {
-            postInvalidateOnAnimation();
-        }
+        if (playing || Math.abs(target - scroll) > 0.02f) postInvalidateOnAnimation();
     }
 
     private void drawHint(Canvas c, float cx, float cy) {
         if (state == 0) {
+            paint.clearShadowLayer();
             paint.setColor(0x88F0D6C6);
             paint.setTextSize(textBase * 0.82f);
             int dots = (int) ((SystemClock.uptimeMillis() / 420) % 4);
@@ -291,6 +324,7 @@ public class LyricView extends View {
             c.drawText(sb.toString(), cx, cy + textBase * 0.3f, paint);
             postInvalidateOnAnimation();
         } else {
+            paint.clearShadowLayer();
             paint.setColor(0x99F0D6C6);
             paint.setTextSize(textBase * 0.8f);
             c.drawText("没取到歌词 · 点这里重试", cx, cy + textBase * 0.3f, paint);
@@ -306,7 +340,6 @@ public class LyricView extends View {
         c.drawText(text, w - 12, textBase * 0.75f, tagPaint);
     }
 
-    /** 太长就折成两行，比直接砍掉半句强 */
     private void drawWrapped(Canvas c, Paint p, String text, float cx, float y, float maxW) {
         if (text == null) return;
         if (p.measureText(text) <= maxW) {
@@ -348,51 +381,60 @@ public class LyricView extends View {
             case MotionEvent.ACTION_DOWN:
                 lockParent(true);
                 downY = e.getY();
-                acc = 0;
+                startScroll = scroll;
+                moved = false;
                 dragging = false;
                 longFired = false;
-                dragIndex = current < 0 ? 0 : current;
+                holdUntil = 0;
+                holdIndex = current < 0 ? 0 : current;
                 postDelayed(longPress, 480);
                 return true;
-            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_MOVE: {
                 lockParent(true);
-                acc += e.getY() - downY;
-                downY = e.getY();
-                if (Math.abs(acc) > 16) {
+                float dy = e.getY() - downY;
+                if (!moved && Math.abs(dy) > 12) {
+                    moved = true;
                     dragging = true;
                     removeCallbacks(longPress);
-                    int idx = Math.round(scroll + (e.getY() - getHeight() / 2f) / lineHeight);
-                    dragIndex = Math.max(0, Math.min(lines.size() - 1, idx));
+                }
+                if (dragging) {
+                    holdIndex = clampIndex(Math.round(startScroll - dy / Math.max(1f, lineHeight)));
                     invalidate();
                 }
                 return true;
+            }
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPress);
                 lockParent(false);
                 lastTouchAt = SystemClock.uptimeMillis();
                 if (dragging) {
                     dragging = false;
-                    if (dragIndex >= 0 && dragIndex < lines.size() && onSeek != null) {
-                        onSeek.onSeek(time(dragIndex));
+                    // 停在你选的那一行，别马上弹回去
+                    holdUntil = lastTouchAt + 3000;
+                    if (holdIndex >= 0 && holdIndex < lines.size() && onSeek != null) {
+                        onSeek.onSeek(time(holdIndex));
                         performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
                     }
-                    dragIndex = -1;
-                    postInvalidateOnAnimation();
+                    invalidate();
                     return true;
                 }
                 if (!longFired) {
-                    int idx = Math.round(scroll + (e.getY() - getHeight() / 2f) / lineHeight);
+                    int idx = clampIndex(Math.round(scroll + (e.getY() - getHeight() / 2f) / lineHeight));
                     if (idx >= 0 && idx < lines.size() && onSeek != null) {
                         onSeek.onSeek(time(idx));
                         performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
                     }
                 }
+                holdIndex = -1;
+                invalidate();
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPress);
                 lockParent(false);
                 dragging = false;
-                dragIndex = -1;
+                holdIndex = -1;
+                holdUntil = 0;
+                invalidate();
                 return true;
             default:
                 return super.onTouchEvent(e);
