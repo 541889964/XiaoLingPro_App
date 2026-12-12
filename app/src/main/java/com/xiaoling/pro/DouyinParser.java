@@ -419,7 +419,11 @@ public class DouyinParser {
                     if (u.contains("douyinpic") && !r.images.contains(u)) r.images.add(u);
                 }
             }
-            for (String key : jo.keys()) collect(jo.opt(key), r, depth + 1);
+            java.util.Iterator<String> it = jo.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                collect(jo.opt(key), r, depth + 1);
+            }
         } else if (o instanceof JSONArray) {
             JSONArray arr = (JSONArray) o;
             for (int i = 0; i < arr.length(); i++) collect(arr.opt(i), r, depth + 1);
