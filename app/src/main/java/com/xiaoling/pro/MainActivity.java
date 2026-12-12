@@ -1269,7 +1269,8 @@ public class MainActivity extends AppCompatActivity {
                 row.addView(state);
 
                 if (t.state == DownloadCenter.RUNNING) {
-                    ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                    android.widget.ProgressBar pb = new android.widget.ProgressBar(this, null,
+                            android.R.attr.progressBarStyleHorizontal);
                     pb.setMax(100);
                     pb.setProgress(t.percent());
                     row.addView(pb, new LinearLayout.LayoutParams(
