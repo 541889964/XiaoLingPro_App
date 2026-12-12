@@ -12,7 +12,15 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
 import androidx.core.app.NotificationCompat;
+import androidx.media.app.NotificationCompat.MediaStyle;
+
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.MediaItem;
@@ -49,11 +57,15 @@ public class MusicService extends Service {
     private String currentSinger = "";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private MediaSessionCompat session;
+    private Bitmap coverBmp;
+    private String coverRid = "";
 
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
             broadcastState();
+            syncSession();
             checkSleep();
             handler.postDelayed(this, 500);
         }
@@ -89,6 +101,73 @@ public class MusicService extends Service {
             }
         });
         createChannel();
+        initSession();
+    }
+
+    /** 系统级媒体会话：锁屏、通知、耳机线控、蓝牙全部走这里 */
+    private void initSession() {
+        try {
+            session = new MediaSessionCompat(this, "XiaoLingPro");
+            session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
+                    | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            session.setCallback(new MediaSessionCompat.Callback() {
+                @Override
+                public void onPlay() {
+                    if (player != null) player.play();
+                    updateNotification();
+                }
+
+                @Override
+                public void onPause() {
+                    if (player != null) player.pause();
+                    updateNotification();
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    next();
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    prev();
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    if (player != null) player.seekTo(pos);
+                    updateNotification();
+                }
+            });
+            session.setActive(true);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void syncSession() {
+        if (session == null) return;
+        long dur = player == null ? 0 : Math.max(player.getDuration(), 1);
+        long pos = player == null ? 0 : player.getCurrentPosition();
+        boolean playing = player != null && player.isPlaying();
+        try {
+            session.setMetadata(new MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
+                            currentName.isEmpty() ? "小灵 Pro" : currentName)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSinger)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, coverBmp)
+                    .build());
+            session.setPlaybackState(new PlaybackStateCompat.Builder()
+                    .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
+                            | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                            | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                            | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                            | PlaybackStateCompat.ACTION_SEEK_TO)
+                    .setState(playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
+                            pos, speed)
+                    .build());
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -155,6 +234,11 @@ public class MusicService extends Service {
                 broadcastState();
                 break;
             }
+            case "LYRIC_LOCK": {
+                LyricService.toggleLock(this);
+                updateNotification();
+                break;
+            }
             case "LOOP":
                 loopMode = (loopMode + 1) % 3;
                 MusicStore.setInt(this, "loop", loopMode);
@@ -188,6 +272,7 @@ public class MusicService extends Service {
         currentRid = song[0];
         currentSinger = song[2];
         MusicStore.addHistory(this, song[0], song[1], song[2]);
+        loadCover(song[0]);
         broadcastState();
 
         new Thread(() -> {
@@ -273,8 +358,10 @@ public class MusicService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID, "音乐播放", NotificationManager.IMPORTANCE_LOW);
+                CHANNEL_ID, "音乐播放", NotificationManager.IMPORTANCE_DEFAULT);
         ch.setShowBadge(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        ch.setSound(null, null);
         nm.createNotificationChannel(ch);
     }
 
@@ -285,6 +372,40 @@ public class MusicService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** 抓专辑封面给通知和大图用 */
+    private void loadCover(final String rid) {
+        if (rid == null || rid.equals(coverRid)) return;
+        coverRid = rid;
+        coverBmp = null;
+        new Thread(() -> {
+            Bitmap b = null;
+            java.net.HttpURLConnection c = null;
+            try {
+                String u = MusicApi.cover(rid);
+                if (u != null && !u.isEmpty()) {
+                    c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("User-Agent", MusicApi.UA);
+                    if (c.getResponseCode() == 200) {
+                        b = BitmapFactory.decodeStream(c.getInputStream());
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            final Bitmap fb = b;
+            handler.post(() -> {
+                if (rid.equals(coverRid)) {
+                    coverBmp = fb;
+                    updateNotification();
+                    syncSession();
+                }
+            });
+        }).start();
+    }
+
     private Notification buildNotification() {
         Intent open = new Intent(this, MusicPlayerActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -292,19 +413,43 @@ public class MusicService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         boolean playing = player != null && player.isPlaying();
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher)
+        boolean lyricLocked = LyricService.isLocked(this);
+        long dur = player == null ? 0 : Math.max(player.getDuration(), 0L);
+        long pos = player == null ? 0 : Math.max(player.getCurrentPosition(), 0L);
+
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_note)
                 .setContentTitle(currentName.isEmpty() ? "小灵 Pro" : currentName)
-                .setContentText((playing ? "正在播放" : "已暂停")
-                        + " · " + (index + 1) + "/" + Math.max(queue.size(), 1))
+                .setContentText(currentSinger.isEmpty() ? "小灵 Pro 音乐" : currentSinger)
+                .setSubText((index + 1) + " / " + Math.max(queue.size(), 1)
+                        + (speed != 1f ? " · " + speed + "x" : ""))
                 .setContentIntent(pi)
-                .setOngoing(playing)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setShowWhen(false)
+                .setOngoing(true)
+                .setSilent(true)
                 .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setColor(0xFF3FE3F2)
                 .addAction(0, "上一首", serviceIntent("PREV", 11))
                 .addAction(0, playing ? "暂停" : "播放", serviceIntent("TOGGLE", 12))
-                .addAction(0, "下一首", serviceIntent("NEXT", 13))
-                .build();
+                .addAction(0, "下一首", serviceIntent("NEXT", 13));
+
+        if (coverBmp != null) b.setLargeIcon(coverBmp);
+        if (dur > 0) b.setProgress(1000, (int) (pos * 1000 / dur), false);
+
+        // 歌词锁定时给一个解锁入口，不然锁定后点不到悬浮窗
+        b.addAction(0, lyricLocked ? "解锁歌词" : "锁定歌词", serviceIntent("LYRIC_LOCK", 14));
+
+        if (session != null) {
+            b.setStyle(new MediaStyle()
+                    .setMediaSession(session.getSessionToken())
+                    .setShowActionsInCompactView(0, 1, 2));
+        } else {
+            b.setStyle(new MediaStyle().setShowActionsInCompactView(0, 1, 2));
+        }
+        return b.build();
     }
 
     private void updateNotification() {
@@ -331,6 +476,14 @@ public class MusicService extends Service {
     public void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        if (session != null) {
+            try {
+                session.setActive(false);
+                session.release();
+            } catch (Exception ignored) {
+            }
+            session = null;
+        }
         if (player != null) {
             player.release();
             player = null;

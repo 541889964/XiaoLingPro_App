@@ -31,6 +31,34 @@ import java.util.List;
  */
 public class LyricService extends Service {
 
+    public static final String ACTION_TOGGLE_LOCK = "com.xiaoling.pro.LYRIC_TOGGLE_LOCK";
+
+    /** 通知栏 / 设置页都能调这个来锁定、解锁悬浮歌词 */
+    public static void toggleLock(Context c) {
+        try {
+            Intent i = new Intent(c, LyricService.class);
+            i.setAction(ACTION_TOGGLE_LOCK);
+            c.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static boolean isLocked(Context c) {
+        return c.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE).getBoolean("lock", false);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_TOGGLE_LOCK.equals(intent.getAction())) {
+            setLocked(!locked);
+            android.widget.Toast.makeText(this,
+                    locked ? "歌词已锁定，不会挡到按键" : "歌词已解锁，可以拖动",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+        return START_STICKY;
+    }
+
+
     private WindowManager wm;
     private LinearLayout panel;
     private TextView tvCurrent;
@@ -161,7 +189,12 @@ public class LyricService extends Service {
         lockLp.leftMargin = Icons.dp(this, 10);
         panel.addView(btnLock, lockLp);
 
-        btnLock.setOnClickListener(v -> setLocked(!locked));
+        btnLock.setOnClickListener(v -> {
+            setLocked(!locked);
+            android.widget.Toast.makeText(this,
+                    locked ? "已锁定：去通知栏点「解锁歌词」可解开" : "已解锁：可以自由拖动",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        });
 
         panel.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;

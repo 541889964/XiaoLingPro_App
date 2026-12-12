@@ -49,6 +49,17 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        Switch lk = findViewById(R.id.swLyricLock);
+        lk.setChecked(LyricService.isLocked(this));
+        lk.setOnCheckedChangeListener((b, on) -> {
+            boolean now = LyricService.isLocked(this);
+            if (now != on) LyricService.toggleLock(this);
+        });
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_OVERLAY) {

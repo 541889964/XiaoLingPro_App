@@ -89,6 +89,7 @@ public class MainActivity extends AppCompatActivity {
         initPlayer();
         initReceiver();
         initWallpaper();
+        askNotify();
 
         buildChips();
         buildMe();
@@ -872,6 +873,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 壁纸 ====================
+    /** Android 13+ 通知要授权，不给就看不到播放控制通知 */
+    private void askNotify() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 71);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void initWallpaper() {
         wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
         findViewById(R.id.root).post(this::buildBackdrop);
