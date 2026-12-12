@@ -60,6 +60,7 @@ public class DouyinWeb {
         final WebView wv = new WebView(act);
         final long begun = System.currentTimeMillis();
         final boolean[] finished = new boolean[]{false};
+        final boolean[] reloaded = new boolean[]{false};
 
         try {
             WebSettings s = wv.getSettings();
@@ -96,7 +97,13 @@ public class DouyinWeb {
         final Runnable[] tick = new Runnable[1];
         tick[0] = () -> {
             if (finished[0]) return;
-            if (System.currentTimeMillis() - begun > TIMEOUT) {
+            long used = System.currentTimeMillis() - begun;
+            if (used > 11000 && !reloaded[0]) {
+                // 分享页偶尔只给「打开抖音」，换电脑版作品页再试一次
+                reloaded[0] = true;
+                wv.loadUrl("https://www.douyin.com/video/" + id);
+            }
+            if (used > TIMEOUT) {
                 finish(wv, root, finished, cb, null,
                         "解析超时：抖音页面没有返回播放地址，可能触发了验证。请在浏览器里确认这条链接能播放，稍后重试。");
                 return;
