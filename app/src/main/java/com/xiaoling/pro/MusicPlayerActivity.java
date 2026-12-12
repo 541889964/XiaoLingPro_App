@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Bundle;
+import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -19,7 +20,8 @@ import java.util.Locale;
  */
 public class MusicPlayerActivity extends AppCompatActivity {
 
-    private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep, btnPlay, btnFav;
+    private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
+    private ImageView btnPlay, btnFav;
     private SeekBar seekBar;
 
     private BroadcastReceiver receiver;
@@ -41,7 +43,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         tvSinger = findViewById(R.id.tvSinger);
         tvPos = findViewById(R.id.tvPos);
         tvDur = findViewById(R.id.tvDur);
-        tvLoop = findViewById(R.id.tvLoop);
+        tvLoop = findViewById(R.id.btnLoop);
         tvSpeed = findViewById(R.id.btnSpeed);
         tvSleep = findViewById(R.id.btnSleep);
         btnPlay = findViewById(R.id.btnPlay);
@@ -121,13 +123,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     /** 播放页也换成代码图标 + 玻璃 */
     private void initLook() {
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnFav), "heart", Icons.CYAN);
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnPrev), "prev", Icons.TEXT);
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnNext), "next", Icons.TEXT);
+        Icons.set((ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
+        Icons.set(btnFav, "heart", 0xFF8FB6CB);
+        Icons.set((ImageView) findViewById(R.id.btnPrev), "prev", Icons.TEXT);
+        Icons.set((ImageView) findViewById(R.id.btnNext), "next", Icons.TEXT);
+        Icons.set((ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
         Icons.set(btnPlay, "play", 0xFF051016);
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
-        Icons.set((android.widget.ImageView) findViewById(R.id.btnBack), "back", Icons.TEXT);
 
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
@@ -173,14 +174,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 }
                 if (rid != null && !rid.isEmpty()) {
                     currentRid = rid;
-                    btnFav.setText(MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? "★" : "☆");
+                    Icons.set(btnFav, "heart", MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? 0xFFFF5C8A : 0xFF8FB6CB);
                 }
                 if (singer != null) {
                     currentSinger = singer;
                     tvSinger.setText(singer);
                 }
 
-                btnPlay.setText(playing ? "❚❚" : "▶");
+                Icons.set(btnPlay, playing ? "pause" : "play", 0xFF051016);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
                 tvSpeed.setText(formatSpeed(speed));
 

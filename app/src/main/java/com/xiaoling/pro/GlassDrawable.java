@@ -36,6 +36,8 @@ public class GlassDrawable extends Drawable {
     private final Path clip = new Path();
     private final RectF rect = new RectF();
     private final RectF tmp = new RectF();
+    private final Rect srcRect = new Rect();
+    private final Rect dstRect = new Rect();
     private final int[] loc = new int[2];
 
     public GlassDrawable(View host, float radius) {
@@ -61,10 +63,12 @@ public class GlassDrawable extends Drawable {
                 v.getLocationInWindow(loc);
                 float sx = (float) BACKDROP.getWidth() / Math.max(v.getRootView().getWidth(), 1);
                 float sy = (float) BACKDROP.getHeight() / Math.max(v.getRootView().getHeight(), 1);
-                tmp.set(loc[0] * sx, loc[1] * sy,
-                        (loc[0] + b.width()) * sx, (loc[1] + b.height()) * sy);
+                srcRect.set(Math.round(loc[0] * sx), Math.round(loc[1] * sy),
+                        Math.round((loc[0] + b.width()) * sx),
+                        Math.round((loc[1] + b.height()) * sy));
+                dstRect.set(b);
                 try {
-                    c.drawBitmap(BACKDROP, tmp, rect, null);
+                    c.drawBitmap(BACKDROP, srcRect, dstRect, null);
                     drew = true;
                 } catch (Exception ignored) {
                 }
@@ -105,8 +109,8 @@ public class GlassDrawable extends Drawable {
         // 顶部一道高光弧
         edge.setShader(new LinearGradient(b.left, b.top, b.left, b.top + b.height() * 0.5f,
                 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-        tmp.set(b.left + radius * 0.6f, b.top + 1.1f, b.right - radius * 0.6f, b.top + b.height() * 0.5f);
-        c.drawLine(tmp.left, tmp.top, tmp.right, tmp.top, edge);
+        c.drawLine(b.left + radius * 0.6f, b.top + 1.1f,
+                b.right - radius * 0.6f, b.top + 1.1f, edge);
     }
 
     public GlassDrawable tint(float topAlpha) {

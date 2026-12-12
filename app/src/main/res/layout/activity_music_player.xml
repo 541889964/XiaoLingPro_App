@@ -34,15 +34,16 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnBack"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="@drawable/bg_glass_pill"
                 android:gravity="center"
-                android:text="←"
                 android:textColor="#FFFFFF"
-                android:textSize="20sp" />
+                android:textSize="20sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
 
             <TextView
                 android:layout_width="0dp"
@@ -53,15 +54,16 @@
                 android:textColor="#CCFFFFFF"
                 android:textSize="13sp" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnFav"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="@drawable/bg_glass_pill"
                 android:gravity="center"
-                android:text="☆"
                 android:textColor="#FFFFFF"
-                android:textSize="18sp" />
+                android:textSize="18sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
         </LinearLayout>
 
         <FrameLayout
@@ -144,16 +146,17 @@
             android:gravity="center"
             android:orientation="horizontal">
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnPrev"
                 android:layout_width="64dp"
                 android:layout_height="56dp"
                 android:gravity="center"
-                android:text="⏮"
                 android:textColor="#FFFFFF"
-                android:textSize="24sp" />
+                android:textSize="24sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnPlay"
                 android:layout_width="88dp"
                 android:layout_height="88dp"
@@ -161,18 +164,20 @@
                 android:layout_marginEnd="22dp"
                 android:background="@drawable/bg_avatar_btn"
                 android:gravity="center"
-                android:text="❚❚"
                 android:textColor="#FFFFFF"
-                android:textSize="28sp" />
+                android:textSize="28sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnNext"
                 android:layout_width="64dp"
                 android:layout_height="56dp"
                 android:gravity="center"
-                android:text="⏭"
                 android:textColor="#FFFFFF"
-                android:textSize="24sp" />
+                android:textSize="24sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
         </LinearLayout>
 
         <LinearLayout
@@ -212,15 +217,16 @@
                 android:textColor="#B3FFFFFF"
                 android:textSize="12sp" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/btnShare"
                 android:layout_width="0dp"
                 android:layout_height="44dp"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:text="分享"
                 android:textColor="#B3FFFFFF"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:padding="14dp"
+                android:scaleType="fitCenter"/>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

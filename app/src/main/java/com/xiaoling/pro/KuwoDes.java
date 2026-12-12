@@ -81,7 +81,7 @@ public final class KuwoDes {
             int s = SH[i];
             long w = WRAP[s] & 0xFFFFFFFFL;
             m = (((m & ~w) >>> s) | ((w & m) << (28 - s)));
-            m &= 0xFFFFFFFFL;
+            m &= 0x00FFFFFFFFFFFFFFL;
             rk[i] = perm(PC2, m);
         }
         return rk;
