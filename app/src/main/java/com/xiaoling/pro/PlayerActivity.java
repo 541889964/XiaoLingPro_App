@@ -82,6 +82,11 @@ public class PlayerActivity extends AppCompatActivity {
         url = getIntent().getStringExtra(EXTRA_URL);
         title = getIntent().getStringExtra(EXTRA_TITLE);
         if (title == null || title.isEmpty()) title = "视频播放";
+        if (url == null || url.isEmpty()) {
+            Toast.makeText(this, "播放地址无效，请重新解析", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
 
         videoLayout = findViewById(R.id.vlcVideo);
         loading = findViewById(R.id.pbLoading);

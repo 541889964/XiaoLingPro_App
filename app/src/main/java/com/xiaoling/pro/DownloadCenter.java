@@ -31,6 +31,8 @@ public class DownloadCenter {
     public static class Task {
         public String name = "";
         public String path = "";
+        public String uri = "";
+        public String mime = "";
         public String error = "";
         public long done = 0;
         public long total = 0;

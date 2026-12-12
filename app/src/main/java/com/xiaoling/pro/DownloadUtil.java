@@ -148,6 +148,10 @@ public class DownloadUtil {
             if (target == null) throw new Exception("创建文件失败");
             os = ctx.getContentResolver().openOutputStream(target);
             displayPath = "下载/XiaoLingPro/" + fileName;
+            if (task != null) {
+                task.uri = target.toString();
+                task.mime = mime;
+            }
         } else {
             File dir = new File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
@@ -155,6 +159,10 @@ public class DownloadUtil {
             File out = new File(dir, fileName);
             os = new FileOutputStream(out);
             displayPath = out.getAbsolutePath();
+            if (task != null) {
+                task.uri = Uri.fromFile(out).toString();
+                task.mime = mime;
+            }
         }
 
         InputStream is = body.byteStream();

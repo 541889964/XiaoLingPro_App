@@ -1148,6 +1148,11 @@ public class MainActivity extends AppCompatActivity {
         if (r.isImageSet()) sb.append(" · 图集 ").append(r.images.size()).append(" 张");
         else if (r.videos.size() > 1) sb.append(" · ").append(r.videos.size()).append(" 个清晰度");
         else sb.append(" · 已去水印");
+        if (!r.musicTitle.isEmpty()) sb.append(" · 配乐 ").append(r.musicTitle);
+        if (r.durationMs > 0) {
+            long total = r.durationMs / 1000;
+            sb.append(" · ").append(String.format(Locale.US, "%02d:%02d", total / 60, total % 60));
+        }
         return sb.toString();
     }
 
@@ -1319,9 +1324,13 @@ public class MainActivity extends AppCompatActivity {
                 if (t.state == DownloadCenter.DONE) {
                     row.setOnClickListener(v -> {
                         try {
+                            String m = t.mime == null || t.mime.isEmpty() ? "video/*" : t.mime;
                             android.content.Intent i2 = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                            android.net.Uri u = android.net.Uri.parse("content://media/external/file");
-                            i2.setDataAndType(u, "video/*");
+                            android.net.Uri u = t.uri == null || t.uri.isEmpty()
+                                    ? android.net.Uri.parse("content://media/external/file")
+                                    : android.net.Uri.parse(t.uri);
+                            i2.setDataAndType(u, m);
+                            i2.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                             startActivity(i2);
                         } catch (Exception ignored) {
                             toast("文件在 下载/XiaoLingPro 目录");
@@ -1514,6 +1523,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        ui.removeCallbacksAndMessages(null);
         try {
             unregisterReceiver(rx);
         } catch (Exception ignored) {
