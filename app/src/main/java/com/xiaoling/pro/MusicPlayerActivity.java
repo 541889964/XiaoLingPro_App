@@ -1,0 +1,212 @@
+package com.xiaoling.pro;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
+import android.os.Bundle;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import java.util.Locale;
+
+/**
+ * 全屏播放页：进度、上一首/下一首、循环、倍速、定时关闭、收藏、分享。
+ */
+public class MusicPlayerActivity extends AppCompatActivity {
+
+    private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep, btnPlay, btnFav;
+    private SeekBar seekBar;
+
+    private BroadcastReceiver receiver;
+    private boolean dragging;
+    private String currentRid = "";
+    private String currentName = "";
+    private String currentSinger = "";
+    private long sleepAt = 0;
+
+    private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
+    private int speedIndex = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_music_player);
+
+        tvTitle = findViewById(R.id.tvTitle);
+        tvSinger = findViewById(R.id.tvSinger);
+        tvPos = findViewById(R.id.tvPos);
+        tvDur = findViewById(R.id.tvDur);
+        tvLoop = findViewById(R.id.tvLoop);
+        tvSpeed = findViewById(R.id.btnSpeed);
+        tvSleep = findViewById(R.id.btnSleep);
+        btnPlay = findViewById(R.id.btnPlay);
+        btnFav = findViewById(R.id.btnFav);
+        seekBar = findViewById(R.id.seekBar);
+
+        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+        btnPlay.setOnClickListener(v -> send("TOGGLE"));
+        findViewById(R.id.btnPrev).setOnClickListener(v -> send("PREV"));
+        findViewById(R.id.btnNext).setOnClickListener(v -> send("NEXT"));
+
+        tvLoop.setOnClickListener(v -> send("LOOP"));
+
+        tvSpeed.setOnClickListener(v -> {
+            speedIndex = (speedIndex + 1) % SPEEDS.length;
+            float s = SPEEDS[speedIndex];
+            Intent i = new Intent(this, MusicService.class);
+            i.setAction("SPEED");
+            i.putExtra("speed", s);
+            startService(i);
+            tvSpeed.setText(formatSpeed(s));
+        });
+
+        tvSleep.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("定时关闭")
+                .setItems(new String[]{"关闭定时", "15 分钟", "30 分钟", "60 分钟"}, (d, which) -> {
+                    int minutes = which == 1 ? 15 : (which == 2 ? 30 : (which == 3 ? 60 : 0));
+                    Intent i = new Intent(this, MusicService.class);
+                    i.setAction("SLEEP");
+                    i.putExtra("minutes", minutes);
+                    startService(i);
+                    sleepAt = minutes == 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L;
+                    updateSleepText();
+                    Toast.makeText(this, minutes == 0 ? "已取消定时" : minutes + " 分钟后暂停",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .show());
+
+        btnFav.setOnClickListener(v -> {
+            if (currentRid.isEmpty()) return;
+            boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
+            btnFav.setText(added ? "★" : "☆");
+            Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+        });
+
+        findViewById(R.id.btnShare).setOnClickListener(v -> {
+            if (currentName.isEmpty()) return;
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.putExtra(Intent.EXTRA_TEXT, currentName + " - " + currentSinger);
+            startActivity(Intent.createChooser(sendIntent, "分享歌曲"));
+        });
+
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) tvPos.setText(fmt(progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                dragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                dragging = false;
+                Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
+                i.setAction("SEEK");
+                i.putExtra("pos", (long) sb.getProgress());
+                startService(i);
+            }
+        });
+    }
+
+    private void send(String action) {
+        Intent i = new Intent(this, MusicService.class);
+        i.setAction(action);
+        startService(i);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                boolean playing = intent.getBooleanExtra("playing", false);
+                long pos = intent.getLongExtra("pos", 0);
+                long dur = intent.getLongExtra("dur", 0);
+                int loop = intent.getIntExtra("loop", 0);
+                float speed = intent.getFloatExtra("speed", 1f);
+                sleepAt = intent.getLongExtra("sleepAt", sleepAt);
+
+                String name = intent.getStringExtra("name");
+                String rid = intent.getStringExtra("rid");
+                String singer = intent.getStringExtra("singer");
+                if (name != null && !name.isEmpty()) {
+                    currentName = name;
+                    tvTitle.setText(name);
+                }
+                if (rid != null && !rid.isEmpty()) {
+                    currentRid = rid;
+                    btnFav.setText(MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? "★" : "☆");
+                }
+                if (singer != null) {
+                    currentSinger = singer;
+                    tvSinger.setText(singer);
+                }
+
+                btnPlay.setText(playing ? "❚❚" : "▶");
+                tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
+                tvSpeed.setText(formatSpeed(speed));
+
+                if (!dragging) {
+                    seekBar.setMax((int) Math.max(dur, 1));
+                    seekBar.setProgress((int) pos);
+                    tvPos.setText(fmt(pos));
+                }
+                tvDur.setText(fmt(dur));
+                updateSleepText();
+            }
+        };
+        IntentFilter filter = new IntentFilter(MusicService.ACTION_STATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, filter);
+        }
+        startService(new Intent(this, MusicService.class));
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (receiver != null) {
+            try {
+                unregisterReceiver(receiver);
+            } catch (Exception ignored) {
+            }
+            receiver = null;
+        }
+    }
+
+    private void updateSleepText() {
+        if (sleepAt <= 0) {
+            tvSleep.setText("定时关闭");
+            return;
+        }
+        long left = (sleepAt - System.currentTimeMillis()) / 1000;
+        if (left <= 0) {
+            tvSleep.setText("定时关闭");
+            return;
+        }
+        tvSleep.setText(String.format(Locale.US, "%d:%02d 后停", left / 60, left % 60));
+    }
+
+    private String formatSpeed(float s) {
+        if (s == Math.round(s)) return (int) s + ".0x";
+        return String.format(Locale.US, "%.2fx", s);
+    }
+
+    private String fmt(long ms) {
+        long total = ms / 1000;
+        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
+    }
+
+}

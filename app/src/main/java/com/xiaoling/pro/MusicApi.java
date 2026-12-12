@@ -43,9 +43,24 @@ public class MusicApi {
         return list;
     }
 
-    /** 把酷我的转换接口解析成真正的音频直链（跟着 302 走） */
+    /** 把酷我的转换接口解析成真正的音频直链（跟着 302 走），mp3 拿不到就退 aac */
     public static String resolve(String rid) throws Exception {
-        String api = getUrl(rid);
+        String[] formats = new String[]{"mp3", "aac"};
+        Exception last = null;
+        for (String fmt : formats) {
+            try {
+                String got = resolveOne(rid, fmt);
+                if (got != null && got.startsWith("http")) return got;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last == null ? new Exception("无播放地址") : last;
+    }
+
+    private static String resolveOne(String rid, String fmt) throws Exception {
+        String api = "http://antiserver.kuwo.cn/anti.s?type=convert_url&format=" + fmt
+                + "&response=url&rid=MUSIC_" + rid;
         HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(8000);
@@ -59,7 +74,7 @@ public class MusicApi {
         String body = read(c);
         body = body == null ? "" : body.trim();
         if (body.startsWith("http")) return body;
-        throw new Exception("无播放地址");
+        return null;
     }
 
     public static String getUrl(String rid) {

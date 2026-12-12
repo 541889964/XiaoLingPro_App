@@ -40,6 +40,9 @@
             android:exported="false"
             android:theme="@style/Theme.XiaoLing" />
         <activity
+            android:name=".MusicPlayerActivity"
+            android:exported="false" />
+        <activity
             android:name=".SettingsActivity"
             android:exported="false" />
         <activity
