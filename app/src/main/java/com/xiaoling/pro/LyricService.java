@@ -146,6 +146,7 @@ public class LyricService extends Service {
         lyricCard.setStyle(Math.min(sp.getInt("style", STYLE_CAPSULE), STYLE_CARD));
         int fsIdx = sp.getInt("fs", 1);
         lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
+        lyricCard.setMaxTextWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
         lyricCard.setLines("小灵 Pro", "拖动移动 · 长按换样式 · 双击换字号");
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

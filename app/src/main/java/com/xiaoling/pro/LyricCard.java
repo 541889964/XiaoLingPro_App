@@ -57,6 +57,7 @@ public class LyricCard extends LinearLayout {
 
     private String lastKaraoke = "";
     private boolean ticking = false;
+    private int maxTextW = 0;
     private final Runnable beat = new Runnable() {
         @Override
         public void run() {
@@ -109,15 +110,20 @@ public class LyricCard extends LinearLayout {
         tlp.topMargin = Icons.dp(c, 5);
         addView(tvTag, tlp);
 
+        maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+        tvCur.setMaxWidth(maxTextW);
+        tvNext.setMaxWidth(maxTextW);
         applyStyle();
     }
 
     // ---------------- 兼容旧接口 ----------------
 
     public void setMaxTextWidth(int px) {
-        // TextView 自己会按父宽折行，这里只需要限一下最大宽度
-        setMinimumWidth(Math.min(px, getResources().getDisplayMetrics().widthPixels
-                - Icons.dp(getContext(), 32)));
+        int w = Math.min(px, getResources().getDisplayMetrics().widthPixels
+                - Icons.dp(getContext(), 32));
+        maxTextW = w;
+        if (tvCur != null) tvCur.setMaxWidth(w);
+        if (tvNext != null) tvNext.setMaxWidth(w);
         requestLayout();
     }
 
