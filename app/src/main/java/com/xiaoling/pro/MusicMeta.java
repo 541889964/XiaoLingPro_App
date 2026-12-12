@@ -36,6 +36,8 @@ public class MusicMeta {
     private static final Map<String, Info> CACHE = new HashMap<>();
     private static final Set<String> LOADING = new HashSet<>();
     private static final Map<String, List<Cb>> WAITERS = new HashMap<>();
+    // 封面单独缓存：以前把“只有封面没歌词”的结果也塞进 CACHE，导致这首歌以后永远判为“无歌词”
+    private static final Map<String, String> COVERS = new HashMap<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static File dir;
 
@@ -65,6 +67,25 @@ public class MusicMeta {
         File f = dir == null ? null : lrcFile(rid);
         if (f != null && f.exists()) f.delete();
         load(rid, name, artist, cb);
+    }
+
+    /** 列表级预热：搜索结果出来后先把前几首的歌词全拉下来，点到就是秒出 */
+    public static void prefetchList(final java.util.List<String[]> songs, final int limit) {
+        if (songs == null || songs.isEmpty()) return;
+        final int n = Math.min(limit, songs.size());
+        new Thread(() -> {
+            for (int i = 0; i < n; i++) {
+                final String[] s = songs.get(i);
+                if (s == null || s.length < 2) continue;
+                Info hit = cached(s[0]);
+                if (hit != null && hit.lyric != null && !hit.lyric.isEmpty()) continue;
+                load(s[0], s[1], s.length > 2 ? s[2] : null, null);
+                try {
+                    Thread.sleep(120);
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
     }
 
     /** 只预热，不要回调 */
@@ -107,9 +128,19 @@ public class MusicMeta {
             if (info == null) {
                 info = new Info();
                 info.rid = rid;
-                try {
-                    info.cover = MusicApi.cover(rid);
-                } catch (Exception ignored) {
+                synchronized (COVERS) {
+                    info.cover = COVERS.get(rid);
+                }
+                if (info.cover == null || info.cover.isEmpty()) {
+                    try {
+                        info.cover = MusicApi.cover(rid);
+                    } catch (Exception ignored) {
+                    }
+                    if (info.cover != null && !info.cover.isEmpty()) {
+                        synchronized (COVERS) {
+                            COVERS.put(rid, info.cover);
+                        }
+                    }
                 }
                 try {
                     info.lyric = MusicApi.lyrics(rid, name, artist);
@@ -122,9 +153,8 @@ public class MusicMeta {
             synchronized(LOADING) {
                 LOADING.remove(rid);
             }
-            boolean usable = (out.cover != null && !out.cover.isEmpty())
-                    || (out.lyric != null && !out.lyric.isEmpty());
-            if (usable) {
+            // 只有真的拿到歌词才算“完整”，否则不写内存缓存，下次还能重拉
+            if (out.lyric != null && !out.lyric.isEmpty()) {
                 synchronized (CACHE) {
                     CACHE.put(rid, out);
                 }

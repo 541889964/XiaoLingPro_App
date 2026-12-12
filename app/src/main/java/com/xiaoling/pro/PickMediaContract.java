@@ -39,17 +39,14 @@ public class PickMediaContract extends ActivityResultContract<Boolean, Uri> {
             } catch (Throwable ignored) {
             }
         }
-        // 老系统：直接叫系统图库出来，体验和图片选择器一致
-        Intent pick = new Intent(Intent.ACTION_PICK,
-                isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                        : MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        pick.setType(isVideo ? "video/*" : "image/*");
-        if (pick.resolveActivity(context.getPackageManager()) != null) return pick;
-
-        Intent get = new Intent(Intent.ACTION_GET_CONTENT);
-        get.addCategory(Intent.CATEGORY_OPENABLE);
-        get.setType(isVideo ? "video/*" : "image/*");
-        return get;
+        // 老系统：只走系统「文件/图片」选择器（DocumentsUI，唯一响应者，不会弹“选择要使用的应用”），
+        // 里面就是带缩略图的图片网格。ACTION_PICK 在没装系统图库的机器上会弹出
+        // “MT管理器 / 文件”那种应用选择框，所以彻底不用它。
+        Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        open.addCategory(Intent.CATEGORY_OPENABLE);
+        open.setType(isVideo ? "video/*" : "image/*");
+        open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return open;
     }
 
     @Nullable

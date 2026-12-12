@@ -303,6 +303,7 @@ public class MainActivity extends AppCompatActivity {
                 data.addAll(result);
                 hasMore = result.size() >= 30;
                 render();
+                MusicMeta.prefetchList(result, 8);
             });
         }).start();
     }
@@ -331,6 +332,8 @@ public class MainActivity extends AppCompatActivity {
                 int start = data.size();
                 data.addAll(res);
                 adapter.notifyItemRangeInserted(start, res.size());
+                // 搜完立刻在后台把前几首歌词拉好，播放时直接命中
+                MusicMeta.prefetchList(res, 6);
             });
         }).start();
     }

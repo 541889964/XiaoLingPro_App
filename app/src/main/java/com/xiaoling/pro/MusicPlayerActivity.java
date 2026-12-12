@@ -193,17 +193,27 @@ public class MusicPlayerActivity extends AppCompatActivity {
             }
             lyricView.setLyric(info.lyric);
             if (info.lyric == null || info.lyric.isEmpty()) {
-                final String fid = rid;
-                final String nameNow = currentName;
-                final String singerNow = currentSinger;
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        () -> MusicMeta.reload(fid, nameNow, singerNow, again -> {
-                            if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
-                                lyricView.setLyric(again.lyric);
-                            }
-                        }), 1800);
+                retryLyric(rid, currentName, currentSinger, 0);
             }
         });
+    }
+
+    /** 歌词没拿到就一直重试，最多 3 轮（0 / 1.2s / 3s），期间不显示“暂无歌词”误导人 */
+    private void retryLyric(final String rid, final String name, final String singer, final int round) {
+        if (round >= 3) {
+            lyricView.setLyric(new java.util.ArrayList<>());
+            return;
+        }
+        long delay = round == 0 ? 0 : (round == 1 ? 1200 : 3000);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            MusicMeta.reload(rid, name, singer, again -> {
+                if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
+                    lyricView.setLyric(again.lyric);
+                } else {
+                    retryLyric(rid, name, singer, round + 1);
+                }
+            });
+        }, delay);
     }
 
     /** 用专辑封面做一张虚化底图，整页跟着歌换气氛 */
