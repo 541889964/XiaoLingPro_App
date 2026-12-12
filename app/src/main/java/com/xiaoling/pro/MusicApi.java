@@ -18,7 +18,7 @@ import java.util.List;
  */
 public class MusicApi {
 
-    private static final String UA =
+    public static final String UA =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36";
 
     /** 搜索：返回 {rid, 歌名, 歌手} */
