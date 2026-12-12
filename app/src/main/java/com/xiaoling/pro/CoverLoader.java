@@ -41,10 +41,11 @@ public class CoverLoader {
 
     private static void show(ImageView iv, String url) {
         try {
+            int r = (int) (14 * iv.getResources().getDisplayMetrics().density);
             Glide.with(iv.getContext())
                     .load(url)
-                    .centerCrop()
-                    .override(220, 220)
+                    .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(r))
+                    .override(240, 240)
                     .into(iv);
         } catch (Exception ignored) {
         }

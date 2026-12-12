@@ -13,9 +13,9 @@ import android.widget.TextView;
 /** 图标 / 触感 / 动画的小工具集合。 */
 public final class Icons {
 
-    public static final int CYAN = 0xFF3FE3F2;
-    public static final int TEXT = 0xFFEAF2FA;
-    public static final int DIM = 0x8CEAF2FA;
+    public static final int CYAN = 0xFFFFB387;
+    public static final int TEXT = 0xFFF7F0EB;
+    public static final int DIM = 0x8CF7F0EB;
     public static final int VIOLET = 0xFF8A6BFF;
 
     private Icons() {

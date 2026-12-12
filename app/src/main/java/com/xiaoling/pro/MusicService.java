@@ -437,7 +437,7 @@ public class MusicService extends Service {
                 .setOngoing(true)
                 .setSilent(true)
                 .setOnlyAlertOnce(true)
-                .setColor(0xFF3FE3F2)
+                .setColor(0xFFFFB387)
                 .addAction(0, "上一首", serviceIntent("PREV", 11))
                 .addAction(0, playing ? "暂停" : "播放", serviceIntent("TOGGLE", 12))
                 .addAction(0, "下一首", serviceIntent("NEXT", 13));

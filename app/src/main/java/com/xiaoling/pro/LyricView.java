@@ -87,7 +87,7 @@ public class LyricView extends View {
         float cy = h / 2f;
 
         if (emptyHint) {
-            paint.setColor(0x66CFE3F2);
+            paint.setColor(0x66F0D6C6);
             paint.setTextSize(textBase * 0.85f);
             canvas.drawText("暂无歌词", cx, cy + textBase * 0.3f, paint);
             return;
@@ -109,7 +109,7 @@ public class LyricView extends View {
             boolean isCurrent = Math.abs(d) < 0.5f;
             Paint p = isCurrent ? boldPaint : paint;
             p.setTextSize(textBase * (0.74f + 0.34f * t));
-            p.setColor(isCurrent ? 0xFF3FE3F2 : 0xFFEAF2FA);
+            p.setColor(isCurrent ? 0xFFFFB387 : 0xFFF7F0EB);
             p.setAlpha(isCurrent ? 255 : (int) (60 + 170 * t));
 
             String text = lines.get(i)[1];

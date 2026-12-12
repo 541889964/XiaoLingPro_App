@@ -142,15 +142,15 @@ public class MainActivity extends AppCompatActivity {
         GradientDrawable ring = new GradientDrawable();
         ring.setShape(GradientDrawable.OVAL);
         ring.setColor(0x14000000);
-        ring.setStroke(Icons.dp(this, 1.2f), 0x663FE3F2);
+        ring.setStroke(Icons.dp(this, 1.2f), 0x66FFB387);
         avatarBox.setBackground(ring);
 
-        Icons.set(findViewById(R.id.iconSearch), "search", 0x99CFE3F2);
+        Icons.set(findViewById(R.id.iconSearch), "search", 0x99F0D6C6);
         Icons.set(findViewById(R.id.btnClear), "close", 0x668FA9BC);
         Icons.set(findViewById(R.id.btnGo), "bolt", Icons.CYAN);
         Icons.set(findViewById(R.id.btnScan), "video", Icons.TEXT);
         Icons.set(findViewById(R.id.btnAuthorTop), "user", Icons.TEXT);
-        Icons.set(findViewById(R.id.emptyIcon), "wave", 0x667FE7FF);
+        Icons.set(findViewById(R.id.emptyIcon), "wave", 0x66FFC1A3);
         Icons.set(ivCoverIcon, "music", Icons.CYAN);
         Icons.set(btnPlayMini, "play", Icons.TEXT);
         Icons.set(findViewById(R.id.btnNextMini), "next", Icons.TEXT);
@@ -353,13 +353,13 @@ public class MainActivity extends AppCompatActivity {
             TextView chip = new TextView(this);
             chip.setText(w);
             chip.setTextSize(11);
-            chip.setTextColor(i < MusicStore.keywords(this).size() ? Icons.CYAN : 0x99CFE3F2);
+            chip.setTextColor(i < MusicStore.keywords(this).size() ? Icons.CYAN : 0x99F0D6C6);
             chip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
                     Icons.dp(this, 14), Icons.dp(this, 8));
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(Icons.dp(this, 14));
             bg.setColor(0x14FFFFFF);
-            bg.setStroke(Icons.dp(this, 0.8f), i == 0 ? 0x663FE3F2 : 0x22FFFFFF);
+            bg.setStroke(Icons.dp(this, 0.8f), i == 0 ? 0x66FFB387 : 0x22FFFFFF);
             chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -465,10 +465,10 @@ public class MainActivity extends AppCompatActivity {
         rv.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (empty) {
             if (tab == TAB_FAV) {
-                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x667FE7FF);
+                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x66FFC1A3);
                 tvEmpty.setText("还没有收藏，长按歌曲试试");
             } else {
-                Icons.set(findViewById(R.id.emptyIcon), "wave", 0x667FE7FF);
+                Icons.set(findViewById(R.id.emptyIcon), "wave", 0x66FFC1A3);
                 tvEmpty.setText("输入歌名，开始扫描");
             }
         }
@@ -667,7 +667,7 @@ public class MainActivity extends AppCompatActivity {
                 Icons.dp(this, 18), Icons.dp(this, 10));
         GradientDrawable btnBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF3FE3F2, 0xFF7FD8FF});
+                new int[]{0xFFFFB387, 0xFFFF9268});
         btnBg.setCornerRadius(Icons.dp(this, 14));
         btnParse.setBackground(btnBg);
         btnParse.setOnClickListener(v -> doParse());
@@ -699,7 +699,7 @@ public class MainActivity extends AppCompatActivity {
 
         tvParseInfo = new TextView(this);
         tvParseInfo.setTextSize(11);
-        tvParseInfo.setTextColor(0x99CFE3F2);
+        tvParseInfo.setTextColor(0x99F0D6C6);
         tvParseInfo.setPadding(0, Icons.dp(this, 10), 0, 0);
         card.addView(tvParseInfo);
 
@@ -771,14 +771,14 @@ public class MainActivity extends AppCompatActivity {
                 Icons.dp(this, 4), Icons.dp(this, 8));
 
         ImageView ic = new ImageView(this);
-        Icons.set(ic, icon, 0x803FE3F2);
+        Icons.set(ic, icon, 0x80FFB387);
         row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 14), Icons.dp(this, 14)));
 
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(11);
         t.setLetterSpacing(0.22f);
-        t.setTextColor(0x99CFE3F2);
+        t.setTextColor(0x99F0D6C6);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Icons.dp(this, 8);
@@ -794,7 +794,7 @@ public class MainActivity extends AppCompatActivity {
                 Icons.dp(this, 12), Icons.dp(this, 11));
 
         ImageView ic = new ImageView(this);
-        Icons.set(ic, icon, 0x993FE3F2);
+        Icons.set(ic, icon, 0x99FFB387);
         row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 16), Icons.dp(this, 16)));
 
         TextView t = new TextView(this);
@@ -824,7 +824,7 @@ public class MainActivity extends AppCompatActivity {
                 Icons.dp(this, 10), Icons.dp(this, 12));
 
         ImageView ic = new ImageView(this);
-        Icons.set(ic, icon, 0xCC3FE3F2);
+        Icons.set(ic, icon, 0xCCFFB387);
         row.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 20), Icons.dp(this, 20)));
 
         LinearLayout texts = new LinearLayout(this);
@@ -1058,7 +1058,7 @@ public class MainActivity extends AppCompatActivity {
             final String[] song = data.get(pos);
 
             Glass.apply(h.itemView, 18);
-            Icons.set(h.cover, "music", 0xCC3FE3F2);
+            Icons.set(h.cover, "music", 0xCCFFB387);
             CoverLoader.into(h.cover, song[0]);
             Icons.set(h.more, "more", 0x77AFC4D4);
             h.name.setText(song[1]);

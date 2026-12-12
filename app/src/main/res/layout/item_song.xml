@@ -15,9 +15,10 @@
 
         <ImageView
             android:id="@+id/ivCover"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:layout_gravity="center" />
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="center"
+            android:scaleType="centerCrop" />
     </FrameLayout>
 
     <LinearLayout
@@ -57,7 +58,8 @@
         android:layout_height="wrap_content"
         android:layout_marginEnd="4dp"
         android:textColor="#5C86A0B4"
-        android:textSize="9sp" />
+        android:textSize="9sp"
+        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/btnMore"

@@ -1,6 +1,7 @@
 package com.xiaoling.pro;
 
 import android.content.BroadcastReceiver;
+import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -21,7 +22,7 @@ import java.util.Locale;
 public class MusicPlayerActivity extends AppCompatActivity {
 
     private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
-    private ImageView btnPlay, btnFav, ivBigCover;
+    private ImageView btnPlay, btnFav, ivBigCover, ivBackdrop;
     private LyricView lyricView;
     private String boundRid = "";
     private SeekBar seekBar;
@@ -54,7 +55,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
         seekBar = findViewById(R.id.seekBar);
         ivBigCover = findViewById(R.id.ivBigCover);
         lyricView = findViewById(R.id.lyricView);
-        Icons.set(ivBigCover, "album", 0x99CFE3F2);
+        ivBackdrop = findViewById(R.id.ivBackdrop);
+        Icons.set(ivBigCover, "album", 0x99F0D6C6);
         lyricView.setOnSeekListener(ms -> {
             Intent si = new Intent(this, MusicService.class);
             si.setAction("SEEK");
@@ -140,7 +142,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Icons.set((ImageView) findViewById(R.id.btnPrev), "prev", Icons.TEXT);
         Icons.set((ImageView) findViewById(R.id.btnNext), "next", Icons.TEXT);
         Icons.set((ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
-        Icons.set(btnPlay, "play", 0xFF4A2430);
+        Icons.set(btnPlay, "play", 0xFF5A2A34);
 
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
@@ -148,7 +150,6 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Glass.apply(findViewById(R.id.btnSpeed), 18);
         Glass.apply(findViewById(R.id.btnSleep), 18);
         Glass.apply(findViewById(R.id.btnShare), 18);
-        Glass.apply(findViewById(R.id.btnPlay), 34);
         Glass.apply(findViewById(R.id.btnPrev), 28);
         Glass.apply(findViewById(R.id.btnNext), 28);
 
@@ -163,14 +164,33 @@ public class MusicPlayerActivity extends AppCompatActivity {
         MusicMeta.load(rid, info -> {
             if (info == null) return;
             if (info.cover != null && !info.cover.isEmpty()) {
+                int r = Icons.dp(MusicPlayerActivity.this, 20);
                 com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
                         .load(info.cover)
-                        .transform(new com.bumptech.glide.load.resource.bitmap.CircleCrop())
+                        .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(r))
                         .into(ivBigCover);
-                ivBigCover.setPadding(0, 0, 0, 0);
+                applyBackdrop(info.cover);
             }
             lyricView.setLyric(info.lyric);
         });
+    }
+
+    /** 用专辑封面做一张虚化底图，整页跟着歌换气氛 */
+    private void applyBackdrop(final String url) {
+        new Thread(() -> {
+            Bitmap src = null;
+            try {
+                src = com.bumptech.glide.Glide.with(getApplicationContext())
+                        .asBitmap().load(url).override(320, 640).submit().get();
+            } catch (Exception ignored) {
+            }
+            if (src == null) return;
+            final Bitmap blur = BlurUtil.blur(src, 40);
+            runOnUiThread(() -> {
+                ivBackdrop.setImageBitmap(blur);
+                ivBackdrop.animate().alpha(0.6f).setDuration(420).start();
+            });
+        }).start();
     }
 
     private void send(String action) {
@@ -213,7 +233,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     tvSinger.setText(singer);
                 }
 
-                Icons.set(btnPlay, playing ? "pause" : "play", 0xFF051016);
+                Icons.set(btnPlay, playing ? "pause" : "play", 0xFF5A2A34);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
                 tvSpeed.setText(formatSpeed(speed));
 

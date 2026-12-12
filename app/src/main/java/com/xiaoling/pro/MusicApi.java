@@ -191,6 +191,9 @@ public class MusicApi {
             c.setConnectTimeout(6000);
             c.setReadTimeout(6000);
             c.setRequestProperty("User-Agent", ua);
+            // 少了 Referer 这个接口同样返回 data:null
+            c.setRequestProperty("Referer", "http://m.kuwo.cn/");
+            c.setRequestProperty("Accept", "application/json, text/plain, */*");
             if (c.getResponseCode() != 200) return out;
             String body = read(c);
             JSONObject root = new JSONObject(body);

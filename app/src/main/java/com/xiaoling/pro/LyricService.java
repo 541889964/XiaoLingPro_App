@@ -265,7 +265,7 @@ public class LyricService extends Service {
     private void setLocked(boolean v) {
         locked = v;
         sp.edit().putBoolean("lock", v).apply();
-        if (btnLock != null) Icons.set(btnLock, v ? "lock" : "unlock", v ? Icons.CYAN : 0x88CFE3F2);
+        if (btnLock != null) Icons.set(btnLock, v ? "lock" : "unlock", v ? Icons.CYAN : 0x88F0D6C6);
         applyFlags();
     }
 
