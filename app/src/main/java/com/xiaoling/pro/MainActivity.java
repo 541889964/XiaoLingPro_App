@@ -1104,24 +1104,40 @@ public class MainActivity extends AppCompatActivity {
                 if (!link.isEmpty() && etLink != null && !raw.equals(link)) etLink.setText(link);
                 DouyinWeb.resolve(this, id, (r, err) -> {
                     if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
-                        parseResult = r;
-                        parseTitle = r.title;
-                        parseUrl = r.best();
-                        tvParseInfo.setText(summaryOf(r));
-                        btnParseDl.setVisibility(View.VISIBLE);
-                        if (r.isImageSet()) {
-                            btnParsePlay.setVisibility(View.GONE);
-                            showImageSheet(r);
-                        } else {
-                            btnParsePlay.setVisibility(View.VISIBLE);
-                            if (r.videos.size() > 1) showQualitySheet(r);
-                        }
+                        applyResult(r);
                     } else {
-                        tvParseInfo.setText(err == null ? "解析失败：没拿到播放地址" : err);
+                        // 本机页面没取到，走服务端分享页 / 第三方兜底
+                        tvParseInfo.setText("本机页面没取到，正在用备用解析…");
+                        new Thread(() -> {
+                            try {
+                                DouyinParser.Result pr = DouyinParser.parse(raw);
+                                ui.post(() -> applyResult(pr));
+                            } catch (Exception e) {
+                                ui.post(() -> tvParseInfo.setText(
+                                        err == null ? "解析失败：没拿到播放地址" : err));
+                            }
+                        }).start();
                     }
                 });
             });
         }).start();
+    }
+
+    /** 解析成功后统一回填结果、刷新按钮与弹层 */
+    private void applyResult(DouyinParser.Result r) {
+        if (r == null) return;
+        parseResult = r;
+        parseTitle = r.title;
+        parseUrl = r.best();
+        tvParseInfo.setText(summaryOf(r));
+        btnParseDl.setVisibility(View.VISIBLE);
+        if (r.isImageSet()) {
+            btnParsePlay.setVisibility(View.GONE);
+            showImageSheet(r);
+        } else {
+            btnParsePlay.setVisibility(View.VISIBLE);
+            if (r.videos.size() > 1) showQualitySheet(r);
+        }
     }
 
     private String summaryOf(DouyinParser.Result r) {

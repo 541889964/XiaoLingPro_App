@@ -293,12 +293,44 @@ public class DouyinParser {
         if (j.optInt("code") != 200) return null;
         JSONObject d = j.optJSONObject("data");
         if (d == null) return null;
-        String url = clean(d.optString("url"));
-        if (url.isEmpty()) return null;
         Result r = new Result();
-        r.title = d.optString("title", "抖音视频");
+        r.title = d.optString("title", "抖音视频").trim();
+        if (r.title.isEmpty()) r.title = "抖音视频";
         r.cover = d.optString("cover", "");
-        r.videos.add(new Quality("第三方解析 · 无水印", url));
+
+        JSONObject author = d.optJSONObject("author");
+        if (author != null) r.author = author.optString("nickname", "");
+
+        // 图集
+        JSONArray images = d.optJSONArray("images");
+        if (images != null) {
+            for (int i = 0; i < images.length(); i++) {
+                JSONObject img = images.optJSONObject(i);
+                String u = firstUrl(img == null ? null : img.optJSONArray("url_list"));
+                if (u.isEmpty()) u = img == null ? "" : img.optString("url", "");
+                if (!u.isEmpty()) r.images.add(u);
+            }
+        }
+
+        // 原画地址
+        String url = clean(d.optString("url"));
+        if (!url.isEmpty() && !hasUrl(r.videos, url)) {
+            r.videos.add(new Quality("第三方解析 · 原画", url));
+        }
+        // 备用清晰度
+        JSONArray backup = d.optJSONArray("video_backup");
+        if (backup != null) {
+            for (int i = 0; i < backup.length(); i++) {
+                JSONObject b = backup.optJSONObject(i);
+                if (b == null) continue;
+                String bu = clean(b.optString("url", ""));
+                if (bu.isEmpty() || hasUrl(r.videos, bu)) continue;
+                String q = b.optString("quality", "");
+                String label = q.isEmpty() ? ("第三方备用 " + (i + 1)) : ("第三方 · " + q);
+                r.videos.add(new Quality(label, bu));
+            }
+        }
+        if (r.videos.isEmpty() && r.images.isEmpty()) return null;
         return r;
     }
 
