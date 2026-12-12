@@ -8,8 +8,8 @@
         android:id="@+id/bgPlayer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:use_controller="false"
-        app:resize_mode="zoom" />
+        
+         />
 
     <ImageView
         android:id="@+id/bgImage"
