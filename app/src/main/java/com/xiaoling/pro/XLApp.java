@@ -69,7 +69,11 @@ public class XLApp extends Application {
         });
     }
 
+    /** 智能暂停开着的时候，切出去不停；只有关掉智能暂停、又勾了“切出就停”才停 */
     private boolean pauseOnLeave() {
+        boolean smart = getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .getBoolean("smart_pause", true);
+        if (smart) return false;
         return getSharedPreferences("app_prefs", MODE_PRIVATE)
                 .getBoolean("pause_on_leave", true);
     }

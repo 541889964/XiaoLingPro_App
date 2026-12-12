@@ -63,6 +63,7 @@ public class LyricService extends Service {
     private LinearLayout panel;
     private FloatLyricView lyricText;
     private ImageView btnLock;
+    private LinearLayout btns;
     private WindowManager.LayoutParams params;
     private BroadcastReceiver receiver;
     private SharedPreferences sp;
@@ -125,6 +126,7 @@ public class LyricService extends Service {
             return;
         }
         panel.post(this::clampPosition);
+        panel.postDelayed(() -> applyStyle(sp.getInt("style", FloatLyricView.STYLE_CAPSULE)), 60);
 
         IntentFilter uiFilter = new IntentFilter(XLApp.ACTION_UI);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -145,7 +147,8 @@ public class LyricService extends Service {
                 } else if (lines.isEmpty() && name != null && lyricText != null) {
                     lyricText.setLines(name, "歌词加载中…");
                 }
-                updateLine(pos);
+                boolean playing = intent.getBooleanExtra("playing", false);
+                updateLine(pos, playing);
             }
         };
         IntentFilter filter = new IntentFilter(MusicService.ACTION_STATE);
@@ -167,13 +170,15 @@ public class LyricService extends Service {
         int maxTextW = screenW - Icons.dp(this, 152);
         lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150), maxTextW));
         lyricText.setBgAlpha(sp.getInt("bg_alpha", 42));
-        lyricText.setStyle(sp.getInt("style", FloatLyricView.STYLE_CAPSULE));
+        int initStyle = Math.min(sp.getInt("style", FloatLyricView.STYLE_CAPSULE),
+                FloatLyricView.STYLE_COUNT - 1);
+        lyricText.setStyle(initStyle);
         lyricText.setTextSizeSp(sp.getInt("fs", 1) == 0 ? 15f : (sp.getInt("fs", 1) == 1 ? 17f : 19f));
         lyricText.setLines("小灵 Pro", "拖动移动 · 双击换字号");
         panel.addView(lyricText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout btns = new LinearLayout(this);
+        btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.VERTICAL);
         btns.setGravity(Gravity.CENTER);
         panel.addView(btns, new LinearLayout.LayoutParams(
@@ -238,7 +243,9 @@ public class LyricService extends Service {
                                 .setDuration(110).start();
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        params.x = startX + (int) (e.getRawX() - downX);
+                        boolean islandNow = lyricText != null
+                                && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
+                        params.x = islandNow ? 0 : startX + (int) (e.getRawX() - downX);
                         params.y = startY + (int) (e.getRawY() - downY);
                         safeUpdate();
                         return true;
@@ -278,6 +285,12 @@ public class LyricService extends Service {
         });
     }
 
+    private int statusBarHeight() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (id > 0) return getResources().getDimensionPixelSize(id);
+        return Icons.dp(this, 24);
+    }
+
     /** 窗口不能跑出屏幕，否则右边被切掉——这就是“歌词显示不全”的另一个原因 */
     private void clampPosition() {
         try {
@@ -297,13 +310,59 @@ public class LyricService extends Service {
     /** 长按换样式：胶囊 → 极简 → 卡片（设置里也能选） */
     private void cycleStyle() {
         int s = sp.getInt("style", FloatLyricView.STYLE_CAPSULE);
-        int next = (s + 1) % 3;
-        sp.edit().putInt("style", next).apply();
-        if (lyricText != null) lyricText.setStyle(next);
-        String label = next == FloatLyricView.STYLE_CAPSULE ? "胶囊"
-                : (next == FloatLyricView.STYLE_MINIMAL ? "极简" : "卡片");
-        android.widget.Toast.makeText(this, "悬浮歌词样式：" + label,
+        int next = (s + 1) % FloatLyricView.STYLE_COUNT;
+        applyStyle(next);
+        android.widget.Toast.makeText(this, "悬浮歌词样式：" + styleLabel(next),
                 android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    public static String styleLabel(int s) {
+        switch (s) {
+            case FloatLyricView.STYLE_MINIMAL:
+                return "极简单行";
+            case FloatLyricView.STYLE_CARD:
+                return "卡片带进度";
+            case FloatLyricView.STYLE_ISLAND:
+                return "灵动岛";
+            default:
+                return "胶囊双行";
+        }
+    }
+
+    /** 切样式：不重建窗口（重建会黑一下），只让视图自己过渡 */
+    private void applyStyle(int next) {
+        if (next < 0 || next >= FloatLyricView.STYLE_COUNT) next = 0;
+        sp.edit().putInt("style", next).apply();
+        if (lyricText == null) return;
+        lyricText.setStyle(next);
+        boolean island = next == FloatLyricView.STYLE_ISLAND;
+        // 灵动岛贴着顶部中间，其它样式恢复可自由摆放
+        params.gravity = island
+                ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+                : (Gravity.TOP | Gravity.START);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        if (island) {
+            params.x = 0;
+            params.y = statusBarHeight() + Icons.dp(this, 8);
+            // 岛自己判断能占多宽：最多六成屏幕，避免盖住状态栏图标和刘海
+            lyricText.setMaxTextWidth((int) (screenW * 0.62f));
+        } else {
+            lyricText.setMaxTextWidth(Math.max(Icons.dp(this, 150),
+                    screenW - Icons.dp(this, 152)));
+        }
+        if (!island && params.x == 0 && params.y == Icons.dp(this, 10)) {
+            params.x = sp.getInt("x", Icons.dp(this, 12));
+            params.y = sp.getInt("y", (int) (getResources().getDisplayMetrics().heightPixels * 0.62f));
+        }
+        // 岛形态只留药丸本身，两个按钮收起来
+        panel.post(() -> {
+            for (int i = 1; i < panel.getChildCount(); i++) {
+                panel.getChildAt(i).setVisibility(island || locked ? View.GONE : View.VISIBLE);
+            }
+            panel.requestLayout();
+            safeUpdate();
+            panel.post(this::clampPosition);
+        });
     }
 
     /** 背景浓淡 */
@@ -341,6 +400,12 @@ public class LyricService extends Service {
         params.flags = flags;
         safeUpdate();
         if (btnLock != null) btnLock.setVisibility(locked ? View.GONE : View.VISIBLE);
+        // 锁定后整组按钮都收起来：之前锁了还能看到叉，虽然点不到但很碍眼
+        if (btns != null) {
+            boolean islandNow = lyricText != null
+                    && lyricText.getStyle() == FloatLyricView.STYLE_ISLAND;
+            btns.setVisibility(locked || islandNow ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void setLocked(boolean v) {
@@ -390,6 +455,10 @@ public class LyricService extends Service {
     }
 
     private void updateLine(long pos) {
+        updateLine(pos, true);
+    }
+
+    private void updateLine(long pos, boolean playing) {
         if (lines.isEmpty() || lyricText == null) return;
         int idx = -1;
         for (int i = 0; i < lines.size(); i++) {
@@ -402,15 +471,31 @@ public class LyricService extends Service {
             if (t <= pos) idx = i;
             else break;
         }
-        if (idx == currentLine) return;
+        long start = idx >= 0 ? timeOf(idx) : 0;
+        long end = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
+        if (end <= start) end = start + 6000;
+        // 每帧都推时间轴：字是逐字染色的，不能只在换句时更新
+        lyricText.setTiming(start, end, pos, playing);
+        if (idx == currentLine) {
+            if (idx >= 0) {
+                String nowText = lines.get(idx)[1];
+                String nextText = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
+                lyricText.setLines(nowText, nextText);
+            }
+            return;
+        }
         currentLine = idx;
-        final int cur = idx;
-        String now = cur >= 0 ? lines.get(cur)[1] : "小灵 Pro";
-        String nxt = cur + 1 < lines.size() ? lines.get(cur + 1)[1] : "";
-        lyricText.animate().alpha(0.25f).setDuration(70).withEndAction(() -> {
-            lyricText.setLines(now, nxt);
-            lyricText.animate().alpha(1f).setDuration(150).start();
-        }).start();
+        String now = idx >= 0 ? lines.get(idx)[1] : "小灵 Pro";
+        String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
+        lyricText.setLines(now, nxt);
+    }
+
+    private long timeOf(int i) {
+        try {
+            return Long.parseLong(lines.get(i)[0]);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     public static boolean canOverlay(Context ctx) {

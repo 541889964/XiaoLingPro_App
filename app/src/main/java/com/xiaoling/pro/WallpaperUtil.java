@@ -36,6 +36,8 @@ public class WallpaperUtil {
         } else if (type.equals("video") && !path.isEmpty()) {
             bgImage.setVisibility(View.GONE);
             bgPlayerView.setVisibility(View.VISIBLE);
+            // 主界面壁纸铺满，不缩原视频；Folia 里的视频单独用完整显示
+            bgPlayerView.setContain(false);
             bgPlayerView.setVideo(toUri(path));
             bgPlayerView.play();
         }

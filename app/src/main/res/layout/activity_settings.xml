@@ -205,6 +205,19 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
 
+        <TextView
+            android:id="@+id/btnNotify"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="通知栏权限"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="56dp"
@@ -224,14 +237,14 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="切出自动暂停"
+                    android:text="智能暂停"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="切到其他应用就停下，不再偷偷放歌"
+                    android:text="只在这些时候停：别的应用放视频/音乐、正在录音或语音输入；单纯切出去继续放"
                     android:textColor="#80FFFFFF"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -273,7 +286,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:gravity="center"
-            android:text="小灵 Pro v10.8\n解码内核 libVLC · 音乐引擎 ExoPlayer"
+            android:text="小灵 Pro v10.9\n解码内核 libVLC · 音乐引擎 ExoPlayer"
             android:textColor="#66FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

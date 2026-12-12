@@ -1,6 +1,9 @@
 package com.xiaoling.pro;
 
 import android.app.Notification;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -56,6 +59,11 @@ public class MusicService extends Service {
     private String currentRid = "";
     private String currentSinger = "";
 
+    private AudioManager audio;
+    private AudioFocusRequest focusReq;
+    private boolean pausedByFocus = false;
+    private boolean pausedByMic = false;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaSessionCompat session;
     private Bitmap coverBmp;
@@ -67,6 +75,7 @@ public class MusicService extends Service {
             broadcastState();
             syncSession();
             checkSleep();
+            checkRecording();
             handler.postDelayed(this, 500);
         }
     };
@@ -102,6 +111,79 @@ public class MusicService extends Service {
         });
         createChannel();
         initSession();
+        initAudioFocus();
+    }
+
+    private boolean smartPause() {
+        return getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("smart_pause", true);
+    }
+
+    /** 音频焦点 + 录音状态：别的应用真在放声音 / 在录音时才停，单纯切出去不停 */
+    private void initAudioFocus() {
+        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build())
+                    .setWillPauseWhenDucked(true)
+                    .setOnAudioFocusChangeListener(this::onFocusChange)
+                    .build();
+        }
+    }
+
+    private void requestFocus() {
+        if (audio == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null) {
+                audio.requestAudioFocus(focusReq);
+            } else {
+                audio.requestAudioFocus(this::onFocusChange, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void onFocusChange(int change) {
+        if (!smartPause()) return;
+        if (change == AudioManager.AUDIOFOCUS_LOSS
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            if (player != null && player.isPlaying()) {
+                pausedByFocus = true;
+                player.pause();
+                broadcastState();
+                updateNotification();
+            }
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            if (pausedByFocus && player != null) {
+                pausedByFocus = false;
+                player.play();
+                broadcastState();
+                updateNotification();
+            }
+        }
+    }
+
+    /** 语音转文字、录音这类不会抢音频焦点，得单独看有没有活跃录音 */
+    private void checkRecording() {
+        if (!smartPause() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N || audio == null) return;
+        try {
+            boolean recording = !audio.getActiveRecordingConfigurations().isEmpty();
+            if (recording && player != null && player.isPlaying()) {
+                pausedByMic = true;
+                player.pause();
+                broadcastState();
+                updateNotification();
+            } else if (!recording && pausedByMic && player != null && !player.isPlaying()) {
+                pausedByMic = false;
+                player.play();
+                broadcastState();
+                updateNotification();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     /** 系统级媒体会话：锁屏、通知、耳机线控、蓝牙全部走这里 */
@@ -113,7 +195,7 @@ public class MusicService extends Service {
             session.setCallback(new MediaSessionCompat.Callback() {
                 @Override
                 public void onPlay() {
-                    if (player != null) player.play();
+                    if (player != null) { requestFocus(); player.play(); }
                     updateNotification();
                 }
 
@@ -221,8 +303,12 @@ public class MusicService extends Service {
                 break;
             }
             case "TOGGLE":
-                if (player.isPlaying()) player.pause();
-                else player.play();
+                if (player.isPlaying()) {
+                    player.pause();
+                } else {
+                    requestFocus();
+                    player.play();
+                }
                 break;
             case "NEXT":
                 next();
@@ -296,6 +382,7 @@ public class MusicService extends Service {
                     player.setPlaybackParameters(new PlaybackParameters(speed));
                     player.setMediaItem(MediaItem.fromUri(url));
                     player.prepare();
+                    requestFocus();
                     player.play();
                     restoreVolume();
                     updateNotification();

@@ -33,11 +33,12 @@ public class SettingsActivity extends AppCompatActivity {
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
 
+        // 现在默认智能暂停：靠音频焦点和录音状态判断，不再“切出去就停”
         Switch swLeave = findViewById(R.id.swLeavePause);
         swLeave.setChecked(getSharedPreferences("app_prefs", MODE_PRIVATE)
-                .getBoolean("pause_on_leave", true));
+                .getBoolean("smart_pause", true));
         swLeave.setOnCheckedChangeListener((b, on) -> getSharedPreferences("app_prefs", MODE_PRIVATE)
-                .edit().putBoolean("pause_on_leave", on).apply());
+                .edit().putBoolean("smart_pause", on).apply());
         findViewById(R.id.btnAbout).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
 
         Switch swFolia = findViewById(R.id.swFolia);
@@ -54,14 +55,14 @@ public class SettingsActivity extends AppCompatActivity {
 
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
         btnStyle.setOnClickListener(v -> Sheet.show(this, "悬浮歌词样式",
-                new String[]{"dot", "layers", "album"},
-                new String[]{"胶囊（默认）", "极简无底", "卡片带来源"},
+                new String[]{"dot", "layers", "album", "island"},
+                new String[]{"胶囊双行（竖条进度）", "极简单行（纯逐字染色）",
+                        "卡片（带进度线）", "灵动岛（顶部药丸）"},
                 which -> {
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("style", which).apply();
                     restartLyric();
-                    btnStyle.setText("悬浮歌词样式 · "
-                            + (which == 0 ? "胶囊" : (which == 1 ? "极简" : "卡片")));
+                    btnStyle.setText("悬浮歌词样式 · " + LyricService.styleLabel(which));
                 }));
 
         findViewById(R.id.btnLyricAlpha).setOnClickListener(v -> Sheet.show(this, "悬浮歌词背景",
@@ -86,6 +87,31 @@ public class SettingsActivity extends AppCompatActivity {
                     btnDim.setText("壁纸压暗 · " + (which == 0 ? "跟随壁纸" : (which == 1 ? "标准" : "加强")));
                     Toast.makeText(this, "返回首页生效", Toast.LENGTH_SHORT).show();
                 }));
+
+        final TextView btnNotify = findViewById(R.id.btnNotify);
+        boolean notifyOn = true;
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            notifyOn = nm != null && nm.areNotificationsEnabled();
+        } catch (Exception ignored) {
+        }
+        btnNotify.setText(notifyOn ? "通知栏权限 · 已开启" : "通知栏权限 · 已关闭，点这里去开");
+        btnNotify.setOnClickListener(v -> {
+            try {
+                android.content.Intent i = new android.content.Intent(
+                        Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new android.content.Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) {
+                }
+            }
+        });
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();

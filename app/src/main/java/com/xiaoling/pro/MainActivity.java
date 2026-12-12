@@ -95,6 +95,7 @@ public class MainActivity extends AppCompatActivity {
         initReceiver();
         initWallpaper();
         askNotify();
+        warnIfNotifyOff();
 
         buildChips();
         buildMe();
@@ -1364,6 +1365,19 @@ public class MainActivity extends AppCompatActivity {
                     && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 71);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 通知被系统关掉时，播放控制就永远不出现，这里直接说清楚并给入口 */
+    private void warnIfNotifyOff() {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && !nm.areNotificationsEnabled()) {
+                Toast.makeText(this, "通知栏被系统关掉了，播放控制看不到：我的 → 设置 → 通知栏权限",
+                        Toast.LENGTH_LONG).show();
             }
         } catch (Exception ignored) {
         }
