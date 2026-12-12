@@ -269,14 +269,35 @@ public class LyricService extends Service {
         applyFlags();
     }
 
+    private String lyricRid = "";
+
     private void loadLyric(final String rid, final String name, final String singer) {
+        lyricRid = rid;
         lines.clear();
         currentLine = -1;
         if (tvCurrent != null && name != null) tvCurrent.setText(name);
+        if (tvNext != null) tvNext.setText("歌词加载中…");
+        fetch(rid, name, singer, 0);
+    }
+
+    /** 悬浮歌词也要会重试，不能一次失败就挂在那儿 */
+    private void fetch(final String rid, final String name, final String singer, final int round) {
         MusicMeta.load(rid, name, singer, info -> {
+            if (!rid.equals(lyricRid)) return;
             lines.clear();
             if (info != null && info.lyric != null) lines.addAll(info.lyric);
-            if (lines.isEmpty() && tvNext != null) tvNext.setText("这首歌没有歌词");
+            if (!lines.isEmpty()) {
+                currentLine = -1;
+                if (tvNext != null) tvNext.setText("");
+                return;
+            }
+            if (round < 2) {
+                if (tvNext != null) tvNext.setText("歌词加载中…");
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        () -> fetch(rid, name, singer, round + 1), 1500);
+            } else if (tvNext != null) {
+                tvNext.setText("没取到歌词 · 点列表重播一次试试");
+            }
         });
     }
 

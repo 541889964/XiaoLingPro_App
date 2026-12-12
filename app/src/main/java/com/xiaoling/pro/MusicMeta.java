@@ -27,6 +27,7 @@ public class MusicMeta {
         public String rid = "";
         public String cover = "";
         public List<String[]> lyric = new ArrayList<>();
+        public String source = "";
     }
 
     public interface Cb {
@@ -144,6 +145,9 @@ public class MusicMeta {
                 }
                 try {
                     info.lyric = MusicApi.lyrics(rid, name, artist);
+                    if (info.lyric != null && !info.lyric.isEmpty()) {
+                        info.source = MusicApi.lastSource;
+                    }
                 } catch (Exception ignored) {
                 }
                 // 只有拿到东西才落盘，失败的下次还能重试
@@ -185,7 +189,12 @@ public class MusicMeta {
             String cover = r.readLine();
             if (cover != null && cover.startsWith("COVER\t")) info.cover = cover.substring(6);
             String line;
+            boolean firstData = true;
             while ((line = r.readLine()) != null) {
+                if (line.startsWith("SRC\t")) {
+                    info.source = line.substring(4);
+                    continue;
+                }
                 int p = line.indexOf('\t');
                 if (p <= 0) continue;
                 info.lyric.add(new String[]{line.substring(0, p), line.substring(p + 1)});
@@ -204,6 +213,7 @@ public class MusicMeta {
             File f = lrcFile(info.rid);
             FileOutputStream o = new FileOutputStream(f);
             o.write(("COVER\t" + (info.cover == null ? "" : info.cover) + "\n").getBytes("UTF-8"));
+            o.write(("SRC\t" + (info.source == null ? "" : info.source) + "\n").getBytes("UTF-8"));
             for (String[] l : info.lyric) {
                 o.write((l[0] + "\t" + l[1] + "\n").getBytes("UTF-8"));
             }

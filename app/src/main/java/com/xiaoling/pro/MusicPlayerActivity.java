@@ -61,9 +61,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
         lyricView.setOnSeekListener(ms -> {
             Intent si = new Intent(this, MusicService.class);
             si.setAction("SEEK");
-            si.putExtra("pos", ms);
+            si.putExtra("pos", Math.max(0, ms - Math.max(0, lyricView.getOffset())));
             startService(si);
         });
+        lyricView.setOnOffsetListener(this::showOffsetDialog);
+        lyricView.setOnRetryListener(this::forceReloadLyric);
         initLook();
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
@@ -179,10 +181,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
         }
     }
 
-    /** 拉封面和歌词 */
-    private void bindMeta(String rid) {
-        MusicMeta.load(rid, currentName, currentSinger, info -> {
-            if (info == null) return;
+    /** 拉封面和歌词。回调里先校验 rid，切歌后旧请求的结果直接丢掉 */
+    private void bindMeta(final String rid) {
+        final String name = currentName;
+        final String singer = currentSinger;
+        MusicMeta.load(rid, name, singer, info -> {
+            if (!rid.equals(boundRid)) return;
+            if (info == null) {
+                lyricView.setEmpty();
+                retryLyric(rid, name, singer, 0);
+                return;
+            }
             if (info.cover != null && !info.cover.isEmpty()) {
                 int r = Icons.dp(MusicPlayerActivity.this, 20);
                 com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
@@ -191,29 +200,75 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         .into(ivBigCover);
                 applyBackdrop(info.cover);
             }
-            lyricView.setLyric(info.lyric);
-            if (info.lyric == null || info.lyric.isEmpty()) {
-                retryLyric(rid, currentName, currentSinger, 0);
+            if (info.lyric != null && !info.lyric.isEmpty()) {
+                lyricView.setLyric(info.lyric, info.source == null ? "" : info.source);
+            } else {
+                retryLyric(rid, name, singer, 0);
             }
         });
     }
 
-    /** 歌词没拿到就一直重试，最多 3 轮（0 / 1.2s / 3s），期间不显示“暂无歌词”误导人 */
+    /** 没拿到歌词就自动再试 3 轮（0 / 1.2s / 3s）；三轮都空才显示“点这里重试” */
     private void retryLyric(final String rid, final String name, final String singer, final int round) {
+        if (!rid.equals(boundRid)) return;
         if (round >= 3) {
-            lyricView.setLyric(new java.util.ArrayList<>());
+            lyricView.setEmpty();
             return;
         }
         long delay = round == 0 ? 0 : (round == 1 ? 1200 : 3000);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!rid.equals(boundRid)) return;
             MusicMeta.reload(rid, name, singer, again -> {
+                if (!rid.equals(boundRid)) return;
                 if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
-                    lyricView.setLyric(again.lyric);
+                    lyricView.setLyric(again.lyric, again.source == null ? "" : again.source);
                 } else {
                     retryLyric(rid, name, singer, round + 1);
                 }
             });
         }, delay);
+    }
+
+    /** 用户点“重试”：清缓存重拉一次 */
+    private void forceReloadLyric() {
+        if (boundRid.isEmpty()) return;
+        lyricView.clear();
+        retryLyric(boundRid, currentName, currentSinger, 0);
+    }
+
+    /** 长按歌词：校时 + 字号 */
+    private void showOffsetDialog(int currentOffset) {
+        final String rid = boundRid;
+        String[] items = {"歌词快了，往后挪 0.5 秒", "歌词慢了，往前挪 0.5 秒", "恢复同步",
+                "字号变大", "字号变小"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("歌词微调")
+                .setItems(items, (d, which) -> {
+                    int off = lyricView.getOffset();
+                    if (which == 0) off += 500;
+                    else if (which == 1) off -= 500;
+                    else if (which == 2) off = 0;
+                    else if (which == 3) {
+                        lyricView.setScale(lyricView.getScale() + 0.1f);
+                        return;
+                    } else {
+                        lyricView.setScale(lyricView.getScale() - 0.1f);
+                        return;
+                    }
+                    lyricView.setOffset(off);
+                    saveOffset(rid, off);
+                    Toast.makeText(this, off == 0 ? "已恢复同步" : "歌词偏移 " + (off > 0 ? "+" : "") + off + "ms",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private int offsetOf(String rid) {
+        return getSharedPreferences("lyric_off", MODE_PRIVATE).getInt(rid, 0);
+    }
+
+    private void saveOffset(String rid, int off) {
+        getSharedPreferences("lyric_off", MODE_PRIVATE).edit().putInt(rid, off).apply();
     }
 
     /** 用专辑封面做一张虚化底图，整页跟着歌换气氛 */
@@ -248,6 +303,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        boundRid = "";
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -265,25 +321,25 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     currentName = name;
                     tvTitle.setText(name);
                 }
+                if (singer != null) {
+                    currentSinger = singer;
+                    tvSinger.setText(singer);
+                }
                 if (rid != null && !rid.isEmpty()) {
                     currentRid = rid;
                     Icons.set(btnFav, "heart", MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? 0xFFFF5C8A : 0xFF8FB6CB);
                     if (!rid.equals(boundRid)) {
                         boundRid = rid;
+                        lyricView.clear();          // 先清掉上一首，避免异步回调被覆盖
+                        lyricView.setOffset(offsetOf(rid));
                         bindMeta(rid);
-                        lyricView.setLyric(null);
                     }
                 }
-                if (singer != null) {
-                    currentSinger = singer;
-                    tvSinger.setText(singer);
-                }
-
                 Icons.set(btnPlay, playing ? "pause" : "play", 0xFF5A2A34);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
                 tvSpeed.setText(formatSpeed(speed));
 
-                lyricView.setPosition(pos);
+                lyricView.setPosition(pos, playing);
 
                 if (!dragging) {
                     seekBar.setMax((int) Math.max(dur, 1));

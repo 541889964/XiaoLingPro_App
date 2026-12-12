@@ -18,6 +18,9 @@ import java.util.List;
  */
 public class MusicApi {
 
+    /** 最近一次成功取词的来源，界面上会显示出来 */
+    public static volatile String lastSource = "";
+
     private static final okhttp3.OkHttpClient HTTP = new okhttp3.OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
@@ -201,7 +204,10 @@ public class MusicApi {
                 for (int round = 0; round < 3 && !won.get(); round++) {
                     List<String[]> r = race(rid, 5, 1100);
                     if (r != null && !r.isEmpty()) {
-                        if (won.compareAndSet(false, true)) box.offer(r);
+                        if (won.compareAndSet(false, true)) {
+                            lastSource = "酷我";
+                            box.offer(r);
+                        }
                         return;
                     }
                 }
@@ -214,7 +220,10 @@ public class MusicApi {
             Thread t = new Thread(() -> {
                 List<String[]> r = kugou(name, artist);
                 if (r != null && !r.isEmpty()) {
-                    if (won.compareAndSet(false, true)) box.offer(r);
+                    if (won.compareAndSet(false, true)) {
+                        lastSource = "酷狗";
+                        box.offer(r);
+                    }
                 }
             });
             t.setDaemon(true);
@@ -223,7 +232,10 @@ public class MusicApi {
             Thread t2 = new Thread(() -> {
                 List<String[]> r = netease(name, artist);
                 if (r != null && !r.isEmpty()) {
-                    if (won.compareAndSet(false, true)) box.offer(r);
+                    if (won.compareAndSet(false, true)) {
+                        lastSource = "网易云";
+                        box.offer(r);
+                    }
                 }
             });
             t2.setDaemon(true);
@@ -232,7 +244,10 @@ public class MusicApi {
             Thread t3 = new Thread(() -> {
                 List<String[]> r = lrclib(name, artist);
                 if (r != null && !r.isEmpty()) {
-                    if (won.compareAndSet(false, true)) box.offer(r);
+                    if (won.compareAndSet(false, true)) {
+                        lastSource = "lrclib";
+                        box.offer(r);
+                    }
                 }
             });
             t3.setDaemon(true);
@@ -445,6 +460,24 @@ public class MusicApi {
     }
 
     /** 解析标准 LRC 文本为 {毫秒, 文本} */
+    /** 作词/作曲/编曲/制作人 这类头信息不是歌词，别让它占着一行 */
+    private static final String META_WORDS = "作词|作曲|编曲|制作人|制作|发行|混音|母带|录音|监制|和声|"
+            + "吉他|贝斯|鼓|弦乐|键盘|配唱|统筹|企划|出品|OP|SP|Lyrics|Composer|Arranger|Producer|"
+            + "Mixed|Mastered|Written|Guitar|Bass|Drums|Strings|Keyboard|Recorded";
+
+    private static boolean isMeta(String text) {
+        if (text.length() > 34) return false;
+        int colon = text.indexOf(':');
+        int colon2 = text.indexOf('：');
+        int p = colon < 0 ? colon2 : (colon2 < 0 ? colon : Math.min(colon, colon2));
+        if (p <= 0) return false;
+        String head = text.substring(0, p).trim();
+        for (String w : META_WORDS.split("\\|")) {
+            if (head.equalsIgnoreCase(w)) return true;
+        }
+        return false;
+    }
+
     private static void parseLrc(String lrc, List<String[]> out) {
         String[] rows = lrc.split("\r?\n");
         for (String row : rows) {
@@ -466,6 +499,7 @@ public class MusicApi {
             } catch (Exception ignored) {
             }
             if (ms < 0) continue;
+            if (isMeta(text)) continue;
             out.add(new String[]{String.valueOf(ms), text});
         }
     }

@@ -107,7 +107,7 @@
             <com.xiaoling.pro.LyricView
                 android:id="@+id/lyricView"
                 android:layout_width="match_parent"
-                android:layout_height="152dp"
+                android:layout_height="184dp"
                 android:layout_marginTop="10dp" />
 
             <LinearLayout
