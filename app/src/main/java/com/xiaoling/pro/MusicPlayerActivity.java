@@ -181,7 +181,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     /** 拉封面和歌词 */
     private void bindMeta(String rid) {
-        MusicMeta.load(rid, info -> {
+        MusicMeta.load(rid, currentName, currentSinger, info -> {
             if (info == null) return;
             if (info.cover != null && !info.cover.isEmpty()) {
                 int r = Icons.dp(MusicPlayerActivity.this, 20);
@@ -194,8 +194,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
             lyricView.setLyric(info.lyric);
             if (info.lyric == null || info.lyric.isEmpty()) {
                 final String fid = rid;
+                final String nameNow = currentName;
+                final String singerNow = currentSinger;
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        () -> MusicMeta.reload(fid, again -> {
+                        () -> MusicMeta.reload(fid, nameNow, singerNow, again -> {
                             if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
                                 lyricView.setLyric(again.lyric);
                             }

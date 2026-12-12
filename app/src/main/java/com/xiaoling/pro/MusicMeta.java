@@ -53,19 +53,33 @@ public class MusicMeta {
 
     /** 无视缓存重新拉一次（歌词空了就重试） */
     public static void reload(final String rid, final Cb cb) {
+        reload(rid, null, null, cb);
+    }
+
+    public static void reload(final String rid, final String name, final String artist, final Cb cb) {
         if (rid == null || rid.isEmpty()) return;
         synchronized (CACHE) {
             CACHE.remove(rid);
         }
-        load(rid, cb);
+        File f = dir == null ? null : lrcFile(rid);
+        if (f != null && f.exists()) f.delete();
+        load(rid, name, artist, cb);
     }
 
     /** 只预热，不要回调 */
     public static void prefetch(String rid) {
-        load(rid, null);
+        load(rid, null, null, null);
+    }
+
+    public static void prefetch(String rid, String name, String artist) {
+        load(rid, name, artist, null);
     }
 
     public static void load(final String rid, final Cb cb) {
+        load(rid, null, null, cb);
+    }
+
+    public static void load(final String rid, final String name, final String artist, final Cb cb) {
         if (rid == null || rid.isEmpty()) return;
         Info hit = cached(rid);
         if (hit != null) {
@@ -89,7 +103,7 @@ public class MusicMeta {
                 } catch (Exception ignored) {
                 }
                 try {
-                    info.lyric = MusicApi.lyrics(rid);
+                    info.lyric = MusicApi.lyrics(rid, name, artist);
                 } catch (Exception ignored) {
                 }
                 // 只有拿到东西才落盘，失败的下次还能重试

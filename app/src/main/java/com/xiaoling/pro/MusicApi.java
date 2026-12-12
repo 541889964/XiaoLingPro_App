@@ -178,19 +178,103 @@ public class MusicApi {
             "Mozilla/5.0 (Linux; Android 9; MI 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
     };
 
+    /**
+     * 歌词。实测这个接口单次成功率只有 40% 左右（同样的头也会随机返回“音乐查询失败”），
+     * 所以先密集重试，全挂了再用 lrclib 兜底。
+     */
     public static List<String[]> lyrics(String rid) {
-        for (int i = 0; i < LYRIC_UAS.length; i++) {
-            List<String[]> r = lyricsWith(rid, LYRIC_UAS[i]);
+        return lyrics(rid, null, null);
+    }
+
+    public static List<String[]> lyrics(String rid, String name, String artist) {
+        if (rid == null || rid.isEmpty()) return new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            List<String[]> r = lyricsWith(rid, LYRIC_UAS[i % LYRIC_UAS.length]);
             if (r != null && !r.isEmpty()) return r;
             try {
-                Thread.sleep(250);
+                Thread.sleep(90);
             } catch (Exception ignored) {
             }
         }
-        return new ArrayList<>();
+        // 备用源：lrclib（按歌名 + 歌手查，几乎不会失败）
+        return lrclib(name, artist);
     }
 
-    /** 歌词：返回 {毫秒, 文本} 列表 */
+    /** lrclib 公共歌词库兜底 */
+    private static List<String[]> lrclib(String name, String artist) {
+        List<String[]> out = new ArrayList<>();
+        if (name == null || name.trim().isEmpty()) return out;
+        try {
+            String q = "https://lrclib.net/api/get?artist_name=" + URLEncoder.encode(
+                    artist == null ? "" : artist.trim(), "UTF-8")
+                    + "&track_name=" + URLEncoder.encode(name.trim(), "UTF-8");
+            String body = okhttp3Get(q);
+            if (body == null) return out;
+            String sync = new JSONObject(body).optString("syncedLyrics", "");
+            if (sync.isEmpty()) {
+                // 换个宽松搜索再来一次
+                String q2 = "https://lrclib.net/api/search?q=" + URLEncoder.encode(
+                        name.trim() + " " + (artist == null ? "" : artist.trim()), "UTF-8");
+                String b2 = okhttp3Get(q2);
+                if (b2 != null) {
+                    org.json.JSONArray arr = new org.json.JSONArray(b2);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String c = arr.optJSONObject(i) == null ? "" :
+                                arr.optJSONObject(i).optString("syncedLyrics", "");
+                        if (!c.isEmpty()) {
+                            sync = c;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!sync.isEmpty()) parseLrc(sync, out);
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private static String okhttp3Get(String url) {
+        try {
+            okhttp3.Request req = new okhttp3.Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "XiaoLingPro/9.1 (Android)")
+                    .build();
+            try (okhttp3.Response resp = HTTP.newCall(req).execute()) {
+                if (!resp.isSuccessful() || resp.body() == null) return null;
+                return resp.body().string();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 解析标准 LRC 文本为 {毫秒, 文本} */
+    private static void parseLrc(String lrc, List<String[]> out) {
+        String[] rows = lrc.split("\r?\n");
+        for (String row : rows) {
+            String line = row.trim();
+            if (line.isEmpty()) continue;
+            int end = line.lastIndexOf(']');
+            if (!line.startsWith("[") || end < 0) continue;
+            String stamp = line.substring(1, end);
+            String text = line.substring(end + 1).trim();
+            if (text.isEmpty()) continue;
+            long ms = -1;
+            try {
+                String[] m = stamp.split(":");
+                if (m.length >= 2) {
+                    double min = Double.parseDouble(m[0]);
+                    double sec = Double.parseDouble(m[1]);
+                    ms = (long) (min * 60000 + sec * 1000);
+                }
+            } catch (Exception ignored) {
+            }
+            if (ms < 0) continue;
+            out.add(new String[]{String.valueOf(ms), text});
+        }
+    }
+
     private static List<String[]> lyricsWith(String rid, String ua) {
         List<String[]> out = new ArrayList<>();
         // 极重要：这一路请求不能带 Accept 头，多带一个 Accept 服务器就回「音乐查询失败」。

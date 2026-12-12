@@ -124,7 +124,7 @@ public class LyricService extends Service {
                 String name = intent.getStringExtra("name");
                 if (rid != null && !rid.isEmpty() && !rid.equals(currentRid)) {
                     currentRid = rid;
-                    loadLyric(rid, name);
+                    loadLyric(rid, name, intent.getStringExtra("singer"));
                 } else if (lines.isEmpty() && name != null && tvCurrent != null) {
                     tvCurrent.setText(name);
                 }
@@ -269,11 +269,11 @@ public class LyricService extends Service {
         applyFlags();
     }
 
-    private void loadLyric(final String rid, final String name) {
+    private void loadLyric(final String rid, final String name, final String singer) {
         lines.clear();
         currentLine = -1;
         if (tvCurrent != null && name != null) tvCurrent.setText(name);
-        MusicMeta.load(rid, info -> {
+        MusicMeta.load(rid, name, singer, info -> {
             lines.clear();
             if (info != null && info.lyric != null) lines.addAll(info.lyric);
             if (lines.isEmpty() && tvNext != null) tvNext.setText("这首歌没有歌词");

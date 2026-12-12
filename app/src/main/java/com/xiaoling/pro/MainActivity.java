@@ -495,8 +495,12 @@ public class MainActivity extends AppCompatActivity {
         tvSongName.setText(list.get(position)[1]);
         tvSongSinger.setText(list.get(position)[2]);
         MusicStore.addHistory(this, list.get(position)[0], list.get(position)[1], list.get(position)[2]);
-        MusicMeta.prefetch(list.get(position)[0]);
-        if (position + 1 < list.size()) MusicMeta.prefetch(list.get(position + 1)[0]);
+        String[] cur = list.get(position);
+        MusicMeta.prefetch(cur[0], cur[1], cur[2]);
+        if (position + 1 < list.size()) {
+            String[] nx = list.get(position + 1);
+            MusicMeta.prefetch(nx[0], nx[1], nx[2]);
+        }
         toast("正在解析音源…");
     }
 
