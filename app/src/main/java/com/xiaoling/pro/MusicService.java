@@ -312,11 +312,13 @@ public class MusicService extends Service {
                 break;
             }
             case "TOGGLE":
-                if (player.isPlaying()) {
-                    player.pause();
-                } else {
-                    requestFocus();
-                    player.play();
+                if (player != null) {
+                    if (player.isPlaying()) {
+                        player.pause();
+                    } else {
+                        requestFocus();
+                        player.play();
+                    }
                 }
                 break;
             case "NEXT":
@@ -326,11 +328,11 @@ public class MusicService extends Service {
                 prev();
                 break;
             case "SEEK":
-                player.seekTo(intent.getLongExtra("pos", 0));
+                if (player != null) player.seekTo(intent.getLongExtra("pos", 0));
                 break;
             case "SPEED": {
                 speed = intent.getFloatExtra("speed", 1f);
-                player.setPlaybackParameters(new PlaybackParameters(speed));
+                if (player != null) player.setPlaybackParameters(new PlaybackParameters(speed));
                 MusicStore.setFloat(this, "speed", speed);
                 broadcastState();
                 break;
@@ -353,7 +355,7 @@ public class MusicService extends Service {
                 break;
             }
             case "STOP":
-                player.stop();
+                if (player != null) player.stop();
                 stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
@@ -560,7 +562,10 @@ public class MusicService extends Service {
     private void loadCover(final String rid) {
         if (rid == null || rid.equals(coverRid)) return;
         coverRid = rid;
-        coverBmp = null;
+        if (coverBmp != null) {
+            coverBmp.recycle();
+            coverBmp = null;
+        }
         new Thread(() -> {
             Bitmap b = null;
             java.net.HttpURLConnection c = null;
@@ -675,6 +680,17 @@ public class MusicService extends Service {
     public void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        // 释放音频焦点，避免后台还占着媒体通道
+        try {
+            if (audio != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null) {
+                    audio.abandonAudioFocusRequest(focusReq);
+                } else {
+                    audio.abandonAudioFocus(this::onFocusChange);
+                }
+            }
+        } catch (Exception ignored) {
+        }
         if (session != null) {
             try {
                 session.setActive(false);
@@ -682,6 +698,10 @@ public class MusicService extends Service {
             } catch (Exception ignored) {
             }
             session = null;
+        }
+        if (coverBmp != null) {
+            coverBmp.recycle();
+            coverBmp = null;
         }
         if (player != null) {
             player.release();

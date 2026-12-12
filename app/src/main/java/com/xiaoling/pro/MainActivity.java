@@ -47,6 +47,9 @@ import java.util.Locale;
  */
 public class MainActivity extends AppCompatActivity {
 
+    /** 官网地址：分享应用 / 复制链接都指向这里，受方打开即可下载 */
+    public static final String SITE_URL = "https://541889964.github.io/xiaolingpro-site/";
+
     private static final int TAB_HOME = 0;
     private static final int TAB_FAV = 1;
     private static final int TAB_ME = 2;
@@ -692,6 +695,16 @@ public class MainActivity extends AppCompatActivity {
         startActivity(Intent.createChooser(i, "分享到"));
     }
 
+    /** 分享官网链接：受方打开网页就能下载，不再只发一句文案 */
+    private void shareWebsite() {
+        shareText("小灵 Pro：抖音去水印下载 + 酷我音乐播放器，都在一个 App 里\n官网下载：" + SITE_URL);
+    }
+
+    private void copyWebsite() {
+        copyText(SITE_URL);
+        toast("官网链接已复制");
+    }
+
     // ==================== 我的 ====================
     private void buildMe() {
         meList.removeAllViews();
@@ -868,8 +881,8 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(this, SettingsActivity.class))));
         rows.addView(featureRow("user", "作者主页", "玄意 · 抖音号 · 邮箱", v ->
                 startActivity(new Intent(this, AuthorActivity.class))));
-        rows.addView(featureRow("share", "分享本应用", "发给朋友", v ->
-                shareText("小灵 Pro：抖音无水印 + 酷我音乐，都在一个 App 里")));
+        rows.addView(featureRow("share", "分享官网", "把官网链接发给朋友，打开即可下载", v -> shareWebsite()));
+        rows.addView(featureRow("link", "复制官网链接", "复制到剪贴板，可粘贴到任何地方", v -> copyWebsite()));
         rows.addView(featureRow("trash", "清空搜索记录", "只清历史关键词", v -> {
             MusicStore.clearKeywords(this);
             buildChips();
