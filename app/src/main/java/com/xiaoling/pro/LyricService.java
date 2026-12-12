@@ -143,14 +143,29 @@ public class LyricService extends Service {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.HORIZONTAL);
         panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setPadding(Icons.dp(this, 16), Icons.dp(this, 12),
-                Icons.dp(this, 10), Icons.dp(this, 12));
+        panel.setPadding(Icons.dp(this, 18), Icons.dp(this, 11),
+                Icons.dp(this, 8), Icons.dp(this, 11));
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Icons.dp(this, 18));
-        bg.setColor(0x66050710);
-        bg.setStroke(Icons.dp(this, 0.8f), 0x33FFFFFF);
+        // 磨砂暖黑底 + 细高光边，比纯黑方块crisp得多
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xCC1A1418, 0xCC120E12});
+        bg.setCornerRadius(Icons.dp(this, 22));
+        bg.setStroke(Icons.dp(this, 0.9f), 0x40FFFFFF);
         panel.setBackground(bg);
+        if (Build.VERSION.SDK_INT >= 21) panel.setElevation(Icons.dp(this, 6));
+
+        // 左侧一条暖色呼吸条，代替生硬的图标
+        View accent = new View(this);
+        GradientDrawable accentBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFFFFB38A, 0xFFFF7C9B});
+        accentBg.setCornerRadius(Icons.dp(this, 2));
+        accent.setBackground(accentBg);
+        LinearLayout.LayoutParams accentLp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 3), Icons.dp(this, 26));
+        accentLp.rightMargin = Icons.dp(this, 12);
+        panel.addView(accent, accentLp);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -159,34 +174,35 @@ public class LyricService extends Service {
 
         tvCurrent = new TextView(this);
         tvCurrent.setText("小灵 Pro");
-        tvCurrent.setTextColor(0xFFEAF2FA);
-        tvCurrent.setTextSize(15);
-        tvCurrent.setShadowLayer(6f, 0, 0, 0xCC000000);
-        tvCurrent.setMaxWidth(Icons.dp(this, 240));
+        tvCurrent.setTextColor(0xFFFDF6F2);
+        tvCurrent.setTextSize(16);
+        tvCurrent.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvCurrent.setShadowLayer(8f, 0, 1, 0xCC000000);
+        tvCurrent.setMaxWidth(Icons.dp(this, 232));
         tvCurrent.setSingleLine(true);
         tvCurrent.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(tvCurrent);
 
         tvNext = new TextView(this);
         tvNext.setText("拖动移动 · 点锁固定");
-        tvNext.setTextColor(0x99CFE3F2);
-        tvNext.setTextSize(10);
-        tvNext.setShadowLayer(4f, 0, 0, 0xCC000000);
-        tvNext.setMaxWidth(Icons.dp(this, 240));
+        tvNext.setTextColor(0xA6FFD9CB);
+        tvNext.setTextSize(11);
+        tvNext.setShadowLayer(5f, 0, 1, 0xCC000000);
+        tvNext.setMaxWidth(Icons.dp(this, 232));
         tvNext.setSingleLine(true);
         tvNext.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nextLp.topMargin = Icons.dp(this, 4);
+        nextLp.topMargin = Icons.dp(this, 3);
         texts.addView(tvNext, nextLp);
 
         btnLock = new ImageView(this);
-        Icons.set(btnLock, locked ? "lock" : "unlock", locked ? Icons.CYAN : 0x88CFE3F2);
-        btnLock.setPadding(Icons.dp(this, 8), Icons.dp(this, 8),
-                Icons.dp(this, 8), Icons.dp(this, 8));
+        Icons.set(btnLock, locked ? "lock" : "unlock", locked ? 0xFFFF9DAF : 0x99FFD9CB);
+        btnLock.setPadding(Icons.dp(this, 9), Icons.dp(this, 9),
+                Icons.dp(this, 9), Icons.dp(this, 9));
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 34), Icons.dp(this, 34));
-        lockLp.leftMargin = Icons.dp(this, 10);
+                Icons.dp(this, 32), Icons.dp(this, 32));
+        lockLp.leftMargin = Icons.dp(this, 12);
         panel.addView(btnLock, lockLp);
 
         btnLock.setOnClickListener(v -> {
@@ -208,13 +224,18 @@ public class LyricService extends Service {
                         downY = e.getRawY();
                         startX = params.x;
                         startY = params.y;
+                        panel.animate().scaleX(1.03f).scaleY(1.03f).alpha(0.94f)
+                                .setDuration(110).start();
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         params.x = startX + (int) (e.getRawX() - downX);
                         params.y = startY + (int) (e.getRawY() - downY);
                         safeUpdate();
                         return true;
+                    case MotionEvent.ACTION_CANCEL:
                     case MotionEvent.ACTION_UP:
+                        panel.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(160).start();
                         sp.edit().putInt("x", params.x).putInt("y", params.y).apply();
                         return true;
                     default:

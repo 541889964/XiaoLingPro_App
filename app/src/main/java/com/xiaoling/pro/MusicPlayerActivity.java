@@ -140,7 +140,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Icons.set((ImageView) findViewById(R.id.btnPrev), "prev", Icons.TEXT);
         Icons.set((ImageView) findViewById(R.id.btnNext), "next", Icons.TEXT);
         Icons.set((ImageView) findViewById(R.id.btnShare), "share", Icons.TEXT);
-        Icons.set(btnPlay, "play", 0xFF051016);
+        Icons.set(btnPlay, "play", 0xFF4A2430);
 
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
