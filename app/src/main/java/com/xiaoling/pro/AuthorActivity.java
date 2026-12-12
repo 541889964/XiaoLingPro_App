@@ -29,6 +29,8 @@ public class AuthorActivity extends AppCompatActivity {
     public static final String AUTHOR_NAME = "玄意";
     public static final String DOUYIN_ID = "Xuanyi521ybz1314";
     public static final String EMAIL = "18473799542@163.com";
+    /** 官网地址：分享应用 / 复制链接都指向这里，受方打开即可下载 */
+    public static final String SITE_URL = "https://541889964.github.io/xiaolingpro-site/";
     public static final String BIO = "把复杂的东西收进一个按钮里。喜欢做小而顺手的工具，也喜欢把细节磨到顺手为止。";
     public static final String DOUYIN_PKG = "com.ss.android.ugc.aweme";
     public static final String DOUYIN_WEB = "https://www.douyin.com/";
@@ -147,7 +149,8 @@ public class AuthorActivity extends AppCompatActivity {
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, "小灵 Pro · 作者名片");
         send.putExtra(Intent.EXTRA_TEXT,
-                "小灵 Pro 作者：" + AUTHOR_NAME + "\n抖音号：" + DOUYIN_ID + "\n邮箱：" + EMAIL);
+                "小灵 Pro 作者：" + AUTHOR_NAME + "\n抖音号：" + DOUYIN_ID + "\n邮箱：" + EMAIL
+                        + "\n官网下载：" + SITE_URL);
         startActivity(Intent.createChooser(send, "分享作者名片"));
     }
 

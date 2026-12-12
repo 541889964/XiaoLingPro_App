@@ -48,7 +48,7 @@ import java.util.Locale;
 public class MainActivity extends AppCompatActivity {
 
     /** 官网地址：分享应用 / 复制链接都指向这里，受方打开即可下载 */
-    public static final String SITE_URL = "https://541889964.github.io/xiaolingpro-site/";
+    public static final String SITE_URL = AuthorActivity.SITE_URL;
 
     private static final int TAB_HOME = 0;
     private static final int TAB_FAV = 1;
