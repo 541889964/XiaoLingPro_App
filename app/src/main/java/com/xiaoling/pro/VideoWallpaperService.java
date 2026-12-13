@@ -27,32 +27,38 @@ public class VideoWallpaperService extends WallpaperService {
         private ExoPlayer player;
         private String videoPath = "";
         private SurfaceHolder holder;
+        private boolean surfaceReady;
 
         @Override
         public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
             this.holder = holder;
-            holder.addCallback(new SurfaceHolder.Callback() {
-                @Override
-                public void surfaceCreated(SurfaceHolder h) {
-                    reloadCurrent();
-                    ensurePlayer();
-                    // 配置/文件可能在表面就绪后才落盘，延迟再兜底一次
-                    ui.postDelayed(() -> {
-                        reloadCurrent();
-                        ensurePlayer();
-                    }, 500);
-                }
+        }
 
-                @Override
-                public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
-                }
+        @Override
+        public void onSurfaceCreated(SurfaceHolder holder) {
+            super.onSurfaceCreated(holder);
+            this.holder = holder;
+            surfaceReady = true;
+            reloadCurrent();
+            ensurePlayer();
+            // 配置/文件可能在表面就绪后才落盘，延迟再兜底一次
+            ui.postDelayed(() -> {
+                reloadCurrent();
+                ensurePlayer();
+            }, 500);
+        }
 
-                @Override
-                public void surfaceDestroyed(SurfaceHolder h) {
-                    stopPlayer();
-                }
-            });
+        @Override
+        public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            super.onSurfaceChanged(holder, format, width, height);
+        }
+
+        @Override
+        public void onSurfaceDestroyed(SurfaceHolder holder) {
+            super.onSurfaceDestroyed(holder);
+            surfaceReady = false;
+            stopPlayer();
         }
 
         /** 重新读取 App 当前背景；路径变了就清空旧内容准备重载 */
@@ -75,7 +81,7 @@ public class VideoWallpaperService extends WallpaperService {
         }
 
         private void ensurePlayer() {
-            if (holder == null || holder.getSurface() == null) return;
+            if (!surfaceReady || holder == null || holder.getSurface() == null) return;
             if (videoPath.isEmpty()) return;
             if (player == null) {
                 try {
@@ -110,6 +116,7 @@ public class VideoWallpaperService extends WallpaperService {
 
         @Override
         public void onVisibilityChanged(boolean visible) {
+            super.onVisibilityChanged(visible);
             if (player != null) player.setPlayWhenReady(visible);
         }
 

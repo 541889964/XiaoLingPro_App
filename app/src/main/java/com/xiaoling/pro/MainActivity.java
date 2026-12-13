@@ -232,7 +232,7 @@ public class MainActivity extends AppCompatActivity {
         pickWallImage = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, false)) {
-                applyWallpaper();
+                applyWallpaper(true);
                 toast("背景已更换（已保存）");
             } else {
                 toast("这张图导入失败了，换一张试试");
@@ -241,7 +241,7 @@ public class MainActivity extends AppCompatActivity {
         pickWallVideo = registerForActivityResult(new GalleryContract(), uri -> {
             if (uri == null) return;
             if (WallpaperUtil.importMedia(this, uri, true)) {
-                applyWallpaper();
+                applyWallpaper(true);
                 toast("动态背景已更换（已保存）");
             } else {
                 toast("这个视频导入失败了，换一个小一点的");
@@ -1227,7 +1227,7 @@ public class MainActivity extends AppCompatActivity {
                     else {
                         WallpaperUtil.clearCachedFiles(this);
                         WallpaperUtil.setWallpaper(this, "none", "");
-                        applyWallpaper();
+                        applyWallpaper(true);
                         toast("已恢复默认背景");
                     }
                 });
@@ -1290,7 +1290,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     WallpaperUtil.importRemote(this, target, video);
                     ui.post(() -> {
-                        applyWallpaper();
+                        applyWallpaper(true);
                         String[] cur = Backdrop.current(this);
                         toast("已设为" + ("video".equals(cur[0]) ? "动态" : "静态") + "背景");
                     });
@@ -1514,7 +1514,7 @@ public class MainActivity extends AppCompatActivity {
             try {
                 WallpaperUtil.importRemote(this, url, !image);
                 ui.post(() -> {
-                    applyWallpaper();
+                    applyWallpaper(true);
                     String[] cur = Backdrop.current(this);
                     toast("已设为" + ("video".equals(cur[0]) ? "动态" : "静态") + "背景");
                 });
@@ -1706,8 +1706,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyWallpaper() {
+        applyWallpaper(false);
+    }
+
+    /**
+     * 重铺背景。force=true（刚选完自定义/云端/解析壁纸）时强制重建背景层，
+     * 不依赖回前台；force=false（回前台/切页）时签名没变就只重算玻璃底片。
+     */
+    private void applyWallpaper(boolean force) {
         String sig = WallpaperUtil.signature(this);
-        if (sig.equals(lastWallSignature) && wallpaper != null) {
+        if (!force && sig.equals(lastWallSignature) && wallpaper != null) {
             // 配置没变：只重算玻璃底片，不重建播放器，避免每次回前台视频重播
             findViewById(R.id.root).post(this::buildBackdrop);
             return;

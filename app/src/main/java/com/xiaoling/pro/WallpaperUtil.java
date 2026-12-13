@@ -37,6 +37,9 @@ public class WallpaperUtil {
         String type = sp.getString(prefix + "type", "none");
         String path = sp.getString(prefix + "path", "");
 
+        // 先把上一层的残留画面清掉，避免换片后旧图/旧帧还留在屏上
+        bgImage.setImageDrawable(null);
+
         if (type.equals("image") && !path.isEmpty()) {
             bgPlayerView.setVisibility(View.GONE);
             bgImage.setVisibility(View.VISIBLE);
@@ -298,6 +301,8 @@ public class WallpaperUtil {
             }
             return true;
         }
+        if (!wm.isWallpaperSupported()) throw new Exception("当前系统不支持设置壁纸");
+        if (!wm.isSetWallpaperAllowed()) throw new Exception("系统禁止第三方设置壁纸，请在系统壁纸里手动选");
         Bitmap b = currentSystemBitmap(c);
         if (b == null) throw new Exception("当前没有静态背景可设");
         int[] t = targetSize(c);
