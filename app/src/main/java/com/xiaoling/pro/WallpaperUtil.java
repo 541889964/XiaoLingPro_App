@@ -327,7 +327,8 @@ public class WallpaperUtil {
             setWallpaper(c, "video", out.getAbsolutePath());
         }
         // 单张新壁纸替换之前的轮播
-        sp.edit().putBoolean("slide_on", false).apply();
+        c.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("slide_on", false).apply();
         return out.getAbsolutePath();
     }
 

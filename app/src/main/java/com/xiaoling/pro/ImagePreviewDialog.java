@@ -60,7 +60,7 @@ public class ImagePreviewDialog extends Dialog {
         this.items = items;
         this.gifFlags = gifFlags;
         this.saver = saver;
-        requestWindowFeature(FEATURE_NO_TITLE);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
     }
 
     @Override
