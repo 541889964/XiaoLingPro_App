@@ -357,38 +357,9 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    /** 扫描本机音频并放进首页列表 */
-    private void loadLocalMusic() {
-        setTab(TAB_HOME);
-        String perm = audioPermission();
-        if (ContextCompat.checkSelfPermission(this, perm)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{perm}, 72);
-            toast("需要音频读取权限，授权后再点一次「本地音乐」");
-            return;
-        }
-        loading.setVisibility(View.VISIBLE);
-        emptyBox.setVisibility(View.GONE);
-        new Thread(() -> {
-            List<String[]> list = LocalMusic.scan(this);
-            ui.post(() -> {
-                loading.setVisibility(View.GONE);
-                data.clear();
-                data.addAll(list);
-                curKey = "";
-                hasMore = false;
-                render();
-                MusicMeta.prefetchList(list, 8);
-                toast(list.isEmpty() ? "本机没搜到音频文件" : "本机音乐 " + list.size() + " 首");
-            });
-        }).start();
-    }
-
-    private String audioPermission() {
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            return android.Manifest.permission.READ_MEDIA_AUDIO;
-        }
-        return android.Manifest.permission.READ_EXTERNAL_STORAGE;
+    /** 打开本地音乐独立窗口 */
+    private void openLocalMusic() {
+        startActivity(new Intent(this, LocalMusicActivity.class));
     }
 
     /** 滚到底自动翻页，30 首一页，可以一直翻 */
@@ -446,7 +417,7 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         localLp.rightMargin = Icons.dp(this, 8);
         localChip.setLayoutParams(localLp);
-        localChip.setOnClickListener(v -> loadLocalMusic());
+        localChip.setOnClickListener(v -> openLocalMusic());
         Icons.press(localChip);
         chipRow.addView(localChip);
         int max = Math.min(words.size(), 12);
