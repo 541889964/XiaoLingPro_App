@@ -83,7 +83,7 @@ public final class GifToVideo {
             for (int f = 0; f < frames; f++) {
                 movie.setTime((int) (f * 1000L / FPS));
                 canvas.drawColor(Color.BLACK);
-                movie.draw(canvas);
+                movie.draw(canvas, 0, 0);
                 bmp.getPixels(pixels, 0, w, 0, 0, w, h);
                 long ptsUs = f * 1_000_000L / FPS;
                 feedFrame(codec, pixels, w, h, ptsUs, f == frames - 1);
