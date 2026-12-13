@@ -242,29 +242,29 @@ public class AiActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Icons.dp(this, 8);
         t.setLayoutParams(lp);
+
+        // 每个 chip 先挂一个基础渐变背景，避免点击时强转空背景
+        GradientDrawable base = new GradientDrawable();
+        base.setCornerRadius(Icons.dp(this, 16));
+        base.setColor(0x10FFFFFF);
+        t.setBackground(base);
         row.addView(t);
+
         t.setOnClickListener(v -> {
             filterMode = mode;
             for (int i = 0; i < row.getChildCount(); i++) {
                 TextView c = (TextView) row.getChildAt(i);
+                GradientDrawable g = (GradientDrawable) c.getBackground();
+                g.setStroke(0, 0);
                 c.setTextColor(0x99F0D6C6);
-                ((GradientDrawable) c.getBackground()).setStroke(0, 0);
             }
             t.setTextColor(Icons.CYAN);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(Icons.dp(this, 16));
-            bg.setStroke(1, 0x55FFB387);
-            t.setBackground(bg);
+            ((GradientDrawable) t.getBackground()).setStroke(1, 0x55FFB387);
         });
-        if (filterMode.equals(mode)) {
-            t.setTextColor(Icons.CYAN);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(Icons.dp(this, 16));
-            bg.setStroke(1, 0x55FFB387);
-            t.setBackground(bg);
-        } else {
-            t.setTextColor(0x99F0D6C6);
-        }
+
+        boolean active = filterMode.equals(mode);
+        t.setTextColor(active ? Icons.CYAN : 0x99F0D6C6);
+        if (active) ((GradientDrawable) t.getBackground()).setStroke(1, 0x55FFB387);
         return t;
     }
 
