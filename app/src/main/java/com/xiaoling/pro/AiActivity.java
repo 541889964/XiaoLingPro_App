@@ -489,7 +489,8 @@ public class AiActivity extends AppCompatActivity {
         if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
         String mem = AiMemory.digest(this);
         if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
-        systemPrompt += "\n【能力边界】本机音乐的播放 / 暂停 / 切歌 / 打开播放器由客户端指令直接执行；用户让你放歌或切歌时，不要回复说自己无法控制播放器，客户端会落地执行。";
+        systemPrompt += "\n【能力边界】本机音乐的播放 / 暂停 / 切歌 / 打开播放器由客户端指令直接执行；用户让你放歌、切歌、暂停或打开播放器时，不要回复说自己无法控制播放器、不能发声或不能操作软件——这些动作由客户端落地，你只需确认指令已收到并回显当前播放状态。";
+        systemPrompt += "\n【可用本机指令】播放/暂停(TOGGLE)、暂停(PAUSE)、下一首(NEXT)、上一首(PREV)、打开播放器(OPEN_PLAYER)。用户意图落在这些范围内时，直接按指令处理，不要推脱。";
 
         // 明确的本机操作指令直接落地（受权限开关把关）；落地后用本地确认回复，不再打扰 AI
         String cmd = AiCommands.match(q);
@@ -498,7 +499,27 @@ public class AiActivity extends AppCompatActivity {
             if (!needPlayGate || AiPerms.on(this, AiPerms.PLAY)) {
                 boolean done = AiCommands.run(this, cmd);
                 if (done) {
-                    String reply = "已执行：" + AiCommands.label(cmd);
+                    String[] sn = MusicService.snapshot(this);
+                    String track = sn[0].isEmpty() ? "暂无正在播放的歌曲"
+                            : sn[0] + (sn[1].isEmpty() ? "" : " - " + sn[1]);
+                    String state = "1".equals(sn[2]) ? "播放中" : "已暂停";
+                    String reply;
+                    switch (cmd) {
+                        case AiCommands.NEXT:
+                            reply = "已切到下一首 · " + track + "（" + state + "）";
+                            break;
+                        case AiCommands.PREV:
+                            reply = "已回到上一首 · " + track + "（" + state + "）";
+                            break;
+                        case AiCommands.PAUSE:
+                            reply = "已暂停 · " + track;
+                            break;
+                        case AiCommands.OPEN_PLAYER:
+                            reply = "已打开播放器 · " + track + "（" + state + "）";
+                            break;
+                        default:
+                            reply = "已切换播放状态 · " + track + "（" + state + "）";
+                    }
                     addBubble("assistant", reply);
                     store.appendMessage("assistant", reply);
                     busy = false;

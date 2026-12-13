@@ -184,12 +184,18 @@ public class WallpaperUtil {
         }
         String contentType = resp.header("Content-Type", "");
         boolean urlIsImage = url.matches(".*\\.(jpg|jpeg|png|webp|heic|heif)(\\?.*)?$");
+        boolean urlIsGif = url.matches(".*\\.gif(\\?.*)?$");
         boolean urlIsVideo = url.matches(".*\\.(mp4|webm|mov|m3u8)(\\?.*)?$");
-        // 按真实类型落盘，避免把图片当视频存、或反过来导致黑屏/静态
+        // 类型判定：调用方给的 video 是强提示；内容类型 / 扩展名 / 文件头逐级校正，
+        // 避免把动态 mp4 存成静态图，也避免把动图 gif 存成 jpg 导致不播放
         boolean isImage = contentType != null && contentType.startsWith("image/");
-        if (!isImage && urlIsImage) isImage = true;
+        if (urlIsImage) isImage = true;
+        if (urlIsGif) isImage = true;
         if (urlIsVideo) isImage = false;
-        File out = new File(dir, isImage ? "wallpaper.img" : "wallpaper.mp4");
+        if (video) isImage = false;
+        String ext = urlIsGif || (contentType != null && contentType.contains("gif")) ? "gif"
+                : (isImage ? "img" : "mp4");
+        File out = new File(dir, "wallpaper." + ext);
 
         InputStream is = body.byteStream();
         OutputStream os = new FileOutputStream(out);
@@ -211,23 +217,29 @@ public class WallpaperUtil {
             if (out.exists()) out.delete();
             throw new Exception("下载内容为空");
         }
-        // 内容头仍像图片时校正类型
-        if (!isImage && total > 12) {
+        // 文件头校正：只有确认是 JPEG/PNG/GIF 才把视频档降成图片，否则保留动态
+        boolean headIsImage = false;
+        boolean headIsGif = false;
+        if (total > 12) {
             try {
                 java.io.FileInputStream fis = new java.io.FileInputStream(out);
                 byte[] h = new byte[12];
                 int n = fis.read(h);
                 fis.close();
-                if (n >= 3 && (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8) isImage = true; // JPEG
-                else if (n >= 8 && h[0] == 'P' && h[1] == 'N' && h[2] == 'G') isImage = true;  // PNG
+                if (n >= 3 && (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8) headIsImage = true; // JPEG
+                else if (n >= 8 && h[0] == 'P' && h[1] == 'N' && h[2] == 'G') headIsImage = true;  // PNG
+                else if (n >= 6 && h[0] == 'G' && h[1] == 'I' && h[2] == 'F') { headIsImage = true; headIsGif = true; } // GIF
             } catch (Exception ignored) {
             }
         }
-        if (isImage && !out.getName().endsWith(".img")) {
-            File img = new File(dir, "wallpaper.img");
-            if (out.renameTo(img)) out = img;
+        if (headIsImage) {
+            String fixedName = headIsGif ? "wallpaper.gif" : "wallpaper.img";
+            File fixed = new File(dir, fixedName);
+            if (!out.getName().equals(fixedName) && out.renameTo(fixed)) out = fixed;
+            setWallpaper(c, "image", out.getAbsolutePath());
+        } else {
+            setWallpaper(c, "video", out.getAbsolutePath());
         }
-        setWallpaper(c, isImage ? "image" : "video", out.getAbsolutePath());
         return out.getAbsolutePath();
     }
 

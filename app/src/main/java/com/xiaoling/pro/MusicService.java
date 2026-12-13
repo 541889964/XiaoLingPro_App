@@ -8,7 +8,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -405,8 +407,27 @@ public class MusicService extends Service {
         }
     }
 
-    private void saveLast() {
-        try {
+    /** 读取最近一次播放快照：[歌名, 歌手, 是否播放中]，供 AI 指令回显状态 */
+    public static String[] snapshot(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("play_last", MODE_PRIVATE);
+        String queue = sp.getString("queue", "");
+        int idx = sp.getInt("index", 0);
+        boolean playing = sp.getBoolean("playing", false);
+        String name = "", singer = "";
+        if (!queue.isEmpty()) {
+            String[] lines = queue.split("\n");
+            if (idx >= 0 && idx < lines.length) {
+                String[] f = lines[idx].split("\u0001");
+                if (f.length >= 2) {
+                    name = f[1];
+                    if (f.length >= 3) singer = f[2];
+                }
+            }
+        }
+        return new String[]{name, singer, playing ? "1" : "0"};
+    }
+
+    private void saveLast() {        try {
             StringBuilder sb = new StringBuilder();
             for (String[] q : queue) {
                 sb.append(q[0]).append('\u0001').append(q[1]).append('\u0001')

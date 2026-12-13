@@ -1787,28 +1787,52 @@ public class MainActivity extends AppCompatActivity {
     /** 图集：一次存全部，或者只存第一张 */
     private void showImageSheet(final DouyinParser.Result r) {
         if (r == null || (r.images.isEmpty() && r.gifs.isEmpty())) return;
-        int total = r.images.size() + r.gifs.size();
-        Sheet.show(this, "图集 " + total + " 张", new String[]{"download", "image", "link"},
-                new String[]{"全部保存到相册", "只保存第一张", "复制第一张直链"}, index -> {
-                    if (index == 0) {
-                        toast("开始保存 " + total + " 张（动图按 .gif 原样保存）");
-                        int no = 1;
-                        for (String u : r.images) {
-                            final int fno = no++;
-                            downloadImg(r.title, u, fno, false);
-                        }
-                        for (String u : r.gifs) {
-                            final int fno = no++;
-                            downloadImg(r.title, u, fno, true);
-                        }
-                    } else if (index == 1) {
-                        String first = r.images.isEmpty() ? r.gifs.get(0) : r.images.get(0);
-                        downloadImg(r.title, first, 1, DouyinParser.isGif(first));
-                    } else if (index == 2) {
-                        String first = r.images.isEmpty() ? r.gifs.get(0) : r.images.get(0);
-                        copyText(first);
+        final List<String> items = new ArrayList<>();
+        final List<Boolean> flags = new ArrayList<>();
+        for (String u : r.images) { items.add(u); flags.add(false); }
+        for (String u : r.gifs) { items.add(u); flags.add(true); }
+        final int total = items.size();
+
+        Sheet.show(this, "图集 " + total + " 张", new String[]{"album", "download", "link"},
+                new String[]{"逐张预览 / 保存", "全部保存到相册", "复制第一张直链"}, index -> {
+            if (index == 0) {
+                new ImagePreviewDialog(this, items, flags, new ImagePreviewDialog.Saver() {
+                    @Override
+                    public void saveOne(int i, String url, boolean gif) {
+                        downloadImg(r.title, url, i + 1, gif);
                     }
-                });
+
+                    @Override
+                    public void saveAll() {
+                        int no = 1;
+                        for (int k = 0; k < items.size(); k++) {
+                            downloadImg(r.title, items.get(k), no++, flags.get(k));
+                        }
+                    }
+
+                    @Override
+                    public void applyBackground(String url, boolean gif) {
+                        setRemoteWallpaper(url, false);
+                    }
+
+                    @Override
+                    public void saveSelected(List<Integer> ids) {
+                        int no = 1;
+                        for (int i : ids) {
+                            downloadImg(r.title, items.get(i), no++, flags.get(i));
+                        }
+                    }
+                }).show();
+            } else if (index == 1) {
+                toast("开始保存 " + total + " 张（动图按 .gif 原样保存）");
+                int no = 1;
+                for (int k = 0; k < items.size(); k++) {
+                    downloadImg(r.title, items.get(k), no++, flags.get(k));
+                }
+            } else if (index == 2) {
+                copyText(items.get(0));
+            }
+        });
     }
 
     /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面。下载前先校验直链可用 */
@@ -1888,34 +1912,48 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    /** 解析结果一键设为背景壁纸：图集取第一张设静态，视频设动态 */
-    private void setResultWallpaper() {
-        if (parseResult == null) {
-            toast("先解析一条内容");
-            return;
-        }
-        final boolean image = parseResult.isImageSet();
-        final String url = image ? parseResult.images.get(0) : parseUrl;
-        if (url == null || url.isEmpty()) {
-            toast("还没有可设壁纸的内容");
-            return;
-        }
-        toast("正在下载并设置壁纸…");
+    /** 远程直链设为背景：先探活，再下载到私有目录并即时刷新 */
+    private void setRemoteWallpaper(final String url, final boolean video) {
+        if (url == null || url.isEmpty()) { toast("链接无效"); return; }
+        toast("正在设置背景…");
         new Thread(() -> {
             try {
                 if (!DouyinParser.reachable(url, 8000)) {
                     throw new Exception("链接已失效，重新解析一次试试");
                 }
-                WallpaperUtil.importRemote(this, url, !image);
+                WallpaperUtil.importRemote(this, url, video);
                 ui.post(() -> {
                     applyWallpaper(true);
-                    String[] cur = Backdrop.current(this);
-                    toast("已设为" + ("video".equals(cur[0]) ? "动态" : "静态") + "背景");
+                    toast("已设为背景");
                 });
             } catch (Exception e) {
                 ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
             }
         }).start();
+    }
+
+    /** 解析结果一键设为背景壁纸：有动态视频优先设动态，否则取图集 / 动图 */
+    private void setResultWallpaper() {
+        if (parseResult == null) {
+            toast("先解析一条内容");
+            return;
+        }
+        final boolean video = !parseResult.videos.isEmpty();
+        final String url;
+        if (video) {
+            url = parseResult.videos.get(0).url;
+        } else if (!parseResult.images.isEmpty()) {
+            url = parseResult.images.get(0);
+        } else if (!parseResult.gifs.isEmpty()) {
+            url = parseResult.gifs.get(0);
+        } else {
+            url = parseUrl;
+        }
+        if (url == null || url.isEmpty()) {
+            toast("还没有可设壁纸的内容");
+            return;
+        }
+        setRemoteWallpaper(url, video);
     }
 
     /** 下载任务面板：进度、失败原因、清空已完成 */

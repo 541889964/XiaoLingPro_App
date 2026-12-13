@@ -29,11 +29,12 @@ public final class AiCommands {
     public static String match(String text) {
         if (text == null) return null;
         String t = text.toLowerCase(Locale.ROOT);
-        if (has(t, "暂停", "停下", "停一下")) return PAUSE;
-        if (has(t, "继续播放", "开始播放", "放歌", "播放", "来一首", "放一首", "唱歌", "听听")) return TOGGLE;
-        if (has(t, "下一首", "切下一首", "换一首", "跳过这首", "再来一首")) return NEXT;
-        if (has(t, "上一首", "回到上一首", "刚才那首")) return PREV;
-        if (has(t, "打开播放器", "播放界面", "去播放器")) return OPEN_PLAYER;
+        if (has(t, "暂停", "停下", "停一下", "别放了", "静音一下")) return PAUSE;
+        if (has(t, "继续播放", "开始播放", "放歌", "播放", "来一首", "放一首", "唱歌",
+                "听听", "放点音乐", "来点音乐", "播一首", "帮我播", "放首歌")) return TOGGLE;
+        if (has(t, "下一首", "切下一首", "换一首", "跳过这首", "再来一首", "切歌")) return NEXT;
+        if (has(t, "上一首", "回到上一首", "刚才那首", "上一首")) return PREV;
+        if (has(t, "打开播放器", "播放界面", "去播放器", "打开播放页", "播放器页面")) return OPEN_PLAYER;
         return null;
     }
 

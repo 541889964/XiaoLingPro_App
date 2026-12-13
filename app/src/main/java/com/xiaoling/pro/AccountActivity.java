@@ -2,6 +2,8 @@ package com.xiaoling.pro;
 
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -24,6 +26,7 @@ public class AccountActivity extends AppCompatActivity {
     private BackdropVideo backdrop;
     private LocalAccount account;
     private LinearLayout body;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +164,53 @@ public class AccountActivity extends AppCompatActivity {
         chips.setPadding(0, 0, 0, Icons.dp(this, 8));
         for (String m : markers) chips.addView(markerChip(m));
         body.addView(chips);
+
+        // 本机数据备份：收藏 / 历史 / 解析记录 / AI 记忆等打包到下载目录
+        TextView bTitle = new TextView(this);
+        bTitle.setText("本机数据备份");
+        bTitle.setTextSize(12);
+        bTitle.setTextColor(0x99F0D6C6);
+        bTitle.setPadding(Icons.dp(this, 4), Icons.dp(this, 16), 0, Icons.dp(this, 8));
+        body.addView(bTitle);
+
+        TextView bSummary = new TextView(this);
+        bSummary.setText(BackupUtil.summary(this));
+        bSummary.setTextSize(11);
+        bSummary.setTextColor(0x8CF7F0EB);
+        bSummary.setPadding(Icons.dp(this, 4), 0, 0, Icons.dp(this, 10));
+        body.addView(bSummary);
+
+        LinearLayout bBtns = new LinearLayout(this);
+        bBtns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnExport = button("导出备份", true);
+        TextView btnRestore = button("恢复备份", false);
+        btnExport.setOnClickListener(v -> new Thread(() -> {
+            try {
+                String f = BackupUtil.export(this);
+                ui.post(() -> toast("已导出：下载/XiaoLingPro/" + f));
+            } catch (Exception e) {
+                ui.post(() -> toast("导出失败：" + e.getMessage()));
+            }
+        }).start());
+        btnRestore.setOnClickListener(v -> {
+            String name = BackupUtil.latestBackupName(this);
+            if (name.isEmpty()) { toast("下载目录里还没有备份文件"); return; }
+            new Thread(() -> {
+                try {
+                    java.io.File dir = new java.io.File(
+                            android.os.Environment.getExternalStoragePublicDirectory(
+                                    android.os.Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
+                    java.io.File f = new java.io.File(dir, name);
+                    int n = BackupUtil.restore(this, android.net.Uri.fromFile(f));
+                    ui.post(() -> { toast("已恢复 " + n + " 项，部分设置重启后生效"); render(); });
+                } catch (Exception e) {
+                    ui.post(() -> toast("恢复失败：" + e.getMessage()));
+                }
+            }).start();
+        });
+        bBtns.addView(btnExport, weightLp(1, Icons.dp(this, 12)));
+        bBtns.addView(btnRestore, weightLp(0, 0));
+        body.addView(bBtns);
 
         TextView btnLogout = button("退出登录", false);
         btnLogout.setOnClickListener(v -> {
