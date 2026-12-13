@@ -71,7 +71,7 @@ public class MainActivity extends AppCompatActivity {
 
     private EditText etLink;
     private TextView tvParseInfo;
-    private ImageView btnParsePlay, btnParseDl;
+    private ImageView btnParsePlay, btnParseDl, btnParseWall;
 
     private boolean playing = false;
     private String barRid = "";
@@ -455,6 +455,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (t == TAB_DOU) {
             buildDouyin();
+            fillFromClipboard();
             return;
         }
         if (t == TAB_ME) return;
@@ -801,6 +802,15 @@ public class MainActivity extends AppCompatActivity {
         parseRow.addView(btnParseDl, new LinearLayout.LayoutParams(
                 Icons.dp(this, 40), Icons.dp(this, 40)));
 
+        btnParseWall = new ImageView(this);
+        Icons.set(btnParseWall, "album", Icons.TEXT);
+        btnParseWall.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
+                Icons.dp(this, 10), Icons.dp(this, 10));
+        btnParseWall.setVisibility(View.GONE);
+        btnParseWall.setOnClickListener(v -> setResultWallpaper());
+        parseRow.addView(btnParseWall, new LinearLayout.LayoutParams(
+                Icons.dp(this, 40), Icons.dp(this, 40)));
+
         card.addView(parseRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1120,11 +1130,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickWallpaper() {
-        Sheet.show(this, "背景", new String[]{"camera", "video", "back"},
-                new String[]{"从相册选图片", "从相册选视频（动态）", "恢复默认背景"},
+        Sheet.show(this, "背景", new String[]{"camera", "video", "grid", "back"},
+                new String[]{"从相册选图片", "从相册选视频（动态）", "推荐壁纸（云端更新）", "恢复默认背景"},
                 index -> {
                     if (index == 0) pickWallImage.launch(false);
                     else if (index == 1) pickWallVideo.launch(true);
+                    else if (index == 2) showRecommendWallpaper();
                     else {
                         WallpaperUtil.setWallpaper(this, "none", "");
                         applyWallpaper();
@@ -1133,7 +1144,55 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
+    /** 云端推荐壁纸列表；点选直接下载并设为背景 */
+    private void showRecommendWallpaper() {
+        final List<RemoteConfig.Wallpaper> ws = RemoteConfig.wallpapers();
+        if (ws.isEmpty()) {
+            toast("暂无推荐壁纸，稍后随云端更新");
+            return;
+        }
+        String[] labels = new String[ws.size()];
+        String[] icons = new String[ws.size()];
+        for (int i = 0; i < ws.size(); i++) {
+            labels[i] = ws.get(i).title;
+            icons[i] = ws.get(i).type.equals("video") ? "video" : "album";
+        }
+        Sheet.show(this, "推荐壁纸", icons, labels, index -> {
+            if (index < 0 || index >= ws.size()) return;
+            final RemoteConfig.Wallpaper w = ws.get(index);
+            final boolean video = w.type.equals("video");
+            toast("正在设置「" + w.title + "」…");
+            new Thread(() -> {
+                try {
+                    WallpaperUtil.importRemote(this, w.url, video);
+                    ui.post(() -> {
+                        applyWallpaper();
+                        toast("已设为" + (video ? "动态" : "静态") + "背景");
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
+                }
+            }).start();
+        });
+    }
+
     // ==================== 抖音 ====================
+    /** 进解析页时自动读剪贴板，整段分享文案里只把短链填进输入框 */
+    private void fillFromClipboard() {
+        if (etLink == null) return;
+        if (!etLink.getText().toString().trim().isEmpty()) return;
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            CharSequence t = cm.getPrimaryClip().getItemAt(0).getText();
+            if (t == null) return;
+            String link = DouyinParser.firstLink(t.toString());
+            if (!link.isEmpty()) etLink.setText(link);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void doParse() {
         final String raw = etLink == null ? "" : etLink.getText().toString().trim();
         if (raw.isEmpty()) {
@@ -1145,6 +1204,7 @@ public class MainActivity extends AppCompatActivity {
         parseUrl = "";
         btnParsePlay.setVisibility(View.GONE);
         btnParseDl.setVisibility(View.GONE);
+        btnParseWall.setVisibility(View.GONE);
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
@@ -1184,6 +1244,7 @@ public class MainActivity extends AppCompatActivity {
         parseUrl = r.best();
         tvParseInfo.setText(summaryOf(r));
         btnParseDl.setVisibility(View.VISIBLE);
+        btnParseWall.setVisibility(View.VISIBLE);
         if (r.isImageSet()) {
             btnParsePlay.setVisibility(View.GONE);
             showImageSheet(r);
@@ -1306,6 +1367,32 @@ public class MainActivity extends AppCompatActivity {
                         ui.post(() -> toast("下载失败：" + msg));
                     }
                 });
+    }
+
+    /** 解析结果一键设为背景壁纸：图集取第一张设静态，视频设动态 */
+    private void setResultWallpaper() {
+        if (parseResult == null) {
+            toast("先解析一条内容");
+            return;
+        }
+        final boolean image = parseResult.isImageSet();
+        final String url = image ? parseResult.images.get(0) : parseUrl;
+        if (url == null || url.isEmpty()) {
+            toast("还没有可设壁纸的内容");
+            return;
+        }
+        toast("正在下载并设置壁纸…");
+        new Thread(() -> {
+            try {
+                WallpaperUtil.importRemote(this, url, !image);
+                ui.post(() -> {
+                    applyWallpaper();
+                    toast(image ? "已设为静态背景" : "已设为动态背景");
+                });
+            } catch (Exception e) {
+                ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
+            }
+        }).start();
     }
 
     /** 下载任务面板：进度、失败原因、清空已完成 */
@@ -1570,7 +1657,10 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         bindAvatar();
         if (tab == TAB_ME) buildMe();
-        if (tab == TAB_DOU) buildDouyin();
+        if (tab == TAB_DOU) {
+            buildDouyin();
+            fillFromClipboard();
+        }
     }
 
     @Override

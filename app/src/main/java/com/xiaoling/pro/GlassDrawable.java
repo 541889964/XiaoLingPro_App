@@ -31,6 +31,22 @@ public class GlassDrawable extends Drawable {
     /** 底片对应的屏幕尺寸 */
     public static int[] SCREEN = new int[]{0, 0};
 
+    /** 玻璃可调参数（由设置写入，全局生效） */
+    public static int alphaLevel = 1;   // 0 清淡 / 1 标准 / 2 浓重
+    public static float radiusScale = 1f; // 圆角倍率
+
+    private static final float[] ALPHA_FACTOR = {0.72f, 1f, 1.12f};
+
+    public static void load(android.content.Context c) {
+        try {
+            android.content.SharedPreferences sp =
+                    c.getSharedPreferences("glass_prefs", android.content.Context.MODE_PRIVATE);
+            alphaLevel = Math.max(0, Math.min(2, sp.getInt("alpha", 1)));
+            radiusScale = Math.max(0.6f, Math.min(1.5f, sp.getFloat("radius", 1f)));
+        } catch (Exception ignored) {
+        }
+    }
+
     private final WeakReference<View> host;
     private final float radius;
 
@@ -61,7 +77,6 @@ public class GlassDrawable extends Drawable {
                 0, 0, 1.02f, 0, 2,
                 0, 0, 0, 1, 0}));
         backdropPaint.setColorFilter(new ColorMatrixColorFilter(cm));
-        backdropPaint.setAlpha(238);
         if (NOISE == null) NOISE = makeNoise();
     }
 
@@ -70,9 +85,10 @@ public class GlassDrawable extends Drawable {
         Rect b = getBounds();
         if (b.width() <= 0 || b.height() <= 0) return;
         rect.set(b);
+        float r = radius * radiusScale;
 
         clip.reset();
-        clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+        clip.addRoundRect(rect, r, r, Path.Direction.CW);
 
         int save = c.save();
         c.clipPath(clip);
@@ -138,7 +154,7 @@ public class GlassDrawable extends Drawable {
         edge.setStrokeWidth(1.3f);
         edge.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
                 0xA6FFFFFF, 0x24FFFFFF, Shader.TileMode.CLAMP));
-        c.drawRoundRect(rect, radius, radius, edge);
+        c.drawRoundRect(rect, r, r, edge);
 
         // 内高光：贴边再画一圈更细的白线，玻璃边缘会更“脆”
         inner.setStyle(Paint.Style.STROKE);
@@ -146,13 +162,13 @@ public class GlassDrawable extends Drawable {
         innerRect.set(b.left + 1.2f, b.top + 1.2f, b.right - 1.2f, b.bottom - 1.2f);
         inner.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
                 0x59FFFFFF, 0x0DFFFFFF, Shader.TileMode.CLAMP));
-        c.drawRoundRect(innerRect, Math.max(0, radius - 1.2f), Math.max(0, radius - 1.2f), inner);
+        c.drawRoundRect(innerRect, Math.max(0, r - 1.2f), Math.max(0, r - 1.2f), inner);
 
         // 顶边一道亮弧（光源在上方）
         inner.setShader(new LinearGradient(b.left, b.top, b.left, b.top + b.height() * 0.35f,
                 0x99FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-        c.drawLine(b.left + radius * 0.75f, b.top + 1.1f,
-                b.right - radius * 0.75f, b.top + 1.1f, inner);
+        c.drawLine(b.left + r * 0.75f, b.top + 1.1f,
+                b.right - r * 0.75f, b.top + 1.1f, inner);
     }
 
     /** 从整屏模糊底片里，按控件在屏幕上的位置取样，并轻微放大模拟折射 */
@@ -165,6 +181,7 @@ public class GlassDrawable extends Drawable {
         v.getLocationOnScreen(loc);
         float sx = (float) BACKDROP.getWidth() / SCREEN[0];
         float sy = (float) BACKDROP.getHeight() / SCREEN[1];
+        backdropPaint.setAlpha((int) (238 * ALPHA_FACTOR[alphaLevel]));
 
         // 折射：以控件中心为原点放大 1.06 倍
         float cx = b.centerX();

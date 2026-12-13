@@ -10,6 +10,11 @@ import android.widget.ImageView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /**
  * 背景壁纸。选完直接把文件复制进应用私有目录，退出、杀进程、重启都不会丢。
@@ -96,5 +101,53 @@ public class WallpaperUtil {
 
     public void release() {
         if (bgPlayer != null) bgPlayer.release();
+    }
+
+    private static final OkHttpClient BG_CLIENT = new OkHttpClient();
+
+    /**
+     * 把远端图/视频下载到私有目录并设为壁纸。返回保存路径，失败抛异常。
+     * 用于解析结果一键设壁纸、云端推荐壁纸。
+     */
+    public static String importRemote(Context c, String url, boolean video) throws Exception {
+        if (url == null || url.isEmpty()) throw new Exception("地址为空");
+        File dir = new File(c.getFilesDir(), "bg");
+        if (!dir.exists() && !dir.mkdirs()) throw new Exception("建目录失败");
+        File out = new File(dir, video ? "wallpaper.mp4" : "wallpaper.img");
+
+        Request req = new Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+                .header("Referer", "https://www.douyin.com/")
+                .build();
+        Response resp = BG_CLIENT.newCall(req).execute();
+        if (!resp.isSuccessful()) {
+            resp.close();
+            throw new Exception("服务器返回 " + resp.code());
+        }
+        ResponseBody body = resp.body();
+        if (body == null) {
+            resp.close();
+            throw new Exception("响应为空");
+        }
+        InputStream is = body.byteStream();
+        OutputStream os = new FileOutputStream(out);
+        byte[] buf = new byte[256 * 1024];
+        int len;
+        long total = 0;
+        try {
+            while ((len = is.read(buf)) != -1) {
+                os.write(buf, 0, len);
+                total += len;
+            }
+            os.flush();
+        } finally {
+            try { os.close(); } catch (Exception ignored) {}
+            try { is.close(); } catch (Exception ignored) {}
+            resp.close();
+        }
+        if (total <= 0) throw new Exception("下载内容为空");
+        setWallpaper(c, video ? "video" : "image", out.getAbsolutePath());
+        return out.getAbsolutePath();
     }
 }

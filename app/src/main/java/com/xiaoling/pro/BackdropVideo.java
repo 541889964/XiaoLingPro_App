@@ -57,6 +57,8 @@ public final class BackdropVideo {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         content.addView(view, 0, lp);
+        // 全局动态壁纸按铺满裁切，不要留边缩小
+        view.setContain(false);
         view.setVideo(WallpaperUtil.toUri(path));
     }
 

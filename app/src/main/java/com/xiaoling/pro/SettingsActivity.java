@@ -87,6 +87,37 @@ public class SettingsActivity extends AppCompatActivity {
                     Toast.makeText(this, "返回首页生效", Toast.LENGTH_SHORT).show();
                 }));
 
+        // ---- 液态玻璃：浓淡 / 圆角 ----
+        final TextView btnGlassAlpha = findViewById(R.id.btnGlassAlpha);
+        final String[] gAlphaLabels = {"清淡", "标准", "浓重"};
+        int gAlpha = getSharedPreferences("glass_prefs", MODE_PRIVATE).getInt("alpha", 1);
+        btnGlassAlpha.setText("液态玻璃浓淡 · " + gAlphaLabels[Math.max(0, Math.min(2, gAlpha))]);
+        btnGlassAlpha.setOnClickListener(v -> Sheet.show(this, "玻璃浓淡",
+                new String[]{"layers", "layers", "layers"}, gAlphaLabels,
+                which -> {
+                    getSharedPreferences("glass_prefs", MODE_PRIVATE).edit()
+                            .putInt("alpha", which).apply();
+                    GlassDrawable.load(this);
+                    btnGlassAlpha.setText("液态玻璃浓淡 · " + gAlphaLabels[which]);
+                    Toast.makeText(this, "已应用", Toast.LENGTH_SHORT).show();
+                }));
+
+        final TextView btnGlassRadius = findViewById(R.id.btnGlassRadius);
+        final String[] gRadLabels = {"小圆角", "标准", "大圆角"};
+        final float[] gRadValues = {0.7f, 1f, 1.3f};
+        float gRad = getSharedPreferences("glass_prefs", MODE_PRIVATE).getFloat("radius", 1f);
+        int gRadIdx = Math.abs(gRad - 0.7f) < 0.01f ? 0 : (Math.abs(gRad - 1.3f) < 0.01f ? 2 : 1);
+        btnGlassRadius.setText("液态玻璃圆角 · " + gRadLabels[gRadIdx]);
+        btnGlassRadius.setOnClickListener(v -> Sheet.show(this, "玻璃圆角",
+                new String[]{"grid", "grid", "grid"}, gRadLabels,
+                which -> {
+                    getSharedPreferences("glass_prefs", MODE_PRIVATE).edit()
+                            .putFloat("radius", gRadValues[which]).apply();
+                    GlassDrawable.load(this);
+                    btnGlassRadius.setText("液态玻璃圆角 · " + gRadLabels[which]);
+                    Toast.makeText(this, "已应用", Toast.LENGTH_SHORT).show();
+                }));
+
         final TextView btnNotify = findViewById(R.id.btnNotify);
         boolean notifyOn = true;
         try {
@@ -171,6 +202,8 @@ public class SettingsActivity extends AppCompatActivity {
             btnUpdate.postDelayed(() -> btnUpdate.setText("检查更新 · 当前 v"
                     + BuildConfig.VERSION_NAME), 2600);
         });
+
+        findViewById(R.id.btnChangelog).setOnClickListener(v -> UpdateChecker.showChangelog(this));
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();

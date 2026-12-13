@@ -31,6 +31,7 @@ public class XLApp extends Application {
         super.onCreate();
         MusicMeta.init(this);
         RemoteConfig.init(this);
+        GlassDrawable.load(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle b) {

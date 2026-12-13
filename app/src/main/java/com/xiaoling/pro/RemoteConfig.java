@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/11.7");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/11.8");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -150,5 +150,38 @@ public final class RemoteConfig {
             }
         }
         return fallback;
+    }
+
+    /** 推荐壁纸：云端下发，可后台更新；type = image / video */
+    public static class Wallpaper {
+        public final String type;
+        public final String url;
+        public final String title;
+
+        Wallpaper(String type, String url, String title) {
+            this.type = type;
+            this.url = url;
+            this.title = title;
+        }
+    }
+
+    public static List<Wallpaper> wallpapers() {
+        List<Wallpaper> out = new ArrayList<>();
+        JSONObject o = cached;
+        if (o != null) {
+            JSONArray arr = o.optJSONArray("wallpapers");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject w = arr.optJSONObject(i);
+                    if (w == null) continue;
+                    String url = w.optString("url", "");
+                    if (!url.startsWith("http")) continue;
+                    String type = w.optString("type", "image");
+                    if (!type.equals("video") && !type.equals("image")) type = "image";
+                    out.add(new Wallpaper(type, url, w.optString("title", "推荐壁纸")));
+                }
+            }
+        }
+        return out;
     }
 }

@@ -65,15 +65,39 @@ public class Backdrop {
                 View root = content.getChildAt(0);
                 root.setBackgroundColor(Color.TRANSPARENT);
             }
+            android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+            Bitmap cover = coverCrop(b, dm.widthPixels, dm.heightPixels);
             // 视频壁纸不要把首帧塞进窗口背景，否则视频没播起来时看到的就是一张静态帧
             if ("video".equals(current(a)[0])) {
                 a.getWindow().setBackgroundDrawable(
                         new android.graphics.drawable.ColorDrawable(0xFF0B0806));
             } else {
-                a.getWindow().setBackgroundDrawable(new BitmapDrawable(a.getResources(), b));
+                a.getWindow().setBackgroundDrawable(new BitmapDrawable(a.getResources(), cover));
             }
-            GlassDrawable.BACKDROP = BlurUtil.blur(b, 30);
+            GlassDrawable.BACKDROP = BlurUtil.blur(cover, 30);
         } catch (Exception ignored) {
+        }
+    }
+
+    /** 按屏幕尺寸居中裁切铺满，避免原图按像素贴上去显得缩小、留边 */
+    private static Bitmap coverCrop(Bitmap src, int sw, int sh) {
+        if (src == null || sw <= 0 || sh <= 0) return src;
+        int bw = src.getWidth();
+        int bh = src.getHeight();
+        if (bw <= 0 || bh <= 0) return src;
+        float scale = Math.max(sw / (float) bw, sh / (float) bh);
+        int dw = Math.round(bw * scale);
+        int dh = Math.round(bh * scale);
+        Bitmap scaled = Bitmap.createScaledBitmap(src, dw, dh, true);
+        if (scaled == null) return src;
+        int x = Math.max(0, (dw - sw) / 2);
+        int y = Math.max(0, (dh - sh) / 2);
+        int cw = Math.min(sw, dw);
+        int ch = Math.min(sh, dh);
+        try {
+            return Bitmap.createBitmap(scaled, x, y, cw, ch);
+        } catch (Exception ignored) {
+            return scaled;
         }
     }
 }

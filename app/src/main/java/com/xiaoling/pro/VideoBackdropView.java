@@ -110,13 +110,18 @@ public class VideoBackdropView extends FrameLayout {
     }
 
     /**
-     * 默认 contain：整段视频完整放进这块区域，比例不同时上下或左右留边，绝不裁掉画面。
-     * 之前用 Math.max 做 ZOOM 铺满，竖屏手机放的横屏视频会被切掉大半，就是「显示不全」的原因。
+     * contain：整段视频完整放进区域，比例不同时上下/左右留边；
+     * 铺满（cover）：取较大缩放比，裁掉两边，保证不缩小、不留边。
      */
     private void applyCrop() {
         int w = getWidth();
         int h = getHeight();
-        if (w <= 0 || h <= 0 || videoW <= 0 || videoH <= 0) return;
+        if (w <= 0 || h <= 0) return;
+        if (videoW <= 0 || videoH <= 0) {
+            // 尺寸还没回来：先不缩放，避免画面被压成一小块
+            texture.setTransform(new Matrix());
+            return;
+        }
         float scale = contain
                 ? Math.min(w / (float) videoW, h / (float) videoH)
                 : Math.max(w / (float) videoW, h / (float) videoH);

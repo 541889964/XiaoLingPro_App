@@ -46,6 +46,73 @@ public final class UpdateChecker {
 
     private static final long CHECK_GAP = 12L * 60 * 60 * 1000; // 12 小时
 
+    /** 本机当前版本更新摘要：远端 version.json 取不到时的兜底 */
+    private static final String CURRENT_NOTES =
+            "· 剪贴板自动识别抖音分享口令/链接，进解析页即填好\n"
+            + "· 解析出的视频、图集可一键设为背景壁纸\n"
+            + "· 修复静态/动态壁纸被缩小、留边，改为按屏幕铺满裁切\n"
+            + "· 新增云端推荐壁纸，可随官网配置后台更新\n"
+            + "· 液态玻璃浓淡、圆角可调\n"
+            + "· 适配 Android 16（API 36），安装包瘦身到约 54MB";
+
+    /** 设置页「本次更新了什么」：先弹本机摘要，再尝试用官网 notes 覆盖 */
+    public static void showChangelog(final Activity a) {
+        showInfo(a, "小灵 Pro " + BuildConfig.VERSION_NAME, CURRENT_NOTES);
+        new Thread(() -> {
+            String notes = null;
+            try {
+                JSONObject o = new JSONObject(get(VERSION_URL));
+                notes = o.optString("notes", "");
+            } catch (Exception ignored) {
+            }
+            final String n = notes;
+            if (n != null && !n.isEmpty()) {
+                a.runOnUiThread(() -> showInfo(a, "小灵 Pro " + BuildConfig.VERSION_NAME, n));
+            }
+        }, "changelog").start();
+    }
+
+    private static void showInfo(Activity a, String title, String body) {
+        if (a == null || a.isFinishing()) return;
+        final Dialog d = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        int pad = Icons.dp(a, 22);
+        FrameLayout wrap = new FrameLayout(a);
+        wrap.setPadding(pad, pad, pad, pad);
+        LinearLayout panel = new LinearLayout(a);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(Icons.dp(a, 20), Icons.dp(a, 18), Icons.dp(a, 20), Icons.dp(a, 14));
+        panel.setBackground(new GlassDrawable(panel, Icons.dp(a, 26)));
+        TextView t = new TextView(a);
+        t.setText(title);
+        t.setTextSize(17);
+        t.setTextColor(Icons.TEXT);
+        Icons.bold(t);
+        panel.addView(t, box());
+        TextView b = new TextView(a);
+        b.setText(body);
+        b.setTextSize(12.5f);
+        b.setTextColor(0xCFF7F0EB);
+        b.setLineSpacing(Icons.dp(a, 4), 1f);
+        LinearLayout.LayoutParams blp = box();
+        blp.topMargin = Icons.dp(a, 16);
+        panel.addView(b, blp);
+        TextView ok = pill(a, "知道了", Icons.CYAN, 0xFF20160F);
+        ok.setOnClickListener(v -> d.dismiss());
+        LinearLayout.LayoutParams rlp = box();
+        rlp.topMargin = Icons.dp(a, 20);
+        panel.addView(ok, rlp);
+        wrap.addView(panel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        d.setContentView(wrap);
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
     private UpdateChecker() {
     }
 
