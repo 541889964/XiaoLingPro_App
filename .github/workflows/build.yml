@@ -14,8 +14,7 @@ jobs:
     - uses: gradle/actions/setup-gradle@v3
       with:
         gradle-version: '8.11.1'
-    - name: Generate Keystore
-      run: keytool -genkey -v -keystore app/release.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias mykey -storepass 123456 -keypass 123456 -dname "CN=Android,O=Android,C=US"
+    # 固定签名：仓库内自带 app/release.jks，每次发版都用同一套证书，覆盖安装不丢数据
     - name: Build APK
       run: gradle assembleRelease
     - uses: softprops/action-gh-release@v2

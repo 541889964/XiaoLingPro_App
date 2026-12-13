@@ -23,6 +23,9 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.net.HttpURLConnection;
+import java.net.URL;
+
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -157,10 +160,11 @@ public final class UpdateChecker {
                     int code = o.optInt("code", 0);
                     String ver = o.optString("version", "");
                     String apk = o.optString("apk", "");
+                    String fallback = o.optString("fallback", "");
                     String notes = o.optString("notes", "");
                     long size = o.optLong("size", 0);
                     if (code > BuildConfig.VERSION_CODE && apk.length() > 0) {
-                        show(a, ver, apk, notes, size);
+                        show(a, ver, apk, fallback, notes, size);
                     } else if (!silent) {
                         toast(a, "已经是最新版本 " + BuildConfig.VERSION_NAME);
                     }
@@ -195,7 +199,7 @@ public final class UpdateChecker {
     // ---------------- 弹窗 ----------------
 
     private static void show(final Activity a, final String ver, final String apk,
-                             final String notes, final long size) {
+                             final String fallback, final String notes, final long size) {
         if (a == null || a.isFinishing()) return;
 
         final Dialog d = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
@@ -254,7 +258,7 @@ public final class UpdateChecker {
         TextView now = pill(a, "立即更新", Icons.CYAN, 0xFF20160F);
         now.setOnClickListener(v -> {
             d.dismiss();
-            download(a, apk, ver);
+            download(a, apk, fallback, ver);
         });
         btns.addView(now, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Icons.dp(a, 38)));
@@ -292,7 +296,8 @@ public final class UpdateChecker {
 
     // ---------------- 下载与安装 ----------------
 
-    private static void download(final Activity a, final String url, final String ver) {
+    private static void download(final Activity a, final String primary, final String fallback,
+                                 final String ver) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     && !a.getPackageManager().canRequestPackageInstalls()) {
@@ -310,6 +315,12 @@ public final class UpdateChecker {
             toast(a, "系统下载服务不可用");
             return;
         }
+        // 先探活两个源：主源不通就切备用 GitHub 线路，避免卡在慢节点上
+        final String url = pickMirror(primary, fallback);
+        if (url == null || url.isEmpty()) {
+            toast(a, "下载源暂不可用，去官网手动下载");
+            return;
+        }
         try {
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             r.setTitle("小灵 Pro " + ver);
@@ -324,6 +335,32 @@ public final class UpdateChecker {
             poll(a, dm, id, 0);
         } catch (Exception e) {
             toast(a, "下载没开始：" + e.getMessage());
+        }
+    }
+
+    /** 探活：返回第一个能连上的源；主源不通自动切备用源 */
+    private static String pickMirror(String primary, String fallback) {
+        if (reachable(primary)) return primary;
+        if (fallback != null && !fallback.isEmpty() && reachable(fallback)) return fallback;
+        return primary == null || primary.isEmpty() ? fallback : primary;
+    }
+
+    private static boolean reachable(String url) {
+        if (url == null || url.isEmpty()) return false;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            c.setRequestMethod("HEAD");
+            c.setInstanceFollowRedirects(true);
+            c.connect();
+            int code = c.getResponseCode();
+            return code > 0 && code < 500;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 
