@@ -44,9 +44,10 @@ public class AiActivity extends AppCompatActivity {
 
     private static final int REQ_VOICE = 10;
 
-    /** 模型下发的本机动作标记：@@PLAY@@歌名 / @@PAUSE@@ / @@TOGGLE@@ ... */
-    private static final java.util.regex.Pattern ACTION_PATTERN =
-            java.util.regex.Pattern.compile("@@(PLAY|PAUSE|TOGGLE|NEXT|PREV|OPEN)@@([^\\n]*)");
+    /** 模型下发的本机动作命令块：```music ... ``` */
+    private static final java.util.regex.Pattern MUSIC_BLOCK =
+            java.util.regex.Pattern.compile("```music\\s*(.*?)```", java.util.regex.Pattern.DOTALL);
+    private static final int MAX_AGENT_STEPS = 3;
 
     private AiStore store;
     private BackdropVideo backdrop;
@@ -493,14 +494,7 @@ public class AiActivity extends AppCompatActivity {
         if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
         String mem = AiMemory.digest(this);
         if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
-        systemPrompt += "\n【本机控制协议】你理解用户意图后，需要客户端执行本机动作时，在回复里单独给出一个动作标记；只是聊天或提问时只输出正常回复，不要带任何标记。可用标记：\n"
-                + "· 播放某首歌：`@@PLAY@@歌名`\n"
-                + "· 暂停：`@@PAUSE@@`\n"
-                + "· 继续 / 暂停切换：`@@TOGGLE@@`\n"
-                + "· 下一首：`@@NEXT@@`\n"
-                + "· 上一首：`@@PREV@@`\n"
-                + "· 打开播放器：`@@OPEN@@`\n"
-                + "动作由客户端落地，不要推脱说自己无法操作播放器；标记之外用中文正常回应用户。";
+        systemPrompt += modelProtocol();
 
         // 未配置 / 未解锁有效 token：不伪造本地指令回复，直接告知不可用
         if (AiToken.activeToken(this).isEmpty()) {
@@ -516,6 +510,24 @@ public class AiActivity extends AppCompatActivity {
         addBubble("assistant", "思考中…");
 
         boolean networking = AiPerms.on(this, AiPerms.WEB);
+        agentStep(history, convId, 0, placeholder, systemPrompt, networking);
+    }
+
+    /** 参考 AgentWork 终端协议：强制命令块格式 + 结果回填闭环 */
+    private String modelProtocol() {
+        return "\n【小灵 Pro 终端协议·最高优先级·绝对服从】"
+                + "\n1. 你可以直接操控本机音乐播放器，严禁推脱说自己无法操作播放器、不能发声或不能操作软件。"
+                + "\n2. 需要执行动作时，先写一句简短的进度或动作说明，再单独输出一个 ```music 命令块，一次只给一条命令："
+                + "\n```music\nplay 歌名\n```"
+                + "\n3. 可用命令：play <歌名> 搜索播放；pause 暂停；toggle 继续/暂停切换；next 下一首；prev 上一首；open 打开播放器；favorite 收藏当前歌曲。"
+                + "\n4. 闭环规则：命令执行结果会回填给你；若还需要继续动作，再给命令块；全部完成后输出 [END]，不要重复已完成的动作。"
+                + "\n5. 只是聊天或提问时，不要输出命令块，只给正常回复。"
+                + "\n6. 除命令块外，回复像日常说话，不要用 Markdown 符号。";
+    }
+
+    /** 一轮模型对话；若回复带命令块，执行后回填结果再走下一轮，直到无命令或达到步数上限 */
+    private void agentStep(final List<AiEngine.Msg> history, final String convId, final int step,
+                           final int placeholder, final String systemPrompt, final boolean networking) {
         AiEngine.chat(this, systemPrompt, history, convId, networking, new AiEngine.Callback() {
             @Override
             public void onStream(String delta) {
@@ -523,16 +535,27 @@ public class AiActivity extends AppCompatActivity {
 
             @Override
             public void onDone(String full, String conversationId) {
-                busy = false;
                 if (conversationId != null && !conversationId.isEmpty()) {
                     store.setConversationId(conversationId);
                 }
-                String visible = runModelAction(full);
-                store.appendMessage("assistant", visible);
+                history.add(new AiEngine.Msg("assistant", full));
+                store.appendMessage("assistant", full);
+
+                java.util.regex.Matcher m = MUSIC_BLOCK.matcher(full);
+                if (m.find() && step < MAX_AGENT_STEPS) {
+                    String result = executeMusicCommand(m.group(1).trim());
+                    history.add(new AiEngine.Msg("user", "结果：" + result));
+                    store.appendMessage("user", "结果：" + result);
+                    agentStep(history, conversationId, step + 1, placeholder, systemPrompt, networking);
+                    return;
+                }
+
+                String visible = cleanDisplay(full);
                 replaceBubble(placeholder, visible);
                 if (AiPerms.on(AiActivity.this, AiPerms.SPEAK) && tts != null && !visible.isEmpty()) {
                     tts.speak(visible, TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
                 }
+                busy = false;
                 renderChips();
             }
 
@@ -544,45 +567,56 @@ public class AiActivity extends AppCompatActivity {
         });
     }
 
-    /**
-     * 解析模型回复里的动作标记并执行；决策由模型做出，客户端只落地。
-     * 返回去掉标记后的展示文本。
-     */
-    private String runModelAction(String full) {
-        if (full == null || full.isEmpty()) return "";
-        java.util.regex.Matcher m = ACTION_PATTERN.matcher(full);
-        if (!m.find()) return full.trim();
+    /** 解析并执行 music 命令块，回填给模型的结果文本 */
+    private String executeMusicCommand(String cmdText) {
+        if (cmdText == null || cmdText.trim().isEmpty()) return "空命令";
+        String[] parts = cmdText.trim().split("\\s+", 2);
+        String act = parts[0].toLowerCase(Locale.ROOT);
+        String arg = parts.length > 1 ? parts[1].trim() : "";
 
-        String act = m.group(1);
-        String arg = m.group(2).trim();
-        String visible = (full.substring(0, m.start()) + " " + full.substring(m.end())).trim();
-
-        boolean playGate = !act.equals("OPEN");
+        boolean playGate = !act.equals("open");
         if (playGate && !AiPerms.on(this, AiPerms.PLAY)) {
-            return visible + "\n「控制音乐播放」权限还没打开，先到助手权限里开启。";
+            return "「控制音乐播放」权限未打开，未执行该动作。";
         }
 
         switch (act) {
-            case "OPEN":
-                AiCommands.run(this, AiCommands.OPEN_PLAYER);
-                break;
-            case "PLAY":
-                if (!arg.isEmpty()) playByModelTitle(arg);
-                break;
-            case "PAUSE":
+            case "play":
+                if (arg.isEmpty()) return "未提供歌名，未播放。";
+                playByModelTitle(arg);
+                return "已开始搜索播放《" + arg + "》";
+            case "pause":
                 AiCommands.run(this, AiCommands.PAUSE);
-                break;
-            case "TOGGLE":
+                return "已暂停。";
+            case "toggle":
                 AiCommands.run(this, AiCommands.TOGGLE);
-                break;
-            case "NEXT":
+                return "已切换播放/暂停。";
+            case "next":
                 AiCommands.run(this, AiCommands.NEXT);
-                break;
-            case "PREV":
+                return "已切到下一首。";
+            case "prev":
                 AiCommands.run(this, AiCommands.PREV);
-                break;
+                return "已回到上一首。";
+            case "open":
+                AiCommands.run(this, AiCommands.OPEN_PLAYER);
+                return "已打开播放器。";
+            case "favorite": {
+                String rid = MusicService.currentRid(this);
+                String[] sn = MusicService.snapshot(this);
+                if (rid.isEmpty()) return "当前没有正在播放的歌曲，无法收藏。";
+                boolean added = MusicStore.toggleFavorite(this, rid, sn[0], sn[1]);
+                return added ? "已收藏《" + sn[0] + "》。" : "已取消收藏《" + sn[0] + "》。";
+            }
+            default:
+                return "未知命令：" + act;
         }
-        return visible;
+    }
+
+    /** 去掉命令块与 [END] 标记，得到展示文本 */
+    private String cleanDisplay(String full) {
+        if (full == null) return "";
+        String t = MUSIC_BLOCK.matcher(full).replaceAll("").trim();
+        t = t.replaceAll("\\[END[^\\]]*\\]", "").trim();
+        return t.isEmpty() ? "（已执行）" : t;
     }
 
     /** 按模型给出的歌名后台搜索并播放：全程停留在对话页，分步回显 */

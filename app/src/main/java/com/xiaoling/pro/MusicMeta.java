@@ -1,8 +1,12 @@
 package com.xiaoling.pro;
 
+import android.content.ContentResolver;
 import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -41,9 +45,11 @@ public class MusicMeta {
     private static final Map<String, String> COVERS = new HashMap<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static File dir;
+    private static Context appCtx;
 
     public static void init(Context c) {
         if (dir == null && c != null) {
+            appCtx = c.getApplicationContext();
             dir = new File(c.getApplicationContext().getFilesDir(), "meta");
             if (!dir.exists()) dir.mkdirs();
         }
@@ -126,6 +132,7 @@ public class MusicMeta {
         }
         new Thread(() -> {
             Info info = readDisk(rid);
+            if (info == null && LocalMusic.isLocal(rid)) info = localSidecar(rid);
             if (info == null) {
                 info = new Info();
                 info.rid = rid;
@@ -206,6 +213,63 @@ public class MusicMeta {
             return info;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** 本地曲目：读取同目录同名 .lrc 侧car歌词（下载的歌词文件即可被识别） */
+    private static Info localSidecar(String rid) {
+        if (appCtx == null) return null;
+        try {
+            Uri uri = Uri.parse(LocalMusic.localUri(rid));
+            ContentResolver cr = appCtx.getContentResolver();
+            String path = "";
+            Cursor c = cr.query(uri, new String[]{MediaStore.Audio.Media.DATA}, null, null, null);
+            if (c != null) {
+                if (c.moveToFirst()) {
+                    int pi = c.getColumnIndex(MediaStore.Audio.Media.DATA);
+                    if (pi >= 0) path = c.getString(pi);
+                }
+                c.close();
+            }
+            if (path == null || path.isEmpty()) return null;
+            int dot = path.lastIndexOf('.');
+            String base = dot > 0 ? path.substring(0, dot) : path;
+            File lrc = new File(base + ".lrc");
+            if (!lrc.exists()) return null;
+
+            Info info = new Info();
+            info.rid = rid;
+            info.source = "本地歌词";
+            BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(lrc), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) parseLrc(line, info.lyric);
+            r.close();
+            return info.lyric.isEmpty() ? null : info;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void parseLrc(String line, List<String[]> out) {
+        try {
+            java.util.regex.Matcher tm = java.util.regex.Pattern
+                    .compile("\\[(\\d{1,2}):(\\d{1,2})(?:\\.(\\d{1,2}))?\\]")
+                    .matcher(line);
+            List<Long> times = new ArrayList<>();
+            int lastEnd = 0;
+            while (tm.find()) {
+                lastEnd = tm.end();
+                long min = Long.parseLong(tm.group(1));
+                long sec = Long.parseLong(tm.group(2));
+                long frac = tm.group(3) == null ? 0 : Long.parseLong(tm.group(3));
+                times.add(min * 60000 + sec * 1000 + frac * 100);
+            }
+            if (times.isEmpty()) return;
+            String text = line.substring(lastEnd).trim();
+            if (text.isEmpty() || text.startsWith("ti:") || text.startsWith("ar:")
+                    || text.startsWith("al:") || text.startsWith("by:")) return;
+            for (long ms : times) out.add(new String[]{String.valueOf(ms), text});
+        } catch (Exception ignored) {
         }
     }
 

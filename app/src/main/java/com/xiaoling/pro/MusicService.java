@@ -427,6 +427,18 @@ public class MusicService extends Service {
         return new String[]{name, singer, playing ? "1" : "0"};
     }
 
+    /** 当前曲目 rid（供 AI 收藏等动作）；无则返回空串 */
+    public static String currentRid(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("play_last", MODE_PRIVATE);
+        String queue = sp.getString("queue", "");
+        int idx = sp.getInt("index", 0);
+        if (queue.isEmpty()) return "";
+        String[] lines = queue.split("\n");
+        if (idx < 0 || idx >= lines.length) return "";
+        String[] f = lines[idx].split("\u0001");
+        return f.length >= 1 ? f[0] : "";
+    }
+
     private void saveLast() {        try {
             StringBuilder sb = new StringBuilder();
             for (String[] q : queue) {
