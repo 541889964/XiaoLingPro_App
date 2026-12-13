@@ -48,10 +48,10 @@ public final class UpdateChecker {
 
     /** 本机当前版本更新摘要：远端 version.json 取不到时的兜底 */
     private static final String CURRENT_NOTES =
-            "· 恢复 App 内动态壁纸循环播放，不再是静态首帧\n"
-            + "· 播放器改用官方 PlayerView（texture_view + zoom 封面裁切），缩放裁切由内部完成\n"
-            + "· 取景与系统锁屏一致，不手写变换矩阵、不二次缩放、不放大裁切\n"
-            + "· 静态/视频背景统一居中铺满，不拉伸变形、不留边";
+            "· 新增 AI 助手：多会话聊天、人设与记忆、联网搜索，token 官网托管并自动续期\n"
+            + "· 支持 root 下读取本机智谱 App token，自动检测智谱是否安装、root 是否可用\n"
+            + "· 视频解析页整套重做：剪贴板导入、批量解析、画质切换、封面/音频提取、收藏夹、历史搜索、线路健康度\n"
+            + "· 解析结果封面缩略图、多档清晰度、图集原图与无水印视频分开取用";
 
     private static Dialog active;
 

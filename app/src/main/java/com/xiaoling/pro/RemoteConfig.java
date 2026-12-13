@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/12.6");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.7");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -150,6 +150,55 @@ public final class RemoteConfig {
             }
         }
         return fallback;
+    }
+
+    // ==================== AI 助手（token 官网托管，定时更新避免失效） ====================
+
+    private static final String DEF_AI_API =
+            "https://chatglm.cn/chatglm/backend-api/assistant/stream";
+    private static final String DEF_AI_ASSISTANT = "65940acff94777010aa6b796";
+    private static final String DEF_AI_SECRET = "8a1317a7468aa3ad86e997d08f3f31cb";
+
+    private static JSONObject aiBlock() {
+        JSONObject o = cached;
+        return o == null ? null : o.optJSONObject("ai");
+    }
+
+    /** 官网托管的登录 token（定时更新）；空表示尚未配置 */
+    public static String aiToken() {
+        JSONObject a = aiBlock();
+        return a == null ? "" : a.optString("token", "");
+    }
+
+    public static String aiSecret() {
+        JSONObject a = aiBlock();
+        String v = a == null ? "" : a.optString("secret", "");
+        return v.isEmpty() ? DEF_AI_SECRET : v;
+    }
+
+    public static String aiAssistantId() {
+        JSONObject a = aiBlock();
+        String v = a == null ? "" : a.optString("assistant_id", "");
+        return v.isEmpty() ? DEF_AI_ASSISTANT : v;
+    }
+
+    public static String aiApi() {
+        JSONObject a = aiBlock();
+        String v = a == null ? "" : a.optString("api", "");
+        return v.isEmpty() ? DEF_AI_API : v;
+    }
+
+    /** token 到期时间戳（毫秒）；0 表示未配置过期判定 */
+    public static long aiExpire() {
+        JSONObject a = aiBlock();
+        return a == null ? 0 : a.optLong("expire", 0);
+    }
+
+    /** 401 / 过期时强制重新拉取官网配置（绕过去重闸） */
+    public static void refreshNow(Context ctx) {
+        if (ctx == null) return;
+        refreshing.set(false);
+        refresh(ctx.getApplicationContext());
     }
 
     /** 推荐壁纸：云端下发，可后台更新；type = image / video / douyin(分享链接，选中先解析) */

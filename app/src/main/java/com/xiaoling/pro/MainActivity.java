@@ -54,6 +54,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int TAB_FAV = 1;
     private static final int TAB_DOU = 2;
     private static final int TAB_ME = 3;
+    private static final int TAB_AI = 4;
 
     private int tab = TAB_HOME;
 
@@ -63,15 +64,21 @@ public class MainActivity extends AppCompatActivity {
 
     private EditText etSearch;
     private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
-    private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
+    private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe, tvNavAi;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
     private View emptyBox, loading, playerBar, meArea, douArea, listArea, chipScroll, avatarBox, searchBox, navBar;
-    private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
+    private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe, iconNavAi;
     private LinearLayout chipRow, meList, douList;
 
     private EditText etLink;
     private TextView tvParseInfo;
     private ImageView btnParsePlay, btnParseDl, btnParseWall;
+    private ImageView btnParseQuality, btnParseCover, btnParseAudio, btnParseFav;
+    private ImageView tvParseCover;
+    private TextView tvParseStatus;
+    private EditText etLinkFilter;
+    private LinearLayout favList;
+    private long parseStartMs;
 
     private boolean playing = false;
     private String barRid = "";
@@ -158,10 +165,12 @@ public class MainActivity extends AppCompatActivity {
         iconNavFav = findViewById(R.id.iconNavFav);
         iconNavDou = findViewById(R.id.iconNavDou);
         iconNavMe = findViewById(R.id.iconNavMe);
+        iconNavAi = findViewById(R.id.iconNavAi);
         tvNavHome = findViewById(R.id.tvNavHome);
         tvNavFav = findViewById(R.id.tvNavFav);
         tvNavDou = findViewById(R.id.tvNavDou);
         tvNavMe = findViewById(R.id.tvNavMe);
+        tvNavAi = findViewById(R.id.tvNavAi);
     }
 
     private void initStyle() {
@@ -190,6 +199,7 @@ public class MainActivity extends AppCompatActivity {
         Icons.set(iconNavFav, "heart", Icons.DIM);
         Icons.set(iconNavDou, "video", Icons.DIM);
         Icons.set(iconNavMe, "user", Icons.DIM);
+        Icons.set(iconNavAi, "spark", Icons.DIM);
 
         Icons.press(btnPlayMini);
         Icons.press(findViewById(R.id.btnNextMini));
@@ -415,6 +425,8 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
         findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));
         findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
+        findViewById(R.id.navAi).setOnClickListener(v ->
+                startActivity(new Intent(this, AiActivity.class)));
     }
 
     private void setTab(int t) {
@@ -731,11 +743,11 @@ public class MainActivity extends AppCompatActivity {
         toast("官网链接已复制");
     }
 
-    // ==================== 抖音解析（独立页） ====================
+    // ==================== 抖音解析（独立页 · 重做 UI） ====================
     private void buildDouyin() {
         if (douList.getChildCount() > 0) return;
 
-        douList.addView(sectionTitle("抖音解析", "video"));
+        douList.addView(sectionTitle("视频解析 · 无水印下载", "video"));
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -744,9 +756,10 @@ public class MainActivity extends AppCompatActivity {
         Glass.apply(card, 20);
 
         etLink = new EditText(this);
-        etLink.setHint("粘贴抖音分享链接或口令");
+        etLink.setHint("粘贴抖音分享链接 / 口令；多条逐行粘贴可批量解析");
         etLink.setTextSize(13);
-        etLink.setSingleLine(true);
+        etLink.setMinLines(2);
+        etLink.setMaxLines(4);
         etLink.setTextColor(Icons.TEXT);
         etLink.setHintTextColor(0x668FA9BC);
         etLink.setBackground(null);
@@ -760,61 +773,63 @@ public class MainActivity extends AppCompatActivity {
             return false;
         });
         card.addView(etLink, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 46)));
-
-        LinearLayout parseRow = new LinearLayout(this);
-        parseRow.setOrientation(LinearLayout.HORIZONTAL);
-        parseRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView btnParse = new TextView(this);
-        btnParse.setText("开始解析");
-        btnParse.setTextSize(13);
-        btnParse.setTextColor(0xFF051016);
-        btnParse.setGravity(Gravity.CENTER);
-        btnParse.setPadding(Icons.dp(this, 18), Icons.dp(this, 11),
-                Icons.dp(this, 18), Icons.dp(this, 11));
-        GradientDrawable btnBg = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFFFFB387, 0xFFFF9268});
-        btnBg.setCornerRadius(Icons.dp(this, 14));
-        btnParse.setBackground(btnBg);
-        btnParse.setOnClickListener(v -> doParse());
-        Icons.press(btnParse);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        parseRow.addView(btnParse, bp);
-
-        btnParsePlay = new ImageView(this);
-        Icons.set(btnParsePlay, "play", Icons.TEXT);
-        btnParsePlay.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
-                Icons.dp(this, 10), Icons.dp(this, 10));
-        btnParsePlay.setVisibility(View.GONE);
-        btnParsePlay.setOnClickListener(v -> openVideo());
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 40), Icons.dp(this, 40));
-        plp.leftMargin = Icons.dp(this, 8);
-        parseRow.addView(btnParsePlay, plp);
-
-        btnParseDl = new ImageView(this);
-        Icons.set(btnParseDl, "download", Icons.TEXT);
-        btnParseDl.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
-                Icons.dp(this, 10), Icons.dp(this, 10));
-        btnParseDl.setVisibility(View.GONE);
-        btnParseDl.setOnClickListener(v -> downloadVideo());
-        parseRow.addView(btnParseDl, new LinearLayout.LayoutParams(
-                Icons.dp(this, 40), Icons.dp(this, 40)));
-
-        btnParseWall = new ImageView(this);
-        Icons.set(btnParseWall, "album", Icons.TEXT);
-        btnParseWall.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
-                Icons.dp(this, 10), Icons.dp(this, 10));
-        btnParseWall.setVisibility(View.GONE);
-        btnParseWall.setOnClickListener(v -> setResultWallpaper());
-        parseRow.addView(btnParseWall, new LinearLayout.LayoutParams(
-                Icons.dp(this, 40), Icons.dp(this, 40)));
-
-        card.addView(parseRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout mainRow = new LinearLayout(this);
+        mainRow.setOrientation(LinearLayout.HORIZONTAL);
+        mainRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView btnPaste = textAction("粘贴口令", false);
+        btnPaste.setOnClickListener(v -> pasteFromClipboard());
+        mainRow.addView(btnPaste, new LinearLayout.LayoutParams(
+                Icons.dp(this, 86), Icons.dp(this, 42)));
+
+        TextView btnParse = textAction("开始解析", true);
+        btnParse.setOnClickListener(v -> doParse());
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, Icons.dp(this, 42), 1f);
+        bp.leftMargin = Icons.dp(this, 8);
+        mainRow.addView(btnParse, bp);
+
+        TextView btnBatch = textAction("批量", false);
+        btnBatch.setOnClickListener(v -> doBatch());
+        LinearLayout.LayoutParams bb = new LinearLayout.LayoutParams(
+                Icons.dp(this, 70), Icons.dp(this, 42));
+        bb.leftMargin = Icons.dp(this, 8);
+        mainRow.addView(btnBatch, bb);
+
+        card.addView(mainRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tvParseCover = new ImageView(this);
+        tvParseCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        tvParseCover.setVisibility(View.GONE);
+        GradientDrawable coverBg = new GradientDrawable();
+        coverBg.setCornerRadius(Icons.dp(this, 14));
+        coverBg.setColor(0x1AFFFFFF);
+        tvParseCover.setBackground(coverBg);
+        card.addView(tvParseCover, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 96)));
+
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        actRow.setGravity(Gravity.CENTER_VERTICAL);
+        actRow.setPadding(0, Icons.dp(this, 10), 0, 0);
+
+        btnParsePlay = iconAction("play", "播放", v -> openVideo());
+        btnParseDl = iconAction("download", "下载", v -> downloadVideo());
+        btnParseWall = iconAction("album", "壁纸", v -> setResultWallpaper());
+        btnParseQuality = iconAction("grid", "画质", v -> {
+            if (parseResult != null) showQualitySheet(parseResult);
+        });
+        btnParseCover = iconAction("camera", "封面", v -> saveCover());
+        btnParseAudio = iconAction("music", "音频", v -> saveAudio());
+        btnParseFav = iconAction("heart", "收藏", v -> favToggle());
+        for (ImageView iv : new ImageView[]{btnParsePlay, btnParseDl, btnParseWall,
+                btnParseQuality, btnParseCover, btnParseAudio, btnParseFav}) {
+            actRow.addView(iv, new LinearLayout.LayoutParams(
+                    Icons.dp(this, 44), Icons.dp(this, 44)));
+        }
+        card.addView(actRow);
 
         tvParseInfo = new TextView(this);
         tvParseInfo.setTextSize(11);
@@ -823,22 +838,112 @@ public class MainActivity extends AppCompatActivity {
         tvParseInfo.setLineSpacing(Icons.dp(this, 3), 1f);
         card.addView(tvParseInfo);
 
+        tvParseStatus = new TextView(this);
+        tvParseStatus.setTextSize(10);
+        tvParseStatus.setTextColor(0x7A9BB0C4);
+        tvParseStatus.setPadding(0, Icons.dp(this, 6), 0, 0);
+        card.addView(tvParseStatus);
+
         douList.addView(card, blockLp(8));
 
-        LinearLayout hint = new LinearLayout(this);
-        hint.setOrientation(LinearLayout.VERTICAL);
-        Glass.apply(hint, 18);
-        hint.setPadding(Icons.dp(this, 14), Icons.dp(this, 12),
-                Icons.dp(this, 14), Icons.dp(this, 12));
-        TextView hintText = new TextView(this);
-        hintText.setText("支持无水印视频与图集原图；多条线路同时竞速，先返回可用结果的胜出。已删除、私密、仅好友可见的内容解析不了，失败时可换个网络重试。");
-        hintText.setTextSize(11);
-        hintText.setTextColor(0x99F0D6C6);
-        hintText.setLineSpacing(Icons.dp(this, 3), 1f);
-        hint.addView(hintText);
-        douList.addView(hint, blockLp(8));
+        douList.addView(sectionTitle("解析工具箱", "layers"));
+        LinearLayout toolCard = new LinearLayout(this);
+        toolCard.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(toolCard, 18);
+        toolCard.addView(featureRow("link", "剪贴板一键导入", "自动识别口令 / 短链", v -> pasteFromClipboard()));
+        toolCard.addView(featureRow("bolt", "多线路竞速", "多接口同时竞速，先返回者胜出并显示耗时", v -> doParse()));
+        toolCard.addView(featureRow("video", "视频 / 图集切换", "图集原图与无水印视频分开取用", v -> {
+            if (parseResult != null) {
+                if (parseResult.isImageSet()) showImageSheet(parseResult);
+                else showQualitySheet(parseResult);
+            } else toast("先解析一条内容");
+        }));
+        toolCard.addView(featureRow("grid", "清晰度选择", "原画 / 1080P / 720P 等多档切换", v -> {
+            if (parseResult != null) showQualitySheet(parseResult);
+        }));
+        toolCard.addView(featureRow("camera", "提取封面", "把作品封面保存到相册", v -> saveCover()));
+        toolCard.addView(featureRow("music", "提取音频", "下载作品配乐（若有独立音频）", v -> saveAudio()));
+        toolCard.addView(featureRow("heart", "解析收藏夹", "收藏常用作品，下次一键再解析", v -> renderFavorites()));
+        toolCard.addView(featureRow("list", "批量解析", "多行粘贴，逐条入队解析", v -> doBatch()));
+        toolCard.addView(featureRow("search", "历史搜索", "按关键字过滤最近解析记录", v -> {
+            if (etLinkFilter != null) etLinkFilter.requestFocus();
+        }));
+        toolCard.addView(featureRow("spark", "线路健康度", "记录成功 / 失败与平均耗时，择优推荐", v -> showLineStat()));
+        douList.addView(toolCard, blockLp(8));
+
+        LinearLayout histCard = new LinearLayout(this);
+        histCard.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(histCard, 18);
+        etLinkFilter = new EditText(this);
+        etLinkFilter.setHint("搜索最近解析记录…");
+        etLinkFilter.setTextSize(12);
+        etLinkFilter.setBackground(null);
+        etLinkFilter.setTextColor(Icons.TEXT);
+        etLinkFilter.setHintTextColor(0x668FA9BC);
+        etLinkFilter.setPadding(Icons.dp(this, 12), Icons.dp(this, 10), Icons.dp(this, 12), Icons.dp(this, 4));
+        etLinkFilter.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderParseHistory(); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        histCard.addView(etLinkFilter);
+
+        favList = new LinearLayout(this);
+        favList.setOrientation(LinearLayout.VERTICAL);
+        histCard.addView(favList);
+        douList.addView(histCard, blockLp(8));
 
         renderParseHistory();
+    }
+
+    private TextView textAction(String text, boolean primary) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Icons.dp(this, 14));
+        if (primary) {
+            bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFFFFB387, 0xFFFF9268});
+            t.setTextColor(0xFF051016);
+        } else {
+            bg.setColor(0x1AFFFFFF);
+            t.setTextColor(Icons.TEXT);
+        }
+        t.setBackground(bg);
+        Icons.press(t);
+        return t;
+    }
+
+    private ImageView iconAction(String icon, String desc, View.OnClickListener click) {
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, icon, Icons.TEXT);
+        iv.setPadding(Icons.dp(this, 10), Icons.dp(this, 10),
+                Icons.dp(this, 10), Icons.dp(this, 10));
+        iv.setVisibility(View.GONE);
+        iv.setContentDescription(desc);
+        iv.setOnClickListener(click);
+        Icons.press(iv);
+        return iv;
+    }
+
+    private void pasteFromClipboard() {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) {
+                toast("剪贴板为空");
+                return;
+            }
+            CharSequence t = cm.getPrimaryClip().getItemAt(0).getText();
+            if (t == null) return;
+            String link = DouyinParser.firstLink(t.toString());
+            etLink.setText(link.isEmpty() ? t.toString() : link);
+            toast("已读取剪贴板");
+        } catch (Exception e) {
+            toast("读取剪贴板失败");
+        }
     }
 
     // ---------------- 最近解析记录 ----------------
@@ -874,8 +979,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderParseHistory() {
+        String kw = etLinkFilter == null ? ""
+                : etLinkFilter.getText().toString().trim().toLowerCase(Locale.ROOT);
         org.json.JSONArray arr = readParseHistory();
-        // 先移除旧的历史卡片（重复进入时）
         int removeFrom = -1;
         for (int i = 0; i < douList.getChildCount(); i++) {
             if ("parse_hist".equals(douList.getChildAt(i).getTag())) removeFrom = i;
@@ -883,44 +989,232 @@ public class MainActivity extends AppCompatActivity {
         if (removeFrom >= 0) {
             while (douList.getChildCount() > removeFrom) douList.removeViewAt(removeFrom);
         }
-        if (arr.length() == 0) return;
 
-        douList.addView(sectionTitle("最近解析", "clock"), blockLp(4));
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        Glass.apply(card, 20);
-        card.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
-                Icons.dp(this, 6), Icons.dp(this, 4));
-        card.setTag("parse_hist");
-
-        int n = Math.min(arr.length(), 10);
-        for (int i = 0; i < n; i++) {
-            final org.json.JSONObject o;
+        java.util.List<org.json.JSONObject> filtered = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o;
             try { o = arr.getJSONObject(i); } catch (Exception e) { continue; }
+            String t = o.optString("title", "");
+            String l = o.optString("link", "");
+            if (kw.isEmpty() || t.toLowerCase(Locale.ROOT).contains(kw)
+                    || l.toLowerCase(Locale.ROOT).contains(kw)) filtered.add(o);
+        }
+
+        if (!filtered.isEmpty()) {
+            douList.addView(sectionTitle("最近解析", "clock"), blockLp(4));
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            Glass.apply(card, 20);
+            card.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
+                    Icons.dp(this, 6), Icons.dp(this, 4));
+            card.setTag("parse_hist");
+            for (org.json.JSONObject o : filtered) {
+                final String t = o.optString("title", "未命名作品");
+                final String l = o.optString("link", "");
+                View row = miniRow(t, l, "list", v -> {
+                    etLink.setText(l);
+                    doParse();
+                });
+                card.addView(row);
+            }
+            TextView clear = new TextView(this);
+            clear.setText("清空记录");
+            clear.setTextSize(11);
+            clear.setTextColor(0x80FFB387);
+            clear.setPadding(Icons.dp(this, 12), Icons.dp(this, 10),
+                    Icons.dp(this, 12), Icons.dp(this, 10));
+            clear.setOnClickListener(v -> {
+                getSharedPreferences("parse_history", MODE_PRIVATE).edit().remove("items").apply();
+                renderParseHistory();
+                toast("已清空解析记录");
+            });
+            card.addView(clear);
+            douList.addView(card, blockLp(8));
+        }
+        renderFavorites();
+    }
+
+    // ---------------- 解析收藏夹 ----------------
+
+    private org.json.JSONArray readFav() {
+        try {
+            String s = getSharedPreferences("parse_fav", MODE_PRIVATE).getString("items", "");
+            if (s.isEmpty()) return new org.json.JSONArray();
+            return new org.json.JSONArray(s);
+        } catch (Exception e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private void saveFav(org.json.JSONArray fav) {
+        getSharedPreferences("parse_fav", MODE_PRIVATE).edit()
+                .putString("items", fav.toString()).apply();
+    }
+
+    private void favToggle() {
+        if (parseResult == null) {
+            toast("先解析一条内容");
+            return;
+        }
+        org.json.JSONArray fav = readFav();
+        boolean exists = false;
+        for (int i = 0; i < fav.length(); i++) {
+            org.json.JSONObject o = fav.optJSONObject(i);
+            if (o != null && lastRawLink.equals(o.optString("link", ""))) {
+                fav.remove(i);
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            org.json.JSONObject entry = new org.json.JSONObject();
+            try {
+                entry.put("title", parseTitle);
+                entry.put("link", lastRawLink);
+                entry.put("cover", parseResult.cover);
+                entry.put("url", parseUrl);
+            } catch (Exception ignored) {
+            }
+            fav.put(entry);
+            toast("已加入收藏夹");
+        } else {
+            toast("已移出收藏夹");
+        }
+        saveFav(fav);
+        renderFavorites();
+    }
+
+    private void renderFavorites() {
+        if (favList == null) return;
+        favList.removeAllViews();
+        org.json.JSONArray fav = readFav();
+        if (fav.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("收藏的解析结果会放在这里");
+            empty.setTextSize(11);
+            empty.setTextColor(0x7A9BB0C4);
+            empty.setPadding(Icons.dp(this, 12), Icons.dp(this, 12),
+                    Icons.dp(this, 12), Icons.dp(this, 12));
+            favList.addView(empty);
+            return;
+        }
+        for (int i = 0; i < fav.length(); i++) {
+            final org.json.JSONObject o = fav.optJSONObject(i);
+            if (o == null) continue;
             final String t = o.optString("title", "未命名作品");
             final String l = o.optString("link", "");
-            View row = miniRow(t, l, "list", v -> {
+            View row = miniRow(t, "已收藏 · 点此再解析", "heart", v -> {
                 etLink.setText(l);
                 doParse();
             });
-            card.addView(row);
+            row.setOnLongClickListener(v -> {
+                org.json.JSONArray cur = readFav();
+                cur.remove(i);
+                saveFav(cur);
+                renderFavorites();
+                toast("已删除收藏");
+                return true;
+            });
+            favList.addView(row);
         }
+    }
 
-        TextView clear = new TextView(this);
-        clear.setText("清空记录");
-        clear.setTextSize(11);
-        clear.setTextColor(0x80FFB387);
-        clear.setPadding(Icons.dp(this, 12), Icons.dp(this, 10),
-                Icons.dp(this, 12), Icons.dp(this, 10));
-        clear.setOnClickListener(v -> {
-            getSharedPreferences("parse_history", MODE_PRIVATE).edit().remove("items").apply();
-            renderParseHistory();
-            toast("已清空解析记录");
-        });
-        card.addView(clear);
+    // ---------------- 封面 / 音频 / 批量 / 测速 ----------------
 
-        douList.addView(card, blockLp(8));
+    private void saveCover() {
+        if (parseResult == null || parseResult.cover == null || parseResult.cover.isEmpty()) {
+            toast("这条作品没有封面");
+            return;
+        }
+        toast("开始保存封面");
+        DownloadUtil.download(this, parseResult.cover, safeName(parseTitle) + "_cover.jpg",
+                "image/jpeg", new DownloadUtil.Callback() {
+                    @Override public void onDone(String path) {
+                        ui.post(() -> toast("封面已保存：" + path));
+                    }
+                    @Override public void onError(String msg) {
+                        ui.post(() -> toast("封面保存失败：" + msg));
+                    }
+                });
+    }
+
+    private void saveAudio() {
+        if (parseResult == null) {
+            toast("先解析一条内容");
+            return;
+        }
+        if (parseResult.musicUrl == null || parseResult.musicUrl.isEmpty()) {
+            toast("这条作品没有独立音频");
+            return;
+        }
+        boolean aac = parseResult.musicUrl.contains(".m4a") || parseResult.musicUrl.contains(".aac");
+        String file = safeName(parseResult.musicTitle.isEmpty() ? parseTitle : parseResult.musicTitle)
+                + (aac ? ".m4a" : ".mp3");
+        DownloadUtil.download(this, parseResult.musicUrl, file,
+                aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
+                    @Override public void onDone(String path) {
+                        ui.post(() -> toast("音频已保存：" + path));
+                    }
+                    @Override public void onError(String msg) {
+                        ui.post(() -> toast("音频保存失败：" + msg));
+                    }
+                });
+    }
+
+    private void doBatch() {
+        String raw = etLink == null ? "" : etLink.getText().toString();
+        java.util.List<String> links = new ArrayList<>();
+        for (String piece : raw.split("[\\n,，;；]")) {
+            String l = DouyinParser.firstLink(piece.trim());
+            if (!l.isEmpty() && !links.contains(l)) links.add(l);
+        }
+        if (links.isEmpty()) {
+            toast("没识别到链接，可逐行粘贴多条分享口令");
+            return;
+        }
+        if (links.size() == 1) {
+            doParse();
+            return;
+        }
+        toast("批量解析 " + links.size() + " 条，逐条进行中…");
+        new Thread(() -> {
+            for (String l : links) {
+                ui.post(() -> etLink.setText(l));
+                doParse();
+                try { Thread.sleep(2200); } catch (InterruptedException ignored) { }
+            }
+        }).start();
+    }
+
+    private void recordStat(boolean ok, long costMs) {
+        try {
+            org.json.JSONObject st = new org.json.JSONObject(
+                    getSharedPreferences("parse_stat", MODE_PRIVATE).getString("json", "{}"));
+            st.put("ok", st.optInt("ok", 0) + (ok ? 1 : 0));
+            st.put("fail", st.optInt("fail", 0) + (ok ? 0 : 1));
+            st.put("totalMs", st.optLong("totalMs", 0) + costMs);
+            getSharedPreferences("parse_stat", MODE_PRIVATE).edit()
+                    .putString("json", st.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showLineStat() {
+        try {
+            org.json.JSONObject st = new org.json.JSONObject(
+                    getSharedPreferences("parse_stat", MODE_PRIVATE).getString("json", "{}"));
+            int ok = st.optInt("ok", 0);
+            int fail = st.optInt("fail", 0);
+            long total = st.optLong("totalMs", 0);
+            int n = ok + fail;
+            double avg = n == 0 ? 0 : total / 1000.0 / n;
+            String health = n == 0 ? "暂无记录" : (ok * 100 / n >= 70 ? "线路健康"
+                    : ok * 100 / n >= 40 ? "一般，可换网络" : "偏弱，建议换线路");
+            toast("成功 " + ok + " · 失败 " + fail + " · 平均 " + String.format(Locale.US, "%.1f", avg)
+                    + " 秒 · " + health);
+        } catch (Exception e) {
+            toast("暂无线路记录");
+        }
     }
 
     // ==================== 我的 ====================
@@ -1324,12 +1618,15 @@ public class MainActivity extends AppCompatActivity {
             toast("先粘贴抖音链接");
             return;
         }
+        parseStartMs = System.currentTimeMillis();
         tvParseInfo.setText("解析中…（服务端多线路竞速，约 5–10 秒）");
+        tvParseStatus.setText("");
         parseResult = null;
         parseUrl = "";
-        btnParsePlay.setVisibility(View.GONE);
-        btnParseDl.setVisibility(View.GONE);
-        btnParseWall.setVisibility(View.GONE);
+        for (ImageView iv : new ImageView[]{btnParsePlay, btnParseDl, btnParseWall,
+                btnParseQuality, btnParseCover, btnParseAudio, btnParseFav}) {
+            if (iv != null) iv.setVisibility(View.GONE);
+        }
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
@@ -1348,6 +1645,7 @@ public class MainActivity extends AppCompatActivity {
                 DouyinParser.Result pr = DouyinParser.parse(raw);
                 ui.post(() -> applyResult(pr));
             } catch (Exception e) {
+                recordStat(false, System.currentTimeMillis() - parseStartMs);
                 // 服务端都没取到，最后再用本机 WebView 打开页面
                 ui.post(() -> {
                     tvParseInfo.setText("服务端没取到，正在本机打开页面…");
@@ -1369,16 +1667,29 @@ public class MainActivity extends AppCompatActivity {
         parseResult = r;
         parseTitle = r.title;
         parseUrl = r.best();
+        long cost = System.currentTimeMillis() - parseStartMs;
+        recordStat(true, cost);
         tvParseInfo.setText(summaryOf(r));
+        tvParseStatus.setText("多线路竞速胜出 · 耗时 " + (cost / 1000.0) + " 秒");
         saveParseHistory(r.title, lastRawLink);
+
         btnParseDl.setVisibility(View.VISIBLE);
         btnParseWall.setVisibility(View.VISIBLE);
+        btnParseFav.setVisibility(View.VISIBLE);
+        btnParseCover.setVisibility(r.cover != null && !r.cover.isEmpty() ? View.VISIBLE : View.GONE);
+        btnParseAudio.setVisibility(r.musicUrl != null && !r.musicUrl.isEmpty() ? View.VISIBLE : View.GONE);
         if (r.isImageSet()) {
             btnParsePlay.setVisibility(View.GONE);
+            btnParseQuality.setVisibility(View.GONE);
             showImageSheet(r);
         } else {
             btnParsePlay.setVisibility(View.VISIBLE);
+            btnParseQuality.setVisibility(r.videos.size() > 1 ? View.VISIBLE : View.GONE);
             if (r.videos.size() > 1) showQualitySheet(r);
+        }
+        if (r.cover != null && !r.cover.isEmpty()) {
+            tvParseCover.setVisibility(View.VISIBLE);
+            Glide.with(this).load(r.cover).centerCrop().into(tvParseCover);
         }
     }
 
