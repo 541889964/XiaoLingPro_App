@@ -1,9 +1,16 @@
 package com.xiaoling.pro;
 
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
@@ -15,26 +22,41 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * AI 助手界面：聊天气泡、流式回填、多会话切换、人设编辑、联网开关，
- * 并展示 token 来源（本机 root 提取 / 官网托管）、智谱安装与 root 状态。
+ * AI 助手界面。
+ *
+ * 能力：
+ * · 多会话切换 / 新建 / 删除（本地 + 尽力删除官方云会话）
+ * · 人设编辑、人格分身码导出 / 导入
+ * · 权限中心：联网、上下文感知、播放控制、下载、外链、朗读、悬浮球
+ * · 五个概念功能：跨模块上下文、全息悬浮、语音意念指令、人格分身、先知预判
+ * · token 只从官网实时读取；加密 token 需先解锁；展示贡献者名字与致谢
  */
 public class AiActivity extends AppCompatActivity {
+
+    private static final int REQ_VOICE = 10;
 
     private AiStore store;
     private BackdropVideo backdrop;
 
     private LinearLayout msgList;
     private ScrollView msgScroll;
+    private LinearLayout chipsList;
     private EditText etInput;
     private TextView btnSend;
-    private ImageView btnWeb, btnSessions, btnPersona;
+    private ImageView btnWeb, btnMic, btnSessions, btnPersona, btnPerf;
 
-    private boolean networking;
     private boolean busy = false;
+    private TextToSpeech tts;
+
+    private AlertDialog currentDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,44 +65,106 @@ public class AiActivity extends AppCompatActivity {
         backdrop = BackdropVideo.attach(this);
 
         store = new AiStore(this);
-        networking = getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("ai_web", true);
 
         msgList = findViewById(R.id.msgList);
         msgScroll = findViewById(R.id.msgScroll);
+        chipsList = findViewById(R.id.chipsList);
         etInput = findViewById(R.id.etInput);
         btnSend = findViewById(R.id.btnSend);
         btnWeb = findViewById(R.id.btnWeb);
+        btnMic = findViewById(R.id.btnMic);
         btnSessions = findViewById(R.id.btnSessions);
         btnPersona = findViewById(R.id.btnPersona);
+        btnPerf = findViewById(R.id.btnPerf);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         btnSend.setOnClickListener(v -> send());
         Icons.press(btnSend);
 
-        Icons.set(btnWeb, "link", networking ? Icons.CYAN : Icons.DIM);
-        Icons.set(btnSessions, "list", Icons.TEXT);
-        Icons.set(btnPersona, "user", Icons.TEXT);
+        refreshIcons();
         Icons.press(btnWeb);
+        Icons.press(btnMic);
         Icons.press(btnSessions);
         Icons.press(btnPersona);
+        Icons.press(btnPerf);
 
         btnWeb.setOnClickListener(v -> {
-            networking = !networking;
-            getSharedPreferences("app_prefs", MODE_PRIVATE).edit()
-                    .putBoolean("ai_web", networking).apply();
-            Icons.set(btnWeb, "link", networking ? Icons.CYAN : Icons.DIM);
-            toast(networking ? "联网搜索已开启" : "联网搜索已关闭");
+            boolean next = !AiPerms.on(this, AiPerms.WEB);
+            AiPerms.set(this, AiPerms.WEB, next);
+            refreshIcons();
+            toast(next ? "联网搜索已开启" : "联网搜索已关闭");
         });
         btnWeb.setOnLongClickListener(v -> {
-            String[] st = AiToken.status(this);
-            toast("智谱：" + st[0] + " · " + st[1] + "\ntoken：" + st[2] + "（可用：" + st[3] + "）");
+            showTokenStatus();
             return true;
         });
-
+        btnMic.setOnClickListener(v -> startVoice());
         btnSessions.setOnClickListener(v -> showSessions());
         btnPersona.setOnClickListener(v -> showPersona());
+        btnPerf.setOnClickListener(v -> showPerms());
 
+        // 进页面就实时拉一次云端配置；过期/锁定在回调里处理
+        RemoteConfig.refreshNow(this);
+        msgScroll.postDelayed(this::checkTokenState, 700);
+
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) tts.setLanguage(Locale.CHINESE);
+        });
+
+        renderChips();
         renderMessages();
+    }
+
+    private void refreshIcons() {
+        boolean web = AiPerms.on(this, AiPerms.WEB);
+        Icons.set(btnWeb, "link", web ? Icons.CYAN : Icons.DIM);
+        Icons.set(btnMic, "mic", Icons.TEXT);
+        Icons.set(btnSessions, "list", Icons.TEXT);
+        Icons.set(btnPersona, "user", Icons.TEXT);
+        Icons.set(btnPerf, "settings", Icons.TEXT);
+    }
+
+    // ==================== token 状态 / 解锁 ====================
+
+    private void checkTokenState() {
+        if (AiToken.locked()) showUnlock();
+    }
+
+    private void showUnlock() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
+        EditText pwd = new EditText(this);
+        pwd.setHint("共享 token 的访问密码");
+        pwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(pwd);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Token 已加密")
+                .setView(box)
+                .setPositiveButton("解锁", (d, w) -> {
+                    String p = pwd.getText().toString().trim();
+                    String token = AiToken.unlock(this, p);
+                    if (token.isEmpty()) {
+                        toast("密码错误，解密失败");
+                        showUnlock();
+                    } else {
+                        toast("已解锁");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+    }
+
+    private void showTokenStatus() {
+        String[] st = AiToken.status(this);
+        String name = RemoteConfig.aiTokenName();
+        StringBuilder sb = new StringBuilder();
+        sb.append(st[0]).append(" · ").append(st[1]).append('\n')
+                .append("token：").append(st[2]).append("（可用：").append(st[3]).append('）');
+        if (!name.isEmpty()) sb.append("\n共享者：").append(name).append("，感谢分享贡献");
+        toast(sb.toString());
     }
 
     // ==================== 渲染 ====================
@@ -108,8 +192,7 @@ public class AiActivity extends AppCompatActivity {
         bubble.setLineSpacing(Icons.dp(this, 3), 1f);
         bubble.setPadding(Icons.dp(this, 13), Icons.dp(this, 10),
                 Icons.dp(this, 13), Icons.dp(this, 10));
-        int maxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.72f);
-        bubble.setMaxWidth(maxW);
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.72f));
 
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(Icons.dp(this, 16));
@@ -133,6 +216,73 @@ public class AiActivity extends AppCompatActivity {
         msgScroll.postDelayed(() -> msgScroll.fullScroll(ScrollView.FOCUS_DOWN), 60);
     }
 
+    // ==================== 先知预判：建议词 ====================
+
+    private void renderChips() {
+        chipsList.removeAllViews();
+        List<String> suggestions = buildSuggestions();
+        for (String s : suggestions) {
+            TextView chip = new TextView(this);
+            chip.setText(s);
+            chip.setTextSize(12);
+            chip.setTextColor(Icons.TEXT);
+            chip.setPadding(Icons.dp(this, 12), Icons.dp(this, 8),
+                    Icons.dp(this, 12), Icons.dp(this, 8));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(this, 16));
+            bg.setColor(0x22FFFFFF);
+            chip.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = Icons.dp(this, 8);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                etInput.setText(s);
+                etInput.requestFocus();
+            });
+            chipsList.addView(chip);
+        }
+    }
+
+    private List<String> buildSuggestions() {
+        List<String> out = new ArrayList<>();
+        String song = lastSong();
+        if (!song.isEmpty()) out.add("推荐和《" + song + "》风格相近的歌");
+        out.add("今天有什么值得关注的热点");
+        out.add("给我讲一个冷笑话");
+        out.add("帮我想一条个性签名");
+        out.add("最近解析的作品适合设成壁纸吗");
+        return out;
+    }
+
+    private String lastSong() {
+        List<String[]> h = MusicStore.history(this);
+        return h.isEmpty() ? "" : h.get(0)[1];
+    }
+
+    /** 跨模块上下文：最近在听 + 最近解析（受权限开关控制） */
+    private String currentContext() {
+        if (!AiPerms.on(this, AiPerms.CONTEXT)) return "";
+        StringBuilder sb = new StringBuilder();
+        List<String[]> h = MusicStore.history(this);
+        if (!h.isEmpty()) {
+            sb.append("最近在听：").append(h.get(0)[1]).append(" - ").append(h.get(0)[2]).append("。");
+        }
+        try {
+            String s = getSharedPreferences("parse_history", MODE_PRIVATE).getString("items", "");
+            if (!s.isEmpty()) {
+                JSONArray arr = new JSONArray(s);
+                if (arr.length() > 0) {
+                    JSONObject o = arr.getJSONObject(0);
+                    String t = o.optString("title", "");
+                    if (!t.isEmpty()) sb.append("最近解析：").append(t).append("。");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return sb.toString();
+    }
+
     // ==================== 发送 ====================
 
     private void send() {
@@ -142,6 +292,9 @@ public class AiActivity extends AppCompatActivity {
             toast("先输入内容");
             return;
         }
+        // 发送前若云端配置已陈旧，实时重拉一次
+        if (RemoteConfig.aiConfigAge(this) > 60_000) RemoteConfig.refreshNow(this);
+
         etInput.setText("");
         store.appendMessage("user", q);
         addBubble("user", q);
@@ -151,11 +304,13 @@ public class AiActivity extends AppCompatActivity {
         List<AiEngine.Msg> history = new ArrayList<>(cur.messages);
         String convId = cur.conversationId;
         String systemPrompt = store.systemPrompt();
+        String ctx = currentContext();
+        if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
 
-        // 占位气泡，等回填
         final int placeholder = msgList.getChildCount();
         addBubble("assistant", "思考中…");
 
+        boolean networking = AiPerms.on(this, AiPerms.WEB);
         AiEngine.chat(this, systemPrompt, history, convId, networking, new AiEngine.Callback() {
             @Override
             public void onStream(String delta) {
@@ -169,6 +324,10 @@ public class AiActivity extends AppCompatActivity {
                     store.setConversationId(conversationId);
                 }
                 replaceBubble(placeholder, full);
+                if (AiPerms.on(AiActivity.this, AiPerms.SPEAK) && tts != null && !full.isEmpty()) {
+                    tts.speak(full, TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
+                }
+                renderChips();
             }
 
             @Override
@@ -179,7 +338,6 @@ public class AiActivity extends AppCompatActivity {
         });
     }
 
-    /** 替换第 index 条气泡的文案 */
     private void replaceBubble(int index, String text) {
         if (index < 0 || index >= msgList.getChildCount()) return;
         LinearLayout row = (LinearLayout) msgList.getChildAt(index);
@@ -189,7 +347,33 @@ public class AiActivity extends AppCompatActivity {
         scrollBottom();
     }
 
-    // ==================== 会话管理 ====================
+    // ==================== 语音意念指令 ====================
+
+    private void startVoice() {
+        try {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "说出你想问的话");
+            startActivityForResult(i, REQ_VOICE);
+        } catch (Exception e) {
+            toast("本机没有可用的语音识别");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (res != null && !res.isEmpty()) {
+                etInput.setText(res.get(0));
+                etInput.requestFocus();
+            }
+        }
+    }
+
+    // ==================== 会话管理（本地 + 云端） ====================
 
     private void showSessions() {
         List<AiStore.Session> sessions = store.listSessions();
@@ -198,18 +382,21 @@ public class AiActivity extends AppCompatActivity {
         box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
 
         String[] st = AiToken.status(this);
+        String name = RemoteConfig.aiTokenName();
         TextView status = new TextView(this);
-        status.setText("智谱：" + st[0] + " · " + st[1] + "\ntoken：" + st[2] + "（可用：" + st[3] + "）");
+        String statusText = st[0] + " · " + st[1] + "\ntoken：" + st[2] + "（可用：" + st[3] + "）";
+        if (!name.isEmpty()) statusText += "\n共享者：" + name + "，感谢分享贡献";
+        status.setText(statusText);
         status.setTextSize(11);
         status.setTextColor(0x99F0D6C6);
         status.setPadding(0, 0, 0, Icons.dp(this, 12));
         box.addView(status);
 
-        // 新建会话
         TextView newRow = sessionRow("＋ 新建会话", false);
         newRow.setOnClickListener(v -> {
             store.newSession();
             renderMessages();
+            renderChips();
             toast("已新建会话");
             dismissDialog();
         });
@@ -221,19 +408,15 @@ public class AiActivity extends AppCompatActivity {
             row.setOnClickListener(v -> {
                 store.switchSession(s.id);
                 renderMessages();
+                renderChips();
                 dismissDialog();
             });
-            row.setOnLongClickListener(v -> {
-                store.deleteSession(s.id);
-                renderMessages();
-                showSessions();
-                return true;
-            });
+            row.setOnLongClickListener(v -> confirmDelete(s));
             box.addView(row);
         }
 
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("会话列表（长按删除）")
+                .setTitle("会话列表（长按删除本地+云端）")
                 .setView(box)
                 .setNegativeButton("关闭", null)
                 .create();
@@ -241,7 +424,34 @@ public class AiActivity extends AppCompatActivity {
         currentDialog = dlg;
     }
 
-    private AlertDialog currentDialog;
+    private void confirmDelete(AiStore.Session s) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除会话")
+                .setMessage("删除本地记录，并尝试删除官方云端会话（云端删除取决于官方接口是否开放）。")
+                .setPositiveButton("删除", (d, w) -> doDelete(s))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doDelete(AiStore.Session s) {
+        String convId = s.conversationId;
+        store.deleteSession(s.id);
+        renderMessages();
+        if (convId == null || convId.isEmpty()) {
+            toast("本地会话已删除（无云端记录）");
+            showSessions();
+            return;
+        }
+        toast("正在同步删除云端会话…");
+        new Thread(() -> {
+            boolean ok = AiEngine.deleteCloudConversation(this, convId);
+            runOnUiThread(() -> {
+                toast(ok ? "本地与云端会话均已删除"
+                        : "本地已删，云端删除未成功（官方接口可能未开放）");
+                showSessions();
+            });
+        }, "ai-cloud-delete").start();
+    }
 
     private void dismissDialog() {
         if (currentDialog != null && currentDialog.isShowing()) currentDialog.dismiss();
@@ -256,7 +466,76 @@ public class AiActivity extends AppCompatActivity {
         return t;
     }
 
-    // ==================== 人设编辑 ====================
+    // ==================== 权限中心 ====================
+
+    private void showPerms() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
+
+        for (String key : AiPerms.all()) {
+            boolean on = AiPerms.on(this, key);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Icons.dp(this, 10), 0, Icons.dp(this, 10));
+
+            LinearLayout txt = new LinearLayout(this);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            txt.setLayoutParams(tp);
+            TextView label = new TextView(this);
+            label.setText(AiPerms.label(key));
+            label.setTextSize(14);
+            label.setTextColor(Icons.TEXT);
+            TextView desc = new TextView(this);
+            desc.setText(AiPerms.desc(key));
+            desc.setTextSize(11);
+            desc.setTextColor(0x99F0D6C6);
+            txt.addView(label);
+            txt.addView(desc);
+
+            TextView state = new TextView(this);
+            state.setText(on ? "开" : "关");
+            state.setTextSize(13);
+            state.setTextColor(on ? Icons.CYAN : 0x8CF7F0EB);
+
+            row.addView(txt);
+            row.addView(state);
+            row.setOnClickListener(v -> {
+                boolean next = !AiPerms.on(this, key);
+                if (AiPerms.OVERLAY.equals(key)) {
+                    if (next && !Settings.canDrawOverlays(this)) {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                        toast("请先授予悬浮窗权限，再回来打开");
+                        return;
+                    }
+                    toggleOverlay(next);
+                }
+                AiPerms.set(this, key, next);
+                showPerms();
+            });
+            box.addView(row);
+        }
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("AI 权限中心")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+        dlg.show();
+        currentDialog = dlg;
+    }
+
+    private void toggleOverlay(boolean on) {
+        Intent i = new Intent(this, AiOverlayService.class);
+        if (on) startService(i);
+        else stopService(i);
+    }
+
+    // ==================== 人设编辑 + 人格分身 ====================
 
     private void showPersona() {
         LinearLayout box = new LinearLayout(this);
@@ -278,6 +557,50 @@ public class AiActivity extends AppCompatActivity {
         pref.setHint("主人偏好，用逗号分隔");
         pref.setText(android.text.TextUtils.join("，", store.personaPreferences()));
         box.addView(pref);
+
+        LinearLayout ops = new LinearLayout(this);
+        ops.setOrientation(LinearLayout.HORIZONTAL);
+        TextView export = new TextView(this);
+        export.setText("导出分身码");
+        export.setTextSize(12);
+        export.setTextColor(Icons.CYAN);
+        export.setPadding(0, Icons.dp(this, 12), Icons.dp(this, 20), 0);
+        TextView importCode = new TextView(this);
+        importCode.setText("导入分身码");
+        importCode.setTextSize(12);
+        importCode.setTextColor(Icons.CYAN);
+        importCode.setPadding(0, Icons.dp(this, 12), 0, 0);
+        ops.addView(export);
+        ops.addView(importCode);
+        box.addView(ops);
+
+        export.setOnClickListener(v -> {
+            String code = store.exportPersonaCode();
+            if (code.isEmpty()) {
+                toast("导出失败");
+                return;
+            }
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("persona", code));
+            toast("分身码已复制");
+        });
+        importCode.setOnClickListener(v -> {
+            EditText in = new EditText(this);
+            in.setHint("粘贴分身码");
+            new AlertDialog.Builder(this)
+                    .setTitle("导入人格分身")
+                    .setView(in)
+                    .setPositiveButton("恢复", (d, w) -> {
+                        if (store.importPersonaCode(in.getText().toString())) {
+                            toast("分身已恢复");
+                            showPersona();
+                        } else {
+                            toast("分身码无效");
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
 
         AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("人设与记忆")
@@ -316,6 +639,10 @@ public class AiActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
         if (backdrop != null) backdrop.release();
     }
 }

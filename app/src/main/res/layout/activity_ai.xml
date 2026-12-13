@@ -42,6 +42,12 @@
             android:padding="9dp" />
 
         <ImageView
+            android:id="@+id/btnMic"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:padding="9dp" />
+
+        <ImageView
             android:id="@+id/btnSessions"
             android:layout_width="38dp"
             android:layout_height="38dp"
@@ -49,6 +55,12 @@
 
         <ImageView
             android:id="@+id/btnPersona"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:padding="9dp" />
+
+        <ImageView
+            android:id="@+id/btnPerf"
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:padding="9dp" />
@@ -68,6 +80,20 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
     </ScrollView>
+
+    <HorizontalScrollView
+        android:id="@+id/chipsScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/chipsList"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"

@@ -7,6 +7,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import android.util.Base64;
+
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -218,6 +221,32 @@ public final class AiStore {
         return out;
     }
 
+    /** 人格备份：把名字/角色/偏好编码成一串可复制的分身码 */
+    public String exportPersona() {
+        try {
+            return Base64.encodeToString(persona().toString().getBytes(StandardCharsets.UTF_8),
+                    Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 导入分身码，恢复名字/角色/偏好；格式不对返回 false */
+    public boolean importPersona(String code) {
+        try {
+            String json = new String(Base64.decode(code.trim(), Base64.DEFAULT),
+                    StandardCharsets.UTF_8);
+            JSONObject p = new JSONObject(json);
+            JSONArray arr = p.optJSONArray("preferences");
+            List<String> prefs = new ArrayList<>();
+            if (arr != null) for (int i = 0; i < arr.length(); i++) prefs.add(arr.optString(i, ""));
+            savePersona(p.optString("name", "小灵"), p.optString("role", ""), prefs);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public void savePersona(String name, String role, List<String> prefs) {
         try {
             JSONObject p = new JSONObject();
@@ -229,6 +258,31 @@ public final class AiStore {
             db.put("persona", p);
             save();
         } catch (Exception ignored) {
+        }
+    }
+
+    /** 导出人格分身码（Base64），可粘贴到别处恢复 */
+    public String exportPersonaCode() {
+        try {
+            return Base64.encodeToString(persona().toString().getBytes(StandardCharsets.UTF_8),
+                    Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 从人格分身码恢复；成功返回 true */
+    public boolean importPersonaCode(String code) {
+        try {
+            byte[] dec = Base64.decode(code.trim(), Base64.DEFAULT);
+            JSONObject p = new JSONObject(new String(dec, StandardCharsets.UTF_8));
+            List<String> prefs = new ArrayList<>();
+            JSONArray arr = p.optJSONArray("preferences");
+            if (arr != null) for (int i = 0; i < arr.length(); i++) prefs.add(arr.optString(i, ""));
+            savePersona(p.optString("name", "小灵"), p.optString("role", ""), prefs);
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 

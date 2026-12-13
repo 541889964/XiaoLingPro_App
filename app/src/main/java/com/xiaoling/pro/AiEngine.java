@@ -65,7 +65,7 @@ public final class AiEngine {
             String token = AiToken.activeToken(ctx);
             long expire = RemoteConfig.aiExpire();
             if (token.isEmpty()) {
-                postError(cb, "未取到 AI token：请确认已装智谱并授予 root，或在官网 config.json 配置 ai.token");
+                postError(cb, "未取到 AI token：请在官网 config.json 的 ai.token 配置有效 token");
                 return;
             }
             if (expire > 0 && System.currentTimeMillis() > expire) {
@@ -73,7 +73,7 @@ public final class AiEngine {
                 RemoteConfig.refreshNow(ctx);
                 token = AiToken.activeToken(ctx);
                 if (token.isEmpty()) {
-                    postError(cb, "AI token 已过期，请等待官网更新或重新授予 root");
+                    postError(cb, "AI token 已过期，请等待官网更新配置");
                     return;
                 }
             }
@@ -224,6 +224,62 @@ public final class AiEngine {
         }
         c.disconnect();
         return new String[]{String.valueOf(status), full, conversationId};
+    }
+
+    /**
+     * 尽力删除官方云会话。本地会话由 AiStore 删除；这里按官方可能的会话删除端点
+     * 带签名发起请求，返回云端是否成功（2xx）。原参考模块未提供云会话删除接口，
+     * 若官方后续改地址，可在 RemoteConfig 的 ai 配置里覆盖 ai.delete_api。
+     */
+    public static boolean deleteCloudConversation(Context ctx, String convId) {
+        if (convId == null || convId.isEmpty()) return true; // 没有云会话，视为无需处理
+        String token = AiToken.activeToken(ctx);
+        if (token.isEmpty()) return false;
+        String[] candidates = {
+                RemoteConfig.aiDeleteApi(),
+                "https://chatglm.cn/chatglm/backend-api/assistant/conversation/delete",
+                "https://chatglm.cn/chatglm/backend-api/conversation/delete"
+        };
+        for (String api : candidates) {
+            if (api == null || api.isEmpty()) continue;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("conversation_id", convId);
+                HttpURLConnection c = (HttpURLConnection) new URL(api).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(12000);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                applySign(c, token);
+                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                try (java.io.OutputStream os = c.getOutputStream()) {
+                    os.write(payload);
+                }
+                int status = c.getResponseCode();
+                c.disconnect();
+                if (status >= 200 && status < 300) return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static void applySign(HttpURLConnection c, String token) {
+        String secret = RemoteConfig.aiSecret();
+        String dev = deviceId(token);
+        String ts = perturbedTimestamp();
+        String nonce = UUID.randomUUID().toString();
+        String sign = md5(ts + "-" + nonce + "-" + secret);
+        c.setRequestProperty("Authorization", "Bearer " + token);
+        c.setRequestProperty("User-Agent", "okhttp/4.9.1 DeviceId/" + dev);
+        c.setRequestProperty("X-Device-Id", dev);
+        c.setRequestProperty("X-App-Platform", "android");
+        c.setRequestProperty("X-App-Version", "3.8.9");
+        c.setRequestProperty("X-Timestamp", ts);
+        c.setRequestProperty("X-Nonce", nonce);
+        c.setRequestProperty("X-Sign", sign);
+        c.setRequestProperty("X-Request-Id", nonce.replace("-", ""));
     }
 
     /** 从 JWT payload 取 device_id；失败返回空串 */

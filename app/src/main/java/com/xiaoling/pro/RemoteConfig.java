@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/12.7");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.8");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -176,6 +176,35 @@ public final class RemoteConfig {
         return v.isEmpty() ? DEF_AI_SECRET : v;
     }
 
+    /** 加密后的 token blob（base64）；非空表示共享 token 设了密码 */
+    public static String aiTokenEnc() {
+        JSONObject a = aiBlock();
+        return a == null ? "" : a.optString("token_enc", "");
+    }
+
+    /** 是否加密锁定（共享 token 设了访问密码） */
+    public static boolean aiTokenLocked() {
+        return aiTokenEnc().isEmpty() ? false : aiToken().isEmpty();
+    }
+
+    /** 共享 token 的名字（挖掘 App 上传时起的） */
+    public static String aiTokenName() {
+        JSONObject a = aiBlock();
+        return a == null ? "" : a.optString("token_name", "");
+    }
+
+    /** token 上传时间戳（毫秒），0 表示未知 */
+    public static long aiTokenTime() {
+        JSONObject a = aiBlock();
+        return a == null ? 0 : a.optLong("token_time", 0);
+    }
+
+    /** 配置缓存距今毫秒数；用于判断是否需要实时重拉 */
+    public static long aiConfigAge(Context ctx) {
+        long ts = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_TS, 0);
+        return ts == 0 ? Long.MAX_VALUE : System.currentTimeMillis() - ts;
+    }
+
     public static String aiAssistantId() {
         JSONObject a = aiBlock();
         String v = a == null ? "" : a.optString("assistant_id", "");
@@ -186,6 +215,12 @@ public final class RemoteConfig {
         JSONObject a = aiBlock();
         String v = a == null ? "" : a.optString("api", "");
         return v.isEmpty() ? DEF_AI_API : v;
+    }
+
+    /** 官方云会话删除端点（可被云端配置覆盖）；空串表示用引擎内候选地址 */
+    public static String aiDeleteApi() {
+        JSONObject a = aiBlock();
+        return a == null ? "" : a.optString("delete_api", "");
     }
 
     /** token 到期时间戳（毫秒）；0 表示未配置过期判定 */
