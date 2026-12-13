@@ -132,7 +132,9 @@ public final class BackupUtil {
             JSONObject o = prefs.optJSONObject(name);
             if (o == null) continue;
             SharedPreferences.Editor e = c.getSharedPreferences(name, Context.MODE_PRIVATE).edit();
-            for (String key : o.keys()) {
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String key = it.next();
                 Object v = o.get(key);
                 if (v instanceof JSONArray) {
                     Set<String> set = new HashSet<>();

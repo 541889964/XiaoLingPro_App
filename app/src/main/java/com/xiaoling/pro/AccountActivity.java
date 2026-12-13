@@ -105,8 +105,8 @@ public class AccountActivity extends AppCompatActivity {
 
         TextView btnReg = button("注册账号", true);
         TextView btnLogin = button("登录", false);
-        btns.addView(btnReg, weightLp(1));
-        btns.addView(btnLogin, weightLp(Icons.dp(this, 12)));
+        btns.addView(btnReg, weightLp(1f, 0));
+        btns.addView(btnLogin, weightLp(1f, Icons.dp(this, 12)));
 
         btnReg.setOnClickListener(v -> {
             String err = account.register(etName.getText().toString(), etPwd.getText().toString());
@@ -193,14 +193,14 @@ public class AccountActivity extends AppCompatActivity {
             }
         }).start());
         btnRestore.setOnClickListener(v -> {
-            String name = BackupUtil.latestBackupName(this);
-            if (name.isEmpty()) { toast("下载目录里还没有备份文件"); return; }
+            String backupName = BackupUtil.latestBackupName(this);
+            if (backupName.isEmpty()) { toast("下载目录里还没有备份文件"); return; }
             new Thread(() -> {
                 try {
                     java.io.File dir = new java.io.File(
                             android.os.Environment.getExternalStoragePublicDirectory(
                                     android.os.Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
-                    java.io.File f = new java.io.File(dir, name);
+                    java.io.File f = new java.io.File(dir, backupName);
                     int n = BackupUtil.restore(this, android.net.Uri.fromFile(f));
                     ui.post(() -> { toast("已恢复 " + n + " 项，部分设置重启后生效"); render(); });
                 } catch (Exception e) {
@@ -208,8 +208,8 @@ public class AccountActivity extends AppCompatActivity {
                 }
             }).start();
         });
-        bBtns.addView(btnExport, weightLp(1, Icons.dp(this, 12)));
-        bBtns.addView(btnRestore, weightLp(0, 0));
+        bBtns.addView(btnExport, weightLp(1f, Icons.dp(this, 12)));
+        bBtns.addView(btnRestore, weightLp(1f, 0));
         body.addView(bBtns);
 
         TextView btnLogout = button("退出登录", false);
@@ -218,7 +218,7 @@ public class AccountActivity extends AppCompatActivity {
             toast("已退出");
             render();
         });
-        body.addView(btnLogout, weightLp(0));
+        body.addView(btnLogout, weightLp(1f, 0));
     }
 
     private EditText field(String hint) {
@@ -251,9 +251,9 @@ public class AccountActivity extends AppCompatActivity {
         return b;
     }
 
-    private LinearLayout.LayoutParams weightLp(int marginEnd) {
+    private LinearLayout.LayoutParams weightLp(float weight, int marginEnd) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, Icons.dp(this, 46), 1f);
+                0, Icons.dp(this, 46), weight);
         lp.rightMargin = marginEnd;
         return lp;
     }

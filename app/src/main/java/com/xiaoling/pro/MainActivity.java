@@ -1822,6 +1822,22 @@ public class MainActivity extends AppCompatActivity {
                             downloadImg(r.title, items.get(i), no++, flags.get(i));
                         }
                     }
+
+                    @Override
+                    public void applySlideShow(List<Integer> ids) {
+                        List<String> urls = new ArrayList<>();
+                        List<Boolean> gifFlags = new ArrayList<>();
+                        for (int i : ids) {
+                            if (i >= 0 && i < items.size()) {
+                                urls.add(items.get(i));
+                                gifFlags.add(flags.get(i));
+                            }
+                        }
+                        if (urls.isEmpty()) { toast("先勾选要轮播的图"); return; }
+                        WallpaperUtil.saveSlideList(MainActivity.this, urls, gifFlags);
+                        applyWallpaper(true);
+                        toast("已开启轮播（" + urls.size() + " 张，循环切换）");
+                    }
                 }).show();
             } else if (index == 1) {
                 toast("开始保存 " + total + " 张（动图按 .gif 原样保存）");

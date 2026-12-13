@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,6 +38,9 @@ public class ImagePreviewDialog extends Dialog {
 
         /** 保存勾选的若干张 */
         void saveSelected(List<Integer> indexes);
+
+        /** 把勾选的若干张做成轮播背景（按所选顺序循环） */
+        void applySlideShow(List<Integer> indexes);
     }
 
     private final List<String> items;
@@ -159,6 +163,12 @@ public class ImagePreviewDialog extends Dialog {
         LinearLayout row2 = new LinearLayout(getContext());
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setPadding(0, Icons.dp(getContext(), 10), 0, 0);
+        TextView btnSlide = pill("轮播这组", false);
+        btnSlide.setOnClickListener(v -> {
+            List<Integer> ids = new ArrayList<>(selected);
+            if (ids.isEmpty()) ids.add(index);
+            if (saver != null) saver.applySlideShow(ids);
+        });
         TextView btnSel = pill("保存所选", false);
         btnSel.setOnClickListener(v -> {
             List<Integer> ids = new ArrayList<>(selected);
@@ -167,7 +177,8 @@ public class ImagePreviewDialog extends Dialog {
         });
         TextView btnAll = pill("全部保存", false);
         btnAll.setOnClickListener(v -> { if (saver != null) saver.saveAll(); });
-        row2.addView(btnSel, lp(0, Icons.dp(getContext(), 12)));
+        row2.addView(btnSlide, lp(0, Icons.dp(getContext(), 10)));
+        row2.addView(btnSel, lp(0, Icons.dp(getContext(), 10)));
         row2.addView(btnAll, lp(0, 0));
         bottom.addView(row2, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -213,7 +224,7 @@ public class ImagePreviewDialog extends Dialog {
 
     private LinearLayout.LayoutParams lp(int w, int m) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                w, Icons.dp(getContext(), 46));
+                w, Icons.dp(getContext(), 46), w == 0 ? 1f : 0f);
         p.rightMargin = m;
         return p;
     }

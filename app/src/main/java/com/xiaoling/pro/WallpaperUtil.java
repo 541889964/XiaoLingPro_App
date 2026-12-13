@@ -11,13 +11,21 @@ import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.ImageView;
+
+import com.bumptech.glide.Glide;
+
+import org.json.JSONArray;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -30,16 +38,26 @@ public class WallpaperUtil {
 
     private final SharedPreferences sp;
     private final VideoBackdropView bgPlayer;
+    private final ImageView bgImage;
+    private Handler slideHandler;
+    private int slidePos;
+    private List<String> slideUrls;
 
     public WallpaperUtil(Context context, VideoBackdropView bgPlayerView, ImageView bgImage) {
         sp = context.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE);
         bgPlayer = bgPlayerView;
+        this.bgImage = bgImage;
         String prefix = prefix(context);
         String type = sp.getString(prefix + "type", "none");
         String path = sp.getString(prefix + "path", "");
 
         // 先把上一层的残留画面清掉，避免换片后旧图/旧帧还留在屏上
         bgImage.setImageDrawable(null);
+
+        if (isSlideOn(context)) {
+            setupSlide(context);
+            return;
+        }
 
         if (type.equals("image") && !path.isEmpty()) {
             bgPlayerView.setVisibility(View.GONE);
@@ -91,7 +109,74 @@ public class WallpaperUtil {
         String prefix = prefix(c);
         String type = sp.getString(prefix + "type", "none");
         String path = sp.getString(prefix + "path", "");
+        if (isSlideOn(c)) return "slide|" + sp.getString("slide_urls", "");
         return type + "|" + path + "|" + fileStamp(path);
+    }
+
+    /** 保存勾选的图集为轮播背景；urls/gifs 一一对应 */
+    public static void saveSlideList(Context c, List<String> urls, List<Boolean> gifs) {
+        JSONArray u = new JSONArray();
+        JSONArray g = new JSONArray();
+        for (int i = 0; i < urls.size(); i++) {
+            u.put(urls.get(i));
+            g.put(i < gifs.size() && gifs.get(i));
+        }
+        c.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("slide_on", true)
+                .putString("slide_urls", u.toString())
+                .putString("slide_gifs", g.toString())
+                .putInt("slide_interval", 8)
+                .apply();
+    }
+
+    /** 关闭轮播，回到单张壁纸 */
+    public static void clearSlide(Context c) {
+        c.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("slide_on", false).apply();
+    }
+
+    /** 轮播是否已开启且至少有一张 */
+    public static boolean isSlideOn(Context c) {
+        try {
+            SharedPreferences sp = c.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE);
+            if (!sp.getBoolean("slide_on", false)) return false;
+            JSONArray u = new JSONArray(sp.getString("slide_urls", "[]"));
+            return u.length() > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void setupSlide(Context ctx) {
+        try {
+            JSONArray u = new JSONArray(sp.getString("slide_urls", "[]"));
+            slideUrls = new ArrayList<>();
+            for (int i = 0; i < u.length(); i++) slideUrls.add(u.getString(i));
+            bgPlayer.setVisibility(View.GONE);
+            bgImage.setVisibility(View.VISIBLE);
+            bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            slidePos = 0;
+            showCurrentSlide(ctx);
+            slideHandler = new Handler(Looper.getMainLooper());
+            final long interval = Math.max(3, sp.getInt("slide_interval", 8)) * 1000L;
+            slideHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (slideUrls == null || slideUrls.isEmpty()) return;
+                    slidePos = (slidePos + 1) % slideUrls.size();
+                    showCurrentSlide(ctx);
+                    slideHandler.postDelayed(this, interval);
+                }
+            }, interval);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showCurrentSlide(Context ctx) {
+        if (bgImage == null || slideUrls == null || slideUrls.isEmpty()) return;
+        try {
+            Glide.with(ctx).load(slideUrls.get(slidePos)).into(bgImage);
+        } catch (Exception ignored) {
+        }
     }
 
     public static Uri toUri(String path) {
@@ -154,6 +239,7 @@ public class WallpaperUtil {
 
     public void release() {
         if (bgPlayer != null) bgPlayer.release();
+        if (slideHandler != null) slideHandler.removeCallbacksAndMessages(null);
     }
 
     private static final OkHttpClient BG_CLIENT = new OkHttpClient();
@@ -240,6 +326,8 @@ public class WallpaperUtil {
         } else {
             setWallpaper(c, "video", out.getAbsolutePath());
         }
+        // 单张新壁纸替换之前的轮播
+        sp.edit().putBoolean("slide_on", false).apply();
         return out.getAbsolutePath();
     }
 
