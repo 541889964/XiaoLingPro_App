@@ -357,6 +357,40 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    /** 扫描本机音频并放进首页列表 */
+    private void loadLocalMusic() {
+        setTab(TAB_HOME);
+        String perm = audioPermission();
+        if (ContextCompat.checkSelfPermission(this, perm)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{perm}, 72);
+            toast("需要音频读取权限，授权后再点一次「本地音乐」");
+            return;
+        }
+        loading.setVisibility(View.VISIBLE);
+        emptyBox.setVisibility(View.GONE);
+        new Thread(() -> {
+            List<String[]> list = LocalMusic.scan(this);
+            ui.post(() -> {
+                loading.setVisibility(View.GONE);
+                data.clear();
+                data.addAll(list);
+                curKey = "";
+                hasMore = false;
+                render();
+                MusicMeta.prefetchList(list, 8);
+                toast(list.isEmpty() ? "本机没搜到音频文件" : "本机音乐 " + list.size() + " 首");
+            });
+        }).start();
+    }
+
+    private String audioPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            return android.Manifest.permission.READ_MEDIA_AUDIO;
+        }
+        return android.Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
     /** 滚到底自动翻页，30 首一页，可以一直翻 */
     private void loadMore() {
         if (loadingMore || !hasMore || curKey.isEmpty() || tab != TAB_HOME) return;
@@ -397,6 +431,24 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         chipScroll.setVisibility(View.VISIBLE);
+        TextView localChip = new TextView(this);
+        localChip.setText("本地音乐");
+        localChip.setTextSize(11);
+        localChip.setTextColor(Icons.CYAN);
+        localChip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
+                Icons.dp(this, 14), Icons.dp(this, 8));
+        GradientDrawable localBg = new GradientDrawable();
+        localBg.setCornerRadius(Icons.dp(this, 14));
+        localBg.setColor(0x14FFFFFF);
+        localBg.setStroke(Icons.dp(this, 0.8f), 0x66FFB387);
+        localChip.setBackground(localBg);
+        LinearLayout.LayoutParams localLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        localLp.rightMargin = Icons.dp(this, 8);
+        localChip.setLayoutParams(localLp);
+        localChip.setOnClickListener(v -> loadLocalMusic());
+        Icons.press(localChip);
+        chipRow.addView(localChip);
         int max = Math.min(words.size(), 12);
         for (int i = 0; i < max; i++) {
             final String w = words.get(i);

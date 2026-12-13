@@ -468,6 +468,22 @@ public class MusicService extends Service {
         }
         broadcastState();
 
+        if (LocalMusic.isLocal(song[0])) {
+            final String localUri = LocalMusic.localUri(song[0]);
+            handler.post(() -> {
+                if (player == null) return;
+                player.setPlaybackParameters(new PlaybackParameters(speed));
+                player.setMediaItem(MediaItem.fromUri(localUri));
+                player.prepare();
+                requestFocus();
+                player.play();
+                restoreVolume();
+                updateNotification();
+                broadcastState();
+            });
+            return;
+        }
+
         new Thread(() -> {
             try {
                 final String url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));

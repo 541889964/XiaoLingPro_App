@@ -175,7 +175,9 @@ public class MusicMeta {
     }
 
     private static File lrcFile(String rid) {
-        return new File(dir, rid + ".lrc");
+        String safe = rid == null ? "x" : rid.replaceAll("[^a-zA-Z0-9]", "_");
+        if (safe.length() > 64) safe = safe.substring(0, 64);
+        return new File(dir, safe + ".lrc");
     }
 
     private static Info readDisk(String rid) {
