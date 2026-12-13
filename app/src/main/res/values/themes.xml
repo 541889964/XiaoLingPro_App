@@ -15,5 +15,10 @@
         <item name="android:windowMinWidthMajor">300dp</item>
         <item name="colorPrimary">#FF0A84FF</item>
         <item name="colorOnPrimary">#FFFFFF</item>
+        <!-- 覆盖 Material 弹窗默认灰色面板，避免盖在玻璃背景上 -->
+        <item name="android:colorBackground">#F21B1533</item>
+        <item name="colorSurface">#F21B1533</item>
+        <item name="colorSurfaceVariant">#F2221B4D</item>
+        <item name="colorOnSurface">#F0EDEB</item>
     </style>
 </resources>
