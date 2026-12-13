@@ -52,7 +52,8 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int TAB_HOME = 0;
     private static final int TAB_FAV = 1;
-    private static final int TAB_ME = 2;
+    private static final int TAB_DOU = 2;
+    private static final int TAB_ME = 3;
 
     private int tab = TAB_HOME;
 
@@ -62,11 +63,11 @@ public class MainActivity extends AppCompatActivity {
 
     private EditText etSearch;
     private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
-    private TextView tvNavHome, tvNavFav, tvNavMe;
+    private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
-    private View emptyBox, loading, playerBar, meArea, listArea, chipScroll, avatarBox, searchBox, navBar;
-    private ImageView iconNavHome, iconNavFav, iconNavMe;
-    private LinearLayout chipRow, meList;
+    private View emptyBox, loading, playerBar, meArea, douArea, listArea, chipScroll, avatarBox, searchBox, navBar;
+    private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
+    private LinearLayout chipRow, meList, douList;
 
     private EditText etLink;
     private TextView tvParseInfo;
@@ -102,6 +103,7 @@ public class MainActivity extends AppCompatActivity {
 
         buildChips();
         buildMe();
+        buildDouyin();
         setTab(TAB_HOME);
         bindAvatar();
         render();
@@ -135,10 +137,12 @@ public class MainActivity extends AppCompatActivity {
         loading = findViewById(R.id.loading);
         playerBar = findViewById(R.id.playerBar);
         meArea = findViewById(R.id.meArea);
+        douArea = findViewById(R.id.douArea);
         listArea = findViewById(R.id.listArea);
         chipScroll = findViewById(R.id.chipScroll);
         chipRow = findViewById(R.id.chipRow);
         meList = findViewById(R.id.meList);
+        douList = findViewById(R.id.douList);
         tvSongName = findViewById(R.id.tvSongName);
         tvSongSinger = findViewById(R.id.tvSongSinger);
         ivCoverIcon = findViewById(R.id.ivCoverIcon);
@@ -150,9 +154,11 @@ public class MainActivity extends AppCompatActivity {
         navBar = findViewById(R.id.navBar);
         iconNavHome = findViewById(R.id.iconNavHome);
         iconNavFav = findViewById(R.id.iconNavFav);
+        iconNavDou = findViewById(R.id.iconNavDou);
         iconNavMe = findViewById(R.id.iconNavMe);
         tvNavHome = findViewById(R.id.tvNavHome);
         tvNavFav = findViewById(R.id.tvNavFav);
+        tvNavDou = findViewById(R.id.tvNavDou);
         tvNavMe = findViewById(R.id.tvNavMe);
     }
 
@@ -180,6 +186,7 @@ public class MainActivity extends AppCompatActivity {
 
         Icons.set(iconNavHome, "home", Icons.CYAN);
         Icons.set(iconNavFav, "heart", Icons.DIM);
+        Icons.set(iconNavDou, "video", Icons.DIM);
         Icons.set(iconNavMe, "user", Icons.DIM);
 
         Icons.press(btnPlayMini);
@@ -206,7 +213,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnScan).setOnClickListener(v -> {
-            setTab(TAB_ME);
+            setTab(TAB_DOU);
             if (etLink != null) etLink.requestFocus();
         });
         findViewById(R.id.btnAuthorTop).setOnClickListener(v ->
@@ -404,6 +411,7 @@ public class MainActivity extends AppCompatActivity {
     private void initNav() {
         findViewById(R.id.navHome).setOnClickListener(v -> setTab(TAB_HOME));
         findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
+        findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));
         findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
     }
 
@@ -411,39 +419,29 @@ public class MainActivity extends AppCompatActivity {
         tab = t;
         Icons.set(iconNavHome, "home", t == TAB_HOME ? Icons.CYAN : Icons.DIM);
         Icons.set(iconNavFav, "heart", t == TAB_FAV ? Icons.CYAN : Icons.DIM);
+        Icons.set(iconNavDou, "video", t == TAB_DOU ? Icons.CYAN : Icons.DIM);
         Icons.set(iconNavMe, "user", t == TAB_ME ? Icons.CYAN : Icons.DIM);
         tvNavHome.setTextColor(t == TAB_HOME ? Icons.CYAN : 0x8CA9BDD1);
         tvNavFav.setTextColor(t == TAB_FAV ? Icons.CYAN : 0x8CA9BDD1);
+        tvNavDou.setTextColor(t == TAB_DOU ? Icons.CYAN : 0x8CA9BDD1);
         tvNavMe.setTextColor(t == TAB_ME ? Icons.CYAN : 0x8CA9BDD1);
 
-        View iconSel = t == TAB_HOME ? iconNavHome : (t == TAB_FAV ? iconNavFav : iconNavMe);
+        View iconSel = t == TAB_HOME ? iconNavHome : t == TAB_FAV ? iconNavFav
+                : t == TAB_DOU ? iconNavDou : iconNavMe;
         iconSel.setScaleX(0.78f);
         iconSel.setScaleY(0.78f);
         iconSel.animate().scaleX(1f).scaleY(1f).setDuration(280)
                 .setInterpolator(new OvershootInterpolator(1.8f)).start();
 
-        boolean me = t == TAB_ME;
-        final View in = me ? meArea : listArea;
-        final View out = me ? listArea : meArea;
-        if (out != in && out.getVisibility() == View.VISIBLE) {
-            out.animate().cancel();
-            out.animate().alpha(0f).translationY(-Icons.dp(this, 7))
-                    .setDuration(110).setInterpolator(new AccelerateInterpolator())
-                    .withEndAction(() -> {
-                        out.setVisibility(View.GONE);
-                        out.setAlpha(1f);
-                        out.setTranslationY(0);
-                        in.setVisibility(View.VISIBLE);
-                        in.setAlpha(0f);
-                        in.setTranslationY(Icons.dp(this, 18));
-                        in.animate().alpha(1f).translationY(0f).setDuration(300)
-                                .setInterpolator(new DecelerateInterpolator(2f)).start();
-                    }).start();
-        } else if (in.getVisibility() != View.VISIBLE) {
-            in.setVisibility(View.VISIBLE);
-        }
+        final View in;
+        if (t == TAB_DOU) in = douArea;
+        else if (t == TAB_ME) in = meArea;
+        else in = listArea;
+        switchArea(in);
+
+        boolean people = t == TAB_ME || t == TAB_DOU;
         chipScroll.animate().cancel();
-        if (me) {
+        if (people) {
             chipScroll.animate().alpha(0f).translationY(-Icons.dp(this, 8)).setDuration(120)
                     .withEndAction(() -> chipScroll.setVisibility(View.GONE)).start();
         } else {
@@ -451,11 +449,15 @@ public class MainActivity extends AppCompatActivity {
             chipScroll.setAlpha(0f);
             chipScroll.setTranslationY(-Icons.dp(this, 8));
             chipScroll.animate().alpha(1f).translationY(0f).setDuration(260)
-                    .setInterpolator(new DecelerateInterpolator()).start();
+                    .setInterpolator(new DecelerateInterpolator(2f)).start();
         }
-        searchBox.setEnabled(!me);
+        searchBox.setEnabled(!people);
 
-        if (me) return;
+        if (t == TAB_DOU) {
+            buildDouyin();
+            return;
+        }
+        if (t == TAB_ME) return;
 
         data.clear();
         if (t == TAB_FAV) {
@@ -705,11 +707,11 @@ public class MainActivity extends AppCompatActivity {
         toast("官网链接已复制");
     }
 
-    // ==================== 我的 ====================
-    private void buildMe() {
-        meList.removeAllViews();
+    // ==================== 抖音解析（独立页） ====================
+    private void buildDouyin() {
+        if (douList.getChildCount() > 0) return;
 
-        meList.addView(sectionTitle("抖音解析", "video"));
+        douList.addView(sectionTitle("抖音解析", "video"));
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -718,13 +720,21 @@ public class MainActivity extends AppCompatActivity {
         Glass.apply(card, 20);
 
         etLink = new EditText(this);
-        etLink.setHint("粘贴抖音分享链接");
+        etLink.setHint("粘贴抖音分享链接或口令");
         etLink.setTextSize(13);
         etLink.setSingleLine(true);
         etLink.setTextColor(Icons.TEXT);
         etLink.setHintTextColor(0x668FA9BC);
         etLink.setBackground(null);
         etLink.setPadding(0, Icons.dp(this, 6), 0, Icons.dp(this, 6));
+        etLink.setOnEditorActionListener((v, action, event) -> {
+            if (action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_DONE
+                    || action == EditorInfo.IME_ACTION_SEARCH) {
+                doParse();
+                return true;
+            }
+            return false;
+        });
         card.addView(etLink, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 46)));
 
@@ -733,12 +743,12 @@ public class MainActivity extends AppCompatActivity {
         parseRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView btnParse = new TextView(this);
-        btnParse.setText("解析");
+        btnParse.setText("开始解析");
         btnParse.setTextSize(13);
         btnParse.setTextColor(0xFF051016);
         btnParse.setGravity(Gravity.CENTER);
-        btnParse.setPadding(Icons.dp(this, 18), Icons.dp(this, 10),
-                Icons.dp(this, 18), Icons.dp(this, 10));
+        btnParse.setPadding(Icons.dp(this, 18), Icons.dp(this, 11),
+                Icons.dp(this, 18), Icons.dp(this, 11));
         GradientDrawable btnBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{0xFFFFB387, 0xFFFF9268});
@@ -746,7 +756,9 @@ public class MainActivity extends AppCompatActivity {
         btnParse.setBackground(btnBg);
         btnParse.setOnClickListener(v -> doParse());
         Icons.press(btnParse);
-        parseRow.addView(btnParse);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        parseRow.addView(btnParse, bp);
 
         btnParsePlay = new ImageView(this);
         Icons.set(btnParsePlay, "play", Icons.TEXT);
@@ -775,9 +787,28 @@ public class MainActivity extends AppCompatActivity {
         tvParseInfo.setTextSize(11);
         tvParseInfo.setTextColor(0x99F0D6C6);
         tvParseInfo.setPadding(0, Icons.dp(this, 10), 0, 0);
+        tvParseInfo.setLineSpacing(Icons.dp(this, 3), 1f);
         card.addView(tvParseInfo);
 
-        meList.addView(card, blockLp(8));
+        douList.addView(card, blockLp(8));
+
+        LinearLayout hint = new LinearLayout(this);
+        hint.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(hint, 18);
+        hint.setPadding(Icons.dp(this, 14), Icons.dp(this, 12),
+                Icons.dp(this, 14), Icons.dp(this, 12));
+        TextView hintText = new TextView(this);
+        hintText.setText("支持无水印视频与图集原图；多条线路同时竞速，先返回可用结果的胜出。已删除、私密、仅好友可见的内容解析不了，失败时可换个网络重试。");
+        hintText.setTextSize(11);
+        hintText.setTextColor(0x99F0D6C6);
+        hintText.setLineSpacing(Icons.dp(this, 3), 1f);
+        hint.addView(hintText);
+        douList.addView(hint, blockLp(8));
+    }
+
+    // ==================== 我的 ====================
+    private void buildMe() {
+        meList.removeAllViews();
 
         // 下载任务：所有下载的进度和结果都在这，失败也能看到原因
         meList.addView(sectionTitle("下载任务", "download"));
@@ -1518,6 +1549,7 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         bindAvatar();
         if (tab == TAB_ME) buildMe();
+        if (tab == TAB_DOU) buildDouyin();
     }
 
     @Override

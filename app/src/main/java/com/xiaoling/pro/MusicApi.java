@@ -37,7 +37,8 @@ public class MusicApi {
 
     /** 分页搜索：pn=页码（每页 30 首），翻页就能一直往下加载 */
     public static List<String[]> search(String kw, int page) throws Exception {
-        String api = "https://search.kuwo.cn/r.s?all=" + URLEncoder.encode(kw, "UTF-8")
+        String base = RemoteConfig.music("search", "https://search.kuwo.cn/r.s");
+        String api = base + "?all=" + URLEncoder.encode(kw, "UTF-8")
                 + "&ft=music&client=kt&mobi=1&vipver=1&pn=" + Math.max(page, 0)
                 + "&rn=30&rformat=json&encoding=utf8";
         String body = get(api);
@@ -125,7 +126,8 @@ public class MusicApi {
     private static String anti(String rid, String fmt) {
         HttpURLConnection c = null;
         try {
-            String api = "http://antiserver.kuwo.cn/anti.s?type=convert_url&format=" + fmt
+            String base = RemoteConfig.music("anti", "http://antiserver.kuwo.cn/anti.s");
+            String api = base + "?type=convert_url&format=" + fmt
                     + "&response=url&rid=MUSIC_" + rid;
             c = (HttpURLConnection) new URL(api).openConnection();
             c.setInstanceFollowRedirects(false);
@@ -152,7 +154,8 @@ public class MusicApi {
     public static String cover(String rid) {
         HttpURLConnection c = null;
         try {
-            String api = "http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic"
+            String base = RemoteConfig.music("cover", "http://artistpicserver.kuwo.cn/pic.web");
+            String api = base + "?corp=kuwo&type=rid_pic"
                     + "&pictype=500&size=500&rid=" + rid;
             c = (HttpURLConnection) new URL(api).openConnection();
             c.setConnectTimeout(6000);
@@ -284,7 +287,8 @@ public class MusicApi {
         if (name == null || name.trim().isEmpty()) return out;
         try {
             String kw = name.trim() + (artist == null || artist.trim().isEmpty() ? "" : " " + artist.trim());
-            String body = okhttp3Get("https://search.kuwo.cn/r.s?all=" + URLEncoder.encode(kw, "UTF-8")
+            String sbase = RemoteConfig.music("search", "https://search.kuwo.cn/r.s");
+            String body = okhttp3Get(sbase + "?all=" + URLEncoder.encode(kw, "UTF-8")
                     + "&ft=music&client=kt&mobi=1&vipver=1&pn=0&rn=6&rformat=json&encoding=utf8");
             if (body == null) return out;
             JSONArray arr = null;

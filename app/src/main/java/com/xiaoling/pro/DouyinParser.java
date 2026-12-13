@@ -31,44 +31,6 @@ public class DouyinParser {
     private static final Pattern VIDEO_HOST = Pattern.compile("douyinvod|video/tos|aweme/v1/play|\\.mp4", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMG_EXT = Pattern.compile("\\.(jpg|jpeg|png|webp|heic|heif)", Pattern.CASE_INSENSITIVE);
 
-    /** 第三方候选接口（base 后面拼 url=分享链接），分两波竞速取用；挂掉的接口会快速返回空，不阻塞胜出者 */
-    private static final String[] PEERS = {
-            // —— 第一波：较常见、历史上存活较久的 ——
-            "https://api.pearktrue.cn/api/douyin/?url=",
-            "https://api.oioweb.cn/api/common/douyin?url=",
-            "https://api.oioweb.cn/api/dy?url=",
-            "https://api.52vmy.cn/api/wl/dy?url=",
-            "https://api.52vmy.cn/api/video/douyin?url=",
-            "https://api.lolimi.cn/API/dy/?url=",
-            "https://api.yyy001.com/api/douyin?url=",
-            "https://api.zxki.cn/api/douyin?url=",
-            "https://api.qqsuu.cn/api/dm-douyin?url=",
-            // —— 第二波：补充候选，第一波都没命中再尝试 ——
-            "https://api.nxvav.cn/api/douyin/?url=",
-            "https://api.xygeng.cn/api/douyin?url=",
-            "https://api.dzzui.com/api/dy?url=",
-            "https://api.mir6.com/api/douyin?url=",
-            "https://api.hanximeng.com/api/douyin?url=",
-            "https://api.aa1.cn/api/douyin/index.php?url=",
-            "https://api.junzaiz.cn/api/douyin?url=",
-            "https://api.kanmi.top/api/douyin?url=",
-            "https://api.gc66.cn/api/douyin?url=",
-            "https://api.vvhan.com/api/douyin?url=",
-            "https://api.xingzhige.com/API/douyin/?url=",
-            "https://api.btstu.cn/douyin/api.php?url=",
-            "https://api.jkyai.cn/api/douyin?url=",
-            "https://api.mcusp.cn/api/douyin?url=",
-            "https://api.hkk.ren/api/douyin?url=",
-            "https://api.chenxiyi.top/api/dy?url=",
-            "https://api.kfzz.xyz/api/douyin?url=",
-            "https://api.cenguigui.cn/api/dy/xjz.php?url=",
-            "https://api.kxjz.xyz/api/douyin?url=",
-            "https://api.255000.xyz/api/douyin?url=",
-            "https://api.52pan.com/api/douyin?url=",
-            "https://api.9420.lol/api/douyin?url=",
-            "https://api.shendezhuren.cn/api/douyin?url=",
-    };
-
     /** 一个清晰度 */
     public static class Quality {
         public final String label;
@@ -118,14 +80,18 @@ public class DouyinParser {
         final String shareLink = link;
         final String awemeId = id;
 
+        // 接口池来自云端配置（RemoteConfig），云端不可用时回退本地默认
+        final List<String> peers = RemoteConfig.douyinPeers();
+        int split = Math.min(9, peers.size());
+
         // 第一波：已验证接口 + 官方接口 + 前 9 个候选
         List<ParserTask> wave1 = new ArrayList<>();
         wave1.add(() -> fromBugpk(shareLink));
         wave1.add(() -> awemeId.isEmpty() ? null : fromItemInfo(awemeId));
         wave1.add(() -> awemeId.isEmpty() ? null : fromMobileDetail(awemeId));
         wave1.add(() -> awemeId.isEmpty() ? null : fromPage(awemeId));
-        for (int i = 0; i < 9 && i < PEERS.length; i++) {
-            final String base = PEERS[i];
+        for (int i = 0; i < split; i++) {
+            final String base = peers.get(i);
             wave1.add(() -> fromGeneric(base, shareLink));
         }
         Result r = race(wave1, 6000);
@@ -133,8 +99,8 @@ public class DouyinParser {
 
         // 第二波：剩余候选接口
         List<ParserTask> wave2 = new ArrayList<>();
-        for (int i = 9; i < PEERS.length; i++) {
-            final String base = PEERS[i];
+        for (int i = split; i < peers.size(); i++) {
+            final String base = peers.get(i);
             wave2.add(() -> fromGeneric(base, shareLink));
         }
         r = race(wave2, 6000);

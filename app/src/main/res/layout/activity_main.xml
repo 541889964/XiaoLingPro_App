@@ -226,6 +226,24 @@
                 android:visibility="gone" />
         </FrameLayout>
 
+        <!-- 抖音解析（独立页） -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/douArea"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="1"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/douList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="10dp" />
+        </androidx.core.widget.NestedScrollView>
+
         <!-- 我的 -->
         <androidx.core.widget.NestedScrollView
             android:id="@+id/meArea"
@@ -369,6 +387,31 @@
                     android:includeFontPadding="false"
                     android:letterSpacing="0.12"
                     android:text="收藏"
+                    android:textColor="#8CA9BDD1"
+                    android:textSize="9sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/navDou"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/iconNavDou"
+                    android:layout_width="21dp"
+                    android:layout_height="21dp" />
+
+                <TextView
+                    android:id="@+id/tvNavDou"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="0.12"
+                    android:text="解析"
                     android:textColor="#8CA9BDD1"
                     android:textSize="9sp" />
             </LinearLayout>

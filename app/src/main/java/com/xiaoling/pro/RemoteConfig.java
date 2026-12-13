@@ -1,0 +1,154 @@
+package com.xiaoling.pro;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 云端配置：抖音解析接口池、音乐搜索/音源基址等都放在官网 config.json 里，
+ * 发版后可以不改 App 就更新线路。拉不到或解析失败时，一律回退到本地内置默认值。
+ *
+ * 配置结构：
+ * {
+ *   "douyin_peers": [ "https://...?url=", ... ],
+ *   "music": { "search": "...", "anti": "...", "cover": "...", "lrclib": "..." }
+ * }
+ */
+public final class RemoteConfig {
+
+    public static final String CONFIG_URL =
+            "https://541889964.github.io/xiaolingpro-site/config.json";
+
+    private static final String PREFS = "remote_config";
+    private static final String KEY_JSON = "json";
+    private static final String KEY_TS = "ts";
+
+    /** 内置兜底：云端不可用时用这套 */
+    private static final String[] DEFAULT_PEERS = {
+            "https://api.pearktrue.cn/api/douyin/?url=",
+            "https://api.oioweb.cn/api/common/douyin?url=",
+            "https://api.oioweb.cn/api/dy?url=",
+            "https://api.52vmy.cn/api/wl/dy?url=",
+            "https://api.52vmy.cn/api/video/douyin?url=",
+            "https://api.lolimi.cn/API/dy/?url=",
+            "https://api.yyy001.com/api/douyin?url=",
+            "https://api.zxki.cn/api/douyin?url=",
+            "https://api.qqsuu.cn/api/dm-douyin?url=",
+            "https://api.nxvav.cn/api/douyin/?url=",
+            "https://api.xygeng.cn/api/douyin?url=",
+            "https://api.dzzui.com/api/dy?url=",
+            "https://api.mir6.com/api/douyin?url=",
+            "https://api.hanximeng.com/api/douyin?url=",
+            "https://api.aa1.cn/api/douyin/index.php?url=",
+            "https://api.junzaiz.cn/api/douyin?url=",
+            "https://api.kanmi.top/api/douyin?url=",
+            "https://api.gc66.cn/api/douyin?url=",
+            "https://api.vvhan.com/api/douyin?url=",
+            "https://api.xingzhige.com/API/douyin/?url=",
+            "https://api.btstu.cn/douyin/api.php?url=",
+            "https://api.jkyai.cn/api/douyin?url=",
+            "https://api.mcusp.cn/api/douyin?url=",
+            "https://api.hkk.ren/api/douyin?url=",
+            "https://api.chenxiyi.top/api/dy?url=",
+            "https://api.kfzz.xyz/api/douyin?url=",
+            "https://api.cenguigui.cn/api/dy/xjz.php?url=",
+            "https://api.kxjz.xyz/api/douyin?url=",
+            "https://api.255000.xyz/api/douyin?url=",
+            "https://api.52pan.com/api/douyin?url=",
+            "https://api.9420.lol/api/douyin?url=",
+            "https://api.shendezhuren.cn/api/douyin?url=",
+    };
+
+    private static volatile JSONObject cached;
+    private static final AtomicBoolean refreshing = new AtomicBoolean(false);
+
+    private RemoteConfig() {
+    }
+
+    /** 应用启动时调用：先读本地缓存，再后台拉一次最新配置 */
+    public static void init(Context ctx) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String json = sp.getString(KEY_JSON, "");
+            if (!json.isEmpty()) {
+                cached = (JSONObject) new JSONTokener(json).nextValue();
+            }
+        } catch (Exception ignored) {
+        }
+        refresh(ctx.getApplicationContext());
+    }
+
+    private static void refresh(final Context app) {
+        if (!refreshing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "XiaoLingPro/11.7");
+                c.setRequestProperty("Cache-Control", "no-cache");
+                if (c.getResponseCode() != 200) return;
+                BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+                r.close();
+                JSONObject o = (JSONObject) new JSONTokener(sb.toString()).nextValue();
+                cached = o;
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_JSON, sb.toString())
+                        .putLong(KEY_TS, System.currentTimeMillis())
+                        .apply();
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+                refreshing.set(false);
+            }
+        }, "remote-config").start();
+    }
+
+    /** 云端抖音接口池；为空时回退本地默认 */
+    public static List<String> douyinPeers() {
+        List<String> out = new ArrayList<>();
+        JSONObject o = cached;
+        if (o != null) {
+            JSONArray arr = o.optJSONArray("douyin_peers");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "");
+                    if (s.startsWith("http") && !out.contains(s)) out.add(s);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            for (String s : DEFAULT_PEERS) out.add(s);
+        }
+        return out;
+    }
+
+    /** 音乐相关基址覆盖；缺省返回本地默认 */
+    public static String music(String key, String fallback) {
+        JSONObject o = cached;
+        if (o != null) {
+            JSONObject m = o.optJSONObject("music");
+            if (m != null) {
+                String v = m.optString(key, "");
+                if (!v.isEmpty()) return v;
+            }
+        }
+        return fallback;
+    }
+}

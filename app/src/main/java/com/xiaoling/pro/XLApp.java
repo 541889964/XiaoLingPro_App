@@ -30,6 +30,7 @@ public class XLApp extends Application {
     public void onCreate() {
         super.onCreate();
         MusicMeta.init(this);
+        RemoteConfig.init(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle b) {
