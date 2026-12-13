@@ -10,7 +10,7 @@ android {
         applicationId "com.xiaoling.pro"
         minSdk 27
         targetSdk 36
-        versionCode 41
+        versionCode 42
         versionName "11.7"
         // 只保留 arm64：2018 年后的手机基本都是 64 位，省掉 32 位那套 native 库
         ndk {

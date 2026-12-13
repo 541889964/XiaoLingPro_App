@@ -469,6 +469,27 @@ public class MainActivity extends AppCompatActivity {
         animateList();
     }
 
+    /** 三选一切换内容区：先收起其余，再淡入目标 */
+    private void switchArea(View in) {
+        View[] all = {listArea, douArea, meArea};
+        for (View v : all) {
+            if (v == in) continue;
+            if (v.getVisibility() == View.VISIBLE) {
+                v.animate().cancel();
+                v.setVisibility(View.GONE);
+                v.setAlpha(1f);
+                v.setTranslationY(0);
+            }
+        }
+        if (in.getVisibility() != View.VISIBLE) {
+            in.setVisibility(View.VISIBLE);
+            in.setAlpha(0f);
+            in.setTranslationY(Icons.dp(this, 18));
+            in.animate().alpha(1f).translationY(0f).setDuration(300)
+                    .setInterpolator(new DecelerateInterpolator(2f)).start();
+        }
+    }
+
     private final List<String[]> searchCache = new ArrayList<>();
     private int page = 0;
     private boolean hasMore = true;

@@ -86,6 +86,7 @@ public class LyricService extends Service {
     private WindowManager.LayoutParams islandParams;
 
     private BroadcastReceiver receiver;
+    private BroadcastReceiver uiReceiver;
     private boolean locked = false;
     private String currentRid = "";
     private final List<String[]> lines = new ArrayList<>();
@@ -487,7 +488,7 @@ public class LyricService extends Service {
     // ---------------- 广播 ----------------
 
     private void registerUiReceiver() {
-        BroadcastReceiver uiRx = new BroadcastReceiver() {
+        uiReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 ourAppForeground = intent.getBooleanExtra("foreground", false);
@@ -496,9 +497,9 @@ public class LyricService extends Service {
         };
         IntentFilter f = new IntentFilter(XLApp.ACTION_UI);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(uiRx, f, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(uiReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            registerReceiver(uiRx, f);
+            registerReceiver(uiReceiver, f);
         }
     }
 
@@ -666,6 +667,10 @@ public class LyricService extends Service {
         }
         try {
             unregisterReceiver(receiver);
+        } catch (Exception ignored) {
+        }
+        try {
+            if (uiReceiver != null) unregisterReceiver(uiReceiver);
         } catch (Exception ignored) {
         }
         removeLyricWindow();
