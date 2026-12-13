@@ -9,6 +9,7 @@ import android.provider.MediaStore;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -109,6 +110,79 @@ public class DownloadUtil {
                 });
             }
         }).start();
+    }
+
+    /** 下载成字节数组（不落 Downloads），供转码前先拿到原始内容判断类型 */
+    public static byte[] downloadBytes(String url) throws Exception {
+        Request req = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://www.douyin.com/")
+                .build();
+        Response resp = CLIENT.newCall(req).execute();
+        try {
+            if (!resp.isSuccessful()) throw new Exception("服务器返回 " + resp.code());
+            ResponseBody body = resp.body();
+            if (body == null) throw new Exception("响应为空");
+            return body.bytes();
+        } finally {
+            resp.close();
+        }
+    }
+
+    /** 把已有本地文件写入「下载/XiaoLingPro」，返回展示路径 */
+    public static String saveFile(Context ctx, File src, String displayName, String mime) throws Exception {
+        byte[] data = readAll(src);
+        return saveBytes(ctx, data, displayName, mime);
+    }
+
+    /** 把字节写入「下载/XiaoLingPro」，返回展示路径 */
+    public static String saveBytes(Context ctx, byte[] data, String displayName, String mime) throws Exception {
+        if (data == null || data.length == 0) throw new Exception("内容为空");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/XiaoLingPro");
+            Uri target = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (target == null) throw new Exception("创建文件失败");
+            OutputStream os = ctx.getContentResolver().openOutputStream(target);
+            if (os == null) throw new Exception("无法写入文件");
+            try {
+                os.write(data);
+                os.flush();
+            } finally {
+                try { os.close(); } catch (Exception ignored) {}
+            }
+            return "下载/XiaoLingPro/" + displayName;
+        } else {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("创建目录失败");
+            File out = new File(dir, displayName);
+            FileOutputStream fos = new FileOutputStream(out);
+            try {
+                fos.write(data);
+                fos.flush();
+            } finally {
+                try { fos.close(); } catch (Exception ignored) {}
+            }
+            return out.getAbsolutePath();
+        }
+    }
+
+    private static byte[] readAll(File f) throws Exception {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        FileInputStream fis = new FileInputStream(f);
+        try {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) bos.write(buf, 0, n);
+        } finally {
+            try { fis.close(); } catch (Exception ignored) {}
+        }
+        return bos.toByteArray();
     }
 
     private static String doDownload(Context ctx, String url, String fileName, String mime) throws Exception {

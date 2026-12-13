@@ -38,6 +38,8 @@ import android.view.animation.OvershootInterpolator;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -78,6 +80,7 @@ public class MainActivity extends AppCompatActivity {
     private ImageView btnParseQuality, btnParseCover, btnParseAudio, btnParseFav;
     private ImageView tvParseCover;
     private TextView tvParseStatus;
+    private LinearLayout galleryBox;
     private EditText etLinkFilter;
     private LinearLayout favList;
     private long parseStartMs;
@@ -836,6 +839,12 @@ public class MainActivity extends AppCompatActivity {
         }
         card.addView(actRow);
 
+        galleryBox = new LinearLayout(this);
+        galleryBox.setOrientation(LinearLayout.VERTICAL);
+        galleryBox.setVisibility(View.GONE);
+        card.addView(galleryBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         tvParseInfo = new TextView(this);
         tvParseInfo.setTextSize(11);
         tvParseInfo.setTextColor(0x99F0D6C6);
@@ -857,22 +866,8 @@ public class MainActivity extends AppCompatActivity {
         Glass.apply(toolCard, 18);
         toolCard.addView(featureRow("link", "剪贴板一键导入", "自动识别口令 / 短链", v -> pasteFromClipboard()));
         toolCard.addView(featureRow("bolt", "多线路竞速", "多接口同时竞速，先返回者胜出并显示耗时", v -> doParse()));
-        toolCard.addView(featureRow("video", "视频 / 图集切换", "图集原图与无水印视频分开取用", v -> {
-            if (parseResult != null) {
-                if (parseResult.isImageSet()) showImageSheet(parseResult);
-                else showQualitySheet(parseResult);
-            } else toast("先解析一条内容");
-        }));
-        toolCard.addView(featureRow("grid", "清晰度选择", "原画 / 1080P / 720P 等多档切换", v -> {
-            if (parseResult != null) showQualitySheet(parseResult);
-        }));
-        toolCard.addView(featureRow("camera", "提取封面", "把作品封面保存到相册", v -> saveCover()));
-        toolCard.addView(featureRow("music", "提取音频", "下载作品配乐（若有独立音频）", v -> saveAudio()));
         toolCard.addView(featureRow("heart", "解析收藏夹", "收藏常用作品，下次一键再解析", v -> renderFavorites()));
         toolCard.addView(featureRow("list", "批量解析", "多行粘贴，逐条入队解析", v -> doBatch()));
-        toolCard.addView(featureRow("search", "历史搜索", "按关键字过滤最近解析记录", v -> {
-            if (etLinkFilter != null) etLinkFilter.requestFocus();
-        }));
         toolCard.addView(featureRow("spark", "线路健康度", "记录成功 / 失败与平均耗时，择优推荐", v -> showLineStat()));
         douList.addView(toolCard, blockLp(8));
 
@@ -1739,15 +1734,98 @@ public class MainActivity extends AppCompatActivity {
         if (r.isImageSet()) {
             btnParsePlay.setVisibility(View.GONE);
             btnParseQuality.setVisibility(View.GONE);
-            showImageSheet(r);
+            renderGallery(r);
         } else {
             btnParsePlay.setVisibility(View.VISIBLE);
             btnParseQuality.setVisibility(r.videos.size() > 1 ? View.VISIBLE : View.GONE);
+            hideGallery();
             if (r.videos.size() > 1) showQualitySheet(r);
         }
         if (r.cover != null && !r.cover.isEmpty()) {
             tvParseCover.setVisibility(View.VISIBLE);
             Glide.with(this).load(r.cover).centerCrop().into(tvParseCover);
+        }
+    }
+
+    /** 图集直接铺在结果页：几张图就排几个封面，点封面单张操作 */
+    private void renderGallery(final DouyinParser.Result r) {
+        if (galleryBox == null) return;
+        galleryBox.removeAllViews();
+        final List<String> items = new ArrayList<>();
+        final List<Boolean> flags = new ArrayList<>();
+        for (String u : r.images) { items.add(u); flags.add(false); }
+        for (String u : r.gifs) { items.add(u); flags.add(true); }
+        if (items.isEmpty()) { hideGallery(); return; }
+
+        galleryBox.setVisibility(View.VISIBLE);
+
+        // 顶部：数量 + 保存全部
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView count = new TextView(this);
+        count.setText("图集 " + items.size() + " 张");
+        count.setTextSize(12);
+        count.setTextColor(Icons.TEXT);
+        top.addView(count, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView saveAll = textAction("保存全部", false);
+        saveAll.setOnClickListener(v -> {
+            int no = 1;
+            for (int k = 0; k < items.size(); k++) downloadImg(r.title, items.get(k), no++, flags.get(k));
+        });
+        LinearLayout.LayoutParams saLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Icons.dp(this, 36));
+        top.addView(saveAll, saLp);
+        galleryBox.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 封面网格：每行 3 个
+        int gap = Icons.dp(this, 8);
+        LinearLayout row = null;
+        for (int i = 0; i < items.size(); i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, gap, 0, 0);
+                galleryBox.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            final int index = i;
+            final String url = items.get(i);
+            final boolean gif = flags.get(i);
+            ImageView cell = new ImageView(this);
+            cell.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable cellBg = new GradientDrawable();
+            cellBg.setCornerRadius(Icons.dp(this, 12));
+            cellBg.setColor(0x1AFFFFFF);
+            cell.setBackground(cellBg);
+            Glide.with(this).load(url).centerCrop().into(cell);
+            Icons.press(cell);
+            cell.setOnClickListener(v -> openGalleryItem(r, index, url, gif));
+            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                    0, Icons.dp(this, 118), 1f);
+            if (index % 3 != 0) cellLp.leftMargin = gap;
+            row.addView(cell, cellLp);
+        }
+    }
+
+    /** 单个图集封面的操作菜单 */
+    private void openGalleryItem(final DouyinParser.Result r, final int index,
+                                 final String url, final boolean gif) {
+        Sheet.show(this, "第 " + (index + 1) + " 张",
+                new String[]{"download", "album", "video"},
+                new String[]{gif ? "转视频保存" : "保存这张", "设为背景", "复制直链"},
+                which -> {
+                    if (which == 0) downloadImg(r.title, url, index + 1, gif);
+                    else if (which == 1) setRemoteWallpaper(url, false);
+                    else copyText(url);
+                });
+    }
+
+    private void hideGallery() {
+        if (galleryBox != null) {
+            galleryBox.removeAllViews();
+            galleryBox.setVisibility(View.GONE);
         }
     }
 
@@ -1784,98 +1862,55 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** 图集：一次存全部，或者只存第一张 */
-    private void showImageSheet(final DouyinParser.Result r) {
-        if (r == null || (r.images.isEmpty() && r.gifs.isEmpty())) return;
-        final List<String> items = new ArrayList<>();
-        final List<Boolean> flags = new ArrayList<>();
-        for (String u : r.images) { items.add(u); flags.add(false); }
-        for (String u : r.gifs) { items.add(u); flags.add(true); }
-        final int total = items.size();
-
-        Sheet.show(this, "图集 " + total + " 张", new String[]{"album", "download", "link"},
-                new String[]{"逐张预览 / 保存", "全部保存到相册", "复制第一张直链"}, index -> {
-            if (index == 0) {
-                new ImagePreviewDialog(this, items, flags, new ImagePreviewDialog.Saver() {
-                    @Override
-                    public void saveOne(int i, String url, boolean gif) {
-                        downloadImg(r.title, url, i + 1, gif);
-                    }
-
-                    @Override
-                    public void saveAll() {
-                        int no = 1;
-                        for (int k = 0; k < items.size(); k++) {
-                            downloadImg(r.title, items.get(k), no++, flags.get(k));
-                        }
-                    }
-
-                    @Override
-                    public void applyBackground(String url, boolean gif) {
-                        setRemoteWallpaper(url, false);
-                    }
-
-                    @Override
-                    public void saveSelected(List<Integer> ids) {
-                        int no = 1;
-                        for (int i : ids) {
-                            downloadImg(r.title, items.get(i), no++, flags.get(i));
-                        }
-                    }
-
-                    @Override
-                    public void applySlideShow(List<Integer> ids) {
-                        List<String> urls = new ArrayList<>();
-                        List<Boolean> gifFlags = new ArrayList<>();
-                        for (int i : ids) {
-                            if (i >= 0 && i < items.size()) {
-                                urls.add(items.get(i));
-                                gifFlags.add(flags.get(i));
-                            }
-                        }
-                        if (urls.isEmpty()) { toast("先勾选要轮播的图"); return; }
-                        WallpaperUtil.saveSlideList(MainActivity.this, urls, gifFlags);
-                        applyWallpaper(true);
-                        toast("已开启轮播（" + urls.size() + " 张，循环切换）");
-                    }
-                }).show();
-            } else if (index == 1) {
-                toast("开始保存 " + total + " 张（动图按 .gif 原样保存）");
-                int no = 1;
-                for (int k = 0; k < items.size(); k++) {
-                    downloadImg(r.title, items.get(k), no++, flags.get(k));
-                }
-            } else if (index == 2) {
-                copyText(items.get(0));
-            }
-        });
-    }
-
-    /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面。下载前先校验直链可用 */
+    /** 保存图集图片；动图下载后转成视频保存，不存成静态图。下载前先校验直链可用 */
     private void downloadImg(String title, String url, int no, boolean gif) {
         if (url == null || !validMediaUrl(url)) {
             ui.post(() -> toast("第 " + no + " 张链接无效，已跳过"));
             return;
         }
+        final String base = safeName(title) + "_" + no;
         new Thread(() -> {
             if (!DouyinParser.reachable(url, 8000)) {
                 ui.post(() -> toast("第 " + no + " 张链接已失效，已跳过"));
                 return;
             }
-            String ext = gif ? ".gif" : ".jpg";
-            String mime = gif ? "image/gif" : "image/jpeg";
-            DownloadUtil.download(this, url, safeName(title) + "_" + no + ext, mime,
-                    new DownloadUtil.Callback() {
-                        @Override
-                        public void onDone(String path) {
-                            ui.post(() -> toast((gif ? "动图" : "图片") + "第 " + no + " 张已保存"));
-                        }
+            try {
+                byte[] data = DownloadUtil.downloadBytes(url);
+                if (data == null || data.length == 0) {
+                    ui.post(() -> toast("第 " + no + " 张下载内容为空，已跳过"));
+                    return;
+                }
+                boolean bodyIsVideo = GifToVideo.looksLikeVideo(data);
+                boolean bodyIsGif = GifToVideo.looksLikeGif(data);
 
-                        @Override
-                        public void onError(String msg) {
-                            ui.post(() -> toast("第 " + no + " 张失败：" + msg));
-                        }
-                    });
+                // 源内容本身就是视频（mp4/webm），直接按视频保存，不再降级成图
+                if (bodyIsVideo) {
+                    String path = DownloadUtil.saveBytes(this, data, base + ".mp4", "video/mp4");
+                    ui.post(() -> toast("第 " + no + " 张已按视频保存：" + path));
+                    return;
+                }
+                // 真正的 GIF：尝试编码成 mp4；失败兜底存回原 GIF
+                if (gif && bodyIsGif) {
+                    File tmpGif = new File(getCacheDir(), base + ".gif");
+                    File tmpMp4 = new File(getCacheDir(), base + ".mp4");
+                    FileOutputStream fos = new FileOutputStream(tmpGif);
+                    try { fos.write(data); fos.flush(); } finally { try { fos.close(); } catch (Exception ignored) {} }
+                    try {
+                        GifToVideo.convert(tmpGif, tmpMp4);
+                        String path = DownloadUtil.saveFile(this, tmpMp4, base + ".mp4", "video/mp4");
+                        ui.post(() -> toast("动图已转视频保存：" + path));
+                    } catch (Exception e) {
+                        String path = DownloadUtil.saveBytes(this, data, base + ".gif", "image/gif");
+                        ui.post(() -> toast("动图转视频未成功，已兜底保存：" + path));
+                    }
+                    return;
+                }
+                // 普通静态图
+                String path = DownloadUtil.saveBytes(this, data, base + ".jpg", "image/jpeg");
+                ui.post(() -> toast("第 " + no + " 张已保存：" + path));
+            } catch (Exception e) {
+                ui.post(() -> toast("第 " + no + " 张失败：" + (e.getMessage() == null ? "" : e.getMessage())));
+            }
         }).start();
     }
 
@@ -1906,7 +1941,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void downloadVideo() {
         if (parseResult != null && parseResult.isImageSet()) {
-            showImageSheet(parseResult);
+            renderGallery(parseResult);
+            toast("图集封面已展开，点封面可单张保存");
             return;
         }
         if (!validMediaUrl(parseUrl)) {

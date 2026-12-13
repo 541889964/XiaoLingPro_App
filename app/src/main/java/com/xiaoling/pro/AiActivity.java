@@ -490,13 +490,17 @@ public class AiActivity extends AppCompatActivity {
         String mem = AiMemory.digest(this);
         if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
         systemPrompt += "\n【能力边界】本机音乐的播放 / 暂停 / 切歌 / 打开播放器由客户端指令直接执行；用户让你放歌、切歌、暂停或打开播放器时，不要回复说自己无法控制播放器、不能发声或不能操作软件——这些动作由客户端落地，你只需确认指令已收到并回显当前播放状态。";
-        systemPrompt += "\n【可用本机指令】播放/暂停(TOGGLE)、暂停(PAUSE)、下一首(NEXT)、上一首(PREV)、打开播放器(OPEN_PLAYER)。用户意图落在这些范围内时，直接按指令处理，不要推脱。";
+        systemPrompt += "\n【可用本机指令】播放/暂停(TOGGLE)、暂停(PAUSE)、下一首(NEXT)、上一首(PREV)、打开播放器(OPEN_PLAYER)、按歌名搜索播放(PLAY_SONG，如「播放晴天」「帮我放最长的电影」)。用户说要听某首歌时，客户端会直接搜索并播放，不要推脱说自己无法放歌；回复只需确认正在播放的歌名。";
 
         // 明确的本机操作指令直接落地（受权限开关把关）；落地后用本地确认回复，不再打扰 AI
         String cmd = AiCommands.match(q);
         if (cmd != null) {
             boolean needPlayGate = cmd != AiCommands.OPEN_PLAYER;
             if (!needPlayGate || AiPerms.on(this, AiPerms.PLAY)) {
+                if (cmd == AiCommands.PLAY_SONG) {
+                    handlePlaySong();
+                    return;
+                }
                 boolean done = AiCommands.run(this, cmd);
                 if (done) {
                     String[] sn = MusicService.snapshot(this);
@@ -565,6 +569,57 @@ public class AiActivity extends AppCompatActivity {
                 replaceBubble(placeholder, "⚠ " + msg);
             }
         });
+    }
+
+    /**
+     * 按歌名搜索并后台播放：全程停留在对话页，分步回显「正在搜索 → 正在播放」。
+     */
+    private void handlePlaySong() {
+        final String kw = AiCommands.pendingSong == null ? "" : AiCommands.pendingSong.trim();
+        if (kw.isEmpty()) {
+            String m = "没听清想播放哪首歌，再说一次歌名试试";
+            addBubble("assistant", m);
+            store.appendMessage("assistant", m);
+            busy = false;
+            renderChips();
+            return;
+        }
+        String searching = "正在搜索《" + kw + "》…";
+        addBubble("assistant", searching);
+        store.appendMessage("assistant", searching);
+        busy = true;
+
+        new Thread(() -> {
+            List<String[]> res = AiCommands.searchSong(kw);
+            runOnUiThread(() -> {
+                if (res == null || res.isEmpty()) {
+                    String m = "没搜到《" + kw + "》，换个歌名或加上歌手再试试";
+                    addBubble("assistant", m);
+                    store.appendMessage("assistant", m);
+                    busy = false;
+                    renderChips();
+                    return;
+                }
+                ArrayList<String> queue = new ArrayList<>();
+                for (String[] s : res) {
+                    queue.add(s[0] + "\u0001" + s[1] + "\u0001" + s[2]);
+                }
+                Intent i = new Intent(this, MusicService.class);
+                i.setAction("PLAY_QUEUE");
+                i.putStringArrayListExtra("queue", queue);
+                i.putExtra("index", 0);
+                startService(i);
+
+                String[] top = res.get(0);
+                AiMemory.recordSong(this, top[0], top[1], top[2]);
+                String m = "正在播放：" + top[1]
+                        + (top[2] == null || top[2].isEmpty() ? "" : " - " + top[2]);
+                addBubble("assistant", m);
+                store.appendMessage("assistant", m);
+                busy = false;
+                renderChips();
+            });
+        }).start();
     }
 
     private void replaceBubble(int index, String text) {
