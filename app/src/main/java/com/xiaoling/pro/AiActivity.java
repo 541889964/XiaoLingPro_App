@@ -224,7 +224,7 @@ public class AiActivity extends AppCompatActivity {
         chipOpen.setOnClickListener(v -> { filterMode = "open"; rebuild.run(); });
         chipLocked.setOnClickListener(v -> { filterMode = "locked"; rebuild.run(); });
 
-        AlertDialog dlg = new AlertDialog.Builder(this)
+        AlertDialog dlg = glassBuilder()
                 .setTitle("选择共享 token")
                 .setView(box)
                 .setNegativeButton("关闭", null)
@@ -322,7 +322,7 @@ public class AiActivity extends AppCompatActivity {
         pwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         box.addView(pwd);
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, R.style.GlassDialog)
                 .setTitle(t.name.isEmpty() ? "加密共享 token" : t.name)
                 .setView(box)
                 .setPositiveButton("解锁并连接", (d, w) -> {
@@ -566,8 +566,15 @@ public class AiActivity extends AppCompatActivity {
         status.setText(statusText);
         status.setTextSize(11);
         status.setTextColor(0x99F0D6C6);
-        status.setPadding(0, 0, 0, Icons.dp(this, 12));
+        status.setPadding(0, 0, 0, Icons.dp(this, 6));
         box.addView(status);
+
+        TextView hint = new TextView(this);
+        hint.setText("长按会话可删除本地 + 云端记录");
+        hint.setTextSize(11);
+        hint.setTextColor(0x8CF7F0EB);
+        hint.setPadding(0, 0, 0, Icons.dp(this, 12));
+        box.addView(hint);
 
         TextView newRow = sessionRow("＋ 新建会话", false);
         newRow.setOnClickListener(v -> {
@@ -595,8 +602,8 @@ public class AiActivity extends AppCompatActivity {
             box.addView(row);
         }
 
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("会话列表（长按删除本地+云端）")
+        AlertDialog dlg = glassBuilder()
+                .setTitle("会话列表")
                 .setView(box)
                 .setNegativeButton("关闭", null)
                 .create();
@@ -605,7 +612,7 @@ public class AiActivity extends AppCompatActivity {
     }
 
     private void confirmDelete(AiStore.Session s) {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, R.style.GlassDialog)
                 .setTitle("删除会话")
                 .setMessage("删除本地记录，并尝试删除官方云端会话（云端删除取决于官方接口是否开放）。")
                 .setPositiveButton("删除", (d, w) -> doDelete(s))
@@ -700,7 +707,7 @@ public class AiActivity extends AppCompatActivity {
             box.addView(row);
         }
 
-        AlertDialog dlg = new AlertDialog.Builder(this)
+        AlertDialog dlg = glassBuilder()
                 .setTitle("AI 权限中心")
                 .setView(box)
                 .setNegativeButton("关闭", null)
@@ -767,7 +774,7 @@ public class AiActivity extends AppCompatActivity {
         importCode.setOnClickListener(v -> {
             EditText in = new EditText(this);
             in.setHint("粘贴分身码");
-            new AlertDialog.Builder(this)
+            new AlertDialog.Builder(this, R.style.GlassDialog)
                     .setTitle("导入人格分身")
                     .setView(in)
                     .setPositiveButton("恢复", (d, w) -> {
@@ -782,7 +789,7 @@ public class AiActivity extends AppCompatActivity {
                     .show();
         });
 
-        AlertDialog dlg = new AlertDialog.Builder(this)
+        AlertDialog dlg = glassBuilder()
                 .setTitle("人设与记忆")
                 .setView(box)
                 .setPositiveButton("保存", (d, w) -> {
@@ -798,6 +805,10 @@ public class AiActivity extends AppCompatActivity {
                 .setNegativeButton("取消", null)
                 .create();
         dlg.show();
+    }
+
+    private AlertDialog.Builder glassBuilder() {
+        return new AlertDialog.Builder(this, R.style.GlassDialog);
     }
 
     private void toast(String s) {

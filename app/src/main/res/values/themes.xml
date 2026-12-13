@@ -6,4 +6,14 @@
         <!-- 暂不强制边缘到边缘，避免内容顶到状态栏/导航栏下面 -->
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
+
+    <!-- AI 弹窗：玻璃紫蓝卡片，与主站风格统一 -->
+    <style name="GlassDialog" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog_glass</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:titleTextColor">#FFFFFF</item>
+        <item name="android:windowMinWidthMajor">300dp</item>
+        <item name="colorPrimary">#FF0A84FF</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+    </style>
 </resources>
