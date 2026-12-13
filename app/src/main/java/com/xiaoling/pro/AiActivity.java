@@ -5,7 +5,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -25,19 +24,21 @@ import androidx.appcompat.app.AppCompatActivity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * AI 助手界面。
+ * AI 助手界面（与主 App 玻璃 / 紫蓝渐变视觉统一）。
  *
  * 能力：
  * · 多会话切换 / 新建 / 删除（本地 + 尽力删除官方云会话）
  * · 人设编辑、人格分身码导出 / 导入
  * · 权限中心：联网、上下文感知、播放控制、下载、外链、朗读、悬浮球
  * · 五个概念功能：跨模块上下文、全息悬浮、语音意念指令、人格分身、先知预判
- * · token 只从官网实时读取；加密 token 需先解锁；展示贡献者名字与致谢
+ * · token 只从官网实时读取；picker 支持按名字搜索、按有无密码过滤、明文直连、加密解锁
  */
 public class AiActivity extends AppCompatActivity {
 
@@ -51,7 +52,12 @@ public class AiActivity extends AppCompatActivity {
     private LinearLayout chipsList;
     private EditText etInput;
     private TextView btnSend;
-    private ImageView btnWeb, btnMic, btnSessions, btnPersona, btnPerf;
+    private ImageView btnWeb, btnMic, btnSessions, btnPersona, btnPerf, btnToken;
+    private TextView tvTokenMini, tvBanner;
+    private ImageView ivBannerLock;
+
+    private String filterMode = "all"; // all / open / locked
+    private String query = "";
 
     private boolean busy = false;
     private TextToSpeech tts;
@@ -76,6 +82,11 @@ public class AiActivity extends AppCompatActivity {
         btnSessions = findViewById(R.id.btnSessions);
         btnPersona = findViewById(R.id.btnPersona);
         btnPerf = findViewById(R.id.btnPerf);
+        btnToken = findViewById(R.id.btnToken);
+        tvTokenMini = findViewById(R.id.tvTokenMini);
+        tvBanner = findViewById(R.id.tvBanner);
+        ivBannerLock = findViewById(R.id.ivBannerLock);
+        View banner = findViewById(R.id.tokenBanner);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         btnSend.setOnClickListener(v -> send());
@@ -87,6 +98,8 @@ public class AiActivity extends AppCompatActivity {
         Icons.press(btnSessions);
         Icons.press(btnPersona);
         Icons.press(btnPerf);
+        Icons.press(btnToken);
+        Icons.press(banner);
 
         btnWeb.setOnClickListener(v -> {
             boolean next = !AiPerms.on(this, AiPerms.WEB);
@@ -102,10 +115,12 @@ public class AiActivity extends AppCompatActivity {
         btnSessions.setOnClickListener(v -> showSessions());
         btnPersona.setOnClickListener(v -> showPersona());
         btnPerf.setOnClickListener(v -> showPerms());
+        btnToken.setOnClickListener(v -> showTokenPicker());
+        banner.setOnClickListener(v -> showTokenPicker());
 
         // 进页面就实时拉一次云端配置；过期/锁定在回调里处理
         RemoteConfig.refreshNow(this);
-        msgScroll.postDelayed(this::checkTokenState, 700);
+        msgScroll.postDelayed(this::refreshBanner, 700);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) tts.setLanguage(Locale.CHINESE);
@@ -122,15 +137,183 @@ public class AiActivity extends AppCompatActivity {
         Icons.set(btnSessions, "list", Icons.TEXT);
         Icons.set(btnPersona, "user", Icons.TEXT);
         Icons.set(btnPerf, "settings", Icons.TEXT);
+        Icons.set(btnToken, "lock", Icons.CYAN);
     }
 
-    // ==================== token 状态 / 解锁 ====================
+    // ==================== token 状态横幅 / 选择器 ====================
 
-    private void checkTokenState() {
-        if (AiToken.locked()) showUnlock();
+    private void refreshBanner() {
+        String[] st = AiToken.status(this);
+        boolean ok = "是".equals(st[3]);
+        tvBanner.setText(st[2]);
+        tvTokenMini.setText(ok ? "已连接 · " + st[1] : "未连接 token");
+        Icons.set(ivBannerLock, ok && !st[2].contains("待解锁") ? "unlock" : "lock",
+                ok ? Icons.CYAN : 0x8CF7F0EB);
     }
 
-    private void showUnlock() {
+    private void showTokenStatus() {
+        String[] st = AiToken.status(this);
+        RemoteConfig.TokenInfo t = AiToken.selected(this);
+        String name = t == null ? "" : t.name;
+        StringBuilder sb = new StringBuilder();
+        sb.append(st[0]).append(" · ").append(st[1]).append('\n')
+                .append("token：").append(st[2]).append("（可用：").append(st[3]).append('）');
+        if (!name.isEmpty()) sb.append("\n共享者：").append(name).append("，感谢分享贡献");
+        toast(sb.toString());
+    }
+
+    private void showTokenPicker() {
+        List<RemoteConfig.TokenInfo> all = AiToken.list(this);
+        RemoteConfig.TokenInfo sel = AiToken.selected(this);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
+
+        EditText search = new EditText(this);
+        search.setHint("搜索 token 名字");
+        search.setText(query);
+        box.addView(search);
+
+        // 过滤 chips
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(0, Icons.dp(this, 10), 0, Icons.dp(this, 10));
+        TextView chipAll = filterChip("全部", "all", filterRow);
+        TextView chipOpen = filterChip("无密码", "open", filterRow);
+        TextView chipLocked = filterChip("有密码", "locked", filterRow);
+        box.addView(filterRow);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+        box.addView(sv);
+
+        Runnable rebuild = () -> {
+            query = search.getText().toString().trim();
+            list.removeAllViews();
+            List<RemoteConfig.TokenInfo> filtered = new ArrayList<>();
+            for (RemoteConfig.TokenInfo t : all) {
+                if ("open".equals(filterMode) && t.pwd) continue;
+                if ("locked".equals(filterMode) && !t.pwd) continue;
+                if (!query.isEmpty() && !t.name.toLowerCase(Locale.ROOT)
+                        .contains(query.toLowerCase(Locale.ROOT))) continue;
+                filtered.add(t);
+            }
+            if (filtered.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText(all.isEmpty() ? "官网暂未下发 token" : "没有匹配的 token");
+                empty.setTextColor(0x99F0D6C6);
+                empty.setPadding(Icons.dp(this, 4), Icons.dp(this, 14), 0, 0);
+                list.addView(empty);
+                return;
+            }
+            for (RemoteConfig.TokenInfo t : filtered) {
+                list.addView(tokenRow(t, sel));
+            }
+        };
+        rebuild.run();
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) { rebuild.run(); }
+        });
+        chipAll.setOnClickListener(v -> { filterMode = "all"; rebuild.run(); });
+        chipOpen.setOnClickListener(v -> { filterMode = "open"; rebuild.run(); });
+        chipLocked.setOnClickListener(v -> { filterMode = "locked"; rebuild.run(); });
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("选择共享 token")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .create();
+        dlg.show();
+        currentDialog = dlg;
+    }
+
+    private TextView filterChip(String label, String mode, LinearLayout row) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(12);
+        t.setPadding(Icons.dp(this, 12), Icons.dp(this, 7), Icons.dp(this, 12), Icons.dp(this, 7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Icons.dp(this, 8);
+        t.setLayoutParams(lp);
+        row.addView(t);
+        t.setOnClickListener(v -> {
+            filterMode = mode;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                TextView c = (TextView) row.getChildAt(i);
+                c.setTextColor(0x99F0D6C6);
+                ((GradientDrawable) c.getBackground()).setStroke(0, 0);
+            }
+            t.setTextColor(Icons.CYAN);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(this, 16));
+            bg.setStroke(1, 0x55FFB387);
+            t.setBackground(bg);
+        });
+        if (filterMode.equals(mode)) {
+            t.setTextColor(Icons.CYAN);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(this, 16));
+            bg.setStroke(1, 0x55FFB387);
+            t.setBackground(bg);
+        } else {
+            t.setTextColor(0x99F0D6C6);
+        }
+        return t;
+    }
+
+    private View tokenRow(RemoteConfig.TokenInfo t, RemoteConfig.TokenInfo sel) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(Icons.dp(this, 12), Icons.dp(this, 12), Icons.dp(this, 12), Icons.dp(this, 12));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = Icons.dp(this, 10);
+        row.setLayoutParams(rlp);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Icons.dp(this, 16));
+        boolean active = sel != null && t.name.equals(sel.name);
+        bg.setColor(active ? 0x22FFFFFF : 0x10FFFFFF);
+        row.setBackground(bg);
+
+        TextView name = new TextView(this);
+        name.setText(t.name.isEmpty() ? "未命名" : t.name);
+        name.setTextSize(14);
+        name.setTextColor(active ? Icons.CYAN : Icons.TEXT);
+        row.addView(name);
+
+        TextView meta = new TextView(this);
+        String lock = t.pwd ? "有密码 · 需解锁" : "无密码 · 可直连";
+        String time = t.time > 0
+                ? new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(t.time))
+                : "";
+        meta.setText(time.isEmpty() ? lock : lock + " · " + time);
+        meta.setTextSize(11);
+        meta.setTextColor(0x99F0D6C6);
+        meta.setPadding(0, Icons.dp(this, 4), 0, 0);
+        row.addView(meta);
+
+        row.setOnClickListener(v -> {
+            if (!t.pwd) {
+                AiToken.select(this, t);
+                refreshBanner();
+                toast("已切换：" + (t.name.isEmpty() ? "明文共享" : t.name));
+                dismissDialog();
+            } else {
+                promptUnlock(t);
+            }
+        });
+        return row;
+    }
+
+    private void promptUnlock(RemoteConfig.TokenInfo t) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
@@ -139,32 +322,22 @@ public class AiActivity extends AppCompatActivity {
         pwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         box.addView(pwd);
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Token 已加密")
+        new AlertDialog.Builder(this)
+                .setTitle(t.name.isEmpty() ? "加密共享 token" : t.name)
                 .setView(box)
-                .setPositiveButton("解锁", (d, w) -> {
+                .setPositiveButton("解锁并连接", (d, w) -> {
                     String p = pwd.getText().toString().trim();
-                    String token = AiToken.unlock(this, p);
+                    String token = AiToken.unlock(this, t, p);
                     if (token.isEmpty()) {
                         toast("密码错误，解密失败");
-                        showUnlock();
                     } else {
-                        toast("已解锁");
+                        refreshBanner();
+                        toast("已解锁并连接");
+                        dismissDialog();
                     }
                 })
                 .setNegativeButton("取消", null)
-                .create();
-        dlg.show();
-    }
-
-    private void showTokenStatus() {
-        String[] st = AiToken.status(this);
-        String name = RemoteConfig.aiTokenName();
-        StringBuilder sb = new StringBuilder();
-        sb.append(st[0]).append(" · ").append(st[1]).append('\n')
-                .append("token：").append(st[2]).append("（可用：").append(st[3]).append('）');
-        if (!name.isEmpty()) sb.append("\n共享者：").append(name).append("，感谢分享贡献");
-        toast(sb.toString());
+                .show();
     }
 
     // ==================== 渲染 ====================
@@ -190,18 +363,20 @@ public class AiActivity extends AppCompatActivity {
         bubble.setText(text == null ? "" : text);
         bubble.setTextSize(13);
         bubble.setLineSpacing(Icons.dp(this, 3), 1f);
-        bubble.setPadding(Icons.dp(this, 13), Icons.dp(this, 10),
-                Icons.dp(this, 13), Icons.dp(this, 10));
+        bubble.setPadding(Icons.dp(this, 14), Icons.dp(this, 11),
+                Icons.dp(this, 14), Icons.dp(this, 11));
         bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.72f));
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Icons.dp(this, 16));
+        bg.setCornerRadius(Icons.dp(this, 18));
         if (isUser) {
-            bg.setColor(0xFFFFB387);
+            bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            bg.setColors(new int[]{0xFFFFB387, 0xFFFF8A5C});
             bubble.setTextColor(0xFF051016);
             row.setGravity(Gravity.END);
         } else {
-            bg.setColor(0x26FFFFFF);
+            bg.setColor(0x1AFFFFFF);
+            bg.setStroke(1, 0x26FFFFFF);
             bubble.setTextColor(Icons.TEXT);
             row.setGravity(Gravity.START);
         }
@@ -226,11 +401,12 @@ public class AiActivity extends AppCompatActivity {
             chip.setText(s);
             chip.setTextSize(12);
             chip.setTextColor(Icons.TEXT);
-            chip.setPadding(Icons.dp(this, 12), Icons.dp(this, 8),
-                    Icons.dp(this, 12), Icons.dp(this, 8));
+            chip.setPadding(Icons.dp(this, 13), Icons.dp(this, 8),
+                    Icons.dp(this, 13), Icons.dp(this, 8));
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(Icons.dp(this, 16));
-            bg.setColor(0x22FFFFFF);
+            bg.setCornerRadius(Icons.dp(this, 18));
+            bg.setColor(0x1FFFFFFF);
+            bg.setStroke(1, 0x26FFFFFF);
             chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -382,7 +558,8 @@ public class AiActivity extends AppCompatActivity {
         box.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 8));
 
         String[] st = AiToken.status(this);
-        String name = RemoteConfig.aiTokenName();
+        RemoteConfig.TokenInfo t = AiToken.selected(this);
+        String name = t == null ? "" : t.name;
         TextView status = new TextView(this);
         String statusText = st[0] + " · " + st[1] + "\ntoken：" + st[2] + "（可用：" + st[3] + "）";
         if (!name.isEmpty()) statusText += "\n共享者：" + name + "，感谢分享贡献";
@@ -631,6 +808,7 @@ public class AiActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (backdrop != null) backdrop.resume();
+        refreshBanner();
     }
 
     @Override

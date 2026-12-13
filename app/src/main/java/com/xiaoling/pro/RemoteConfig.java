@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/12.8");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.9");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -162,6 +162,53 @@ public final class RemoteConfig {
     private static JSONObject aiBlock() {
         JSONObject o = cached;
         return o == null ? null : o.optJSONObject("ai");
+    }
+
+    /** 一条共享 token 记录 */
+    public static final class TokenInfo {
+        public String name = "";
+        public String token = "";
+        public String tokenEnc = "";
+        public boolean pwd = false;
+        public long time = 0;
+    }
+
+    /**
+     * 官网共享 token 列表。优先读 ai.tokens 数组；兼容旧版 ai.token / token_enc / token_name 单条。
+     */
+    public static List<TokenInfo> aiTokens() {
+        List<TokenInfo> out = new ArrayList<>();
+        JSONObject a = aiBlock();
+        if (a == null) return out;
+        JSONArray arr = a.optJSONArray("tokens");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                TokenInfo t = new TokenInfo();
+                t.name = o.optString("name", "");
+                t.token = o.optString("token", "");
+                t.tokenEnc = o.optString("token_enc", "");
+                t.pwd = o.optBoolean("token_pwd", false);
+                t.time = o.optLong("time", 0);
+                if (!t.token.isEmpty() || !t.tokenEnc.isEmpty()) out.add(t);
+            }
+        }
+        // 旧版单条兜底
+        if (out.isEmpty()) {
+            String plain = a.optString("token", "");
+            String enc = a.optString("token_enc", "");
+            if (!plain.isEmpty() || !enc.isEmpty()) {
+                TokenInfo t = new TokenInfo();
+                t.name = a.optString("token_name", "");
+                t.token = plain;
+                t.tokenEnc = enc;
+                t.pwd = !enc.isEmpty();
+                t.time = a.optLong("token_time", 0);
+                out.add(t);
+            }
+        }
+        return out;
     }
 
     /** 官网托管的登录 token（定时更新）；空表示尚未配置 */
