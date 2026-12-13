@@ -1100,7 +1100,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         for (int i = 0; i < fav.length(); i++) {
-            final org.json.JSONObject o = fav.optJSONObject(i);
+            final int idx = i;
+            final org.json.JSONObject o = fav.optJSONObject(idx);
             if (o == null) continue;
             final String t = o.optString("title", "未命名作品");
             final String l = o.optString("link", "");
@@ -1110,7 +1111,7 @@ public class MainActivity extends AppCompatActivity {
             });
             row.setOnLongClickListener(v -> {
                 org.json.JSONArray cur = readFav();
-                cur.remove(i);
+                cur.remove(idx);
                 saveFav(cur);
                 renderFavorites();
                 toast("已删除收藏");
