@@ -901,16 +901,17 @@ public class MainActivity extends AppCompatActivity {
         t.setText(text);
         t.setTextSize(13);
         t.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Icons.dp(this, 14));
+        GradientDrawable bg;
         if (primary) {
-            bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT,
+            bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                     new int[]{0xFFFFB387, 0xFFFF9268});
             t.setTextColor(0xFF051016);
         } else {
+            bg = new GradientDrawable();
             bg.setColor(0x1AFFFFFF);
             t.setTextColor(Icons.TEXT);
         }
+        bg.setCornerRadius(Icons.dp(this, 14));
         t.setBackground(bg);
         Icons.press(t);
         return t;
