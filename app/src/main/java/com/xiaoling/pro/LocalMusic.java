@@ -39,6 +39,24 @@ public final class LocalMusic {
         return rid == null ? "" : rid.substring(PREFIX.length());
     }
 
+    /** 删除本地曲目对应的文件；成功返回 true */
+    public static boolean delete(Context ctx, String rid) {
+        if (!isLocal(rid) || ctx == null) return false;
+        try {
+            String u = localUri(rid);
+            if (u.startsWith("file://")) {
+                File f = new File(Uri.parse(u).getPath());
+                return f.exists() && f.delete();
+            }
+            if (u.startsWith("content://")) {
+                int n = ctx.getContentResolver().delete(Uri.parse(u), null, null);
+                return n > 0;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     public static List<String[]> scan(Context ctx) {
         List<String[]> out = new ArrayList<>();
         if (ctx == null) return out;

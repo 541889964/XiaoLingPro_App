@@ -242,7 +242,11 @@ public class WallpaperUtil {
         if (slideHandler != null) slideHandler.removeCallbacksAndMessages(null);
     }
 
-    private static final OkHttpClient BG_CLIENT = new OkHttpClient();
+    private static final OkHttpClient BG_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build();
 
     /**
      * 把远端图/视频下载到私有目录并设为壁纸。返回保存路径，失败抛异常。

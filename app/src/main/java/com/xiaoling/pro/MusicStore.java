@@ -76,6 +76,20 @@ public class MusicStore {
         return true;
     }
 
+    public static void removeFavorite(Context c, String rid) {
+        if (rid == null || rid.isEmpty()) return;
+        List<String[]> list = favorites(c);
+        boolean changed = false;
+        for (int i = 0; i < list.size(); i++) {
+            if (rid.equals(list.get(i)[0])) {
+                list.remove(i);
+                changed = true;
+                i--;
+            }
+        }
+        if (changed) write(c, "fav", list);
+    }
+
     // ================= 最近播放 =================
     public static List<String[]> history(Context c) {
         return read(c, "history");

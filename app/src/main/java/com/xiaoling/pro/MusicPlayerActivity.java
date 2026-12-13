@@ -1035,6 +1035,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         boundRid = rid;
                         lyricView.clear();          // 先清掉上一首，避免异步回调被覆盖
                         if (foliaLyric != null) foliaLyric.clear();
+                        ivBigCover.setImageDrawable(null); // 封面也先清空，避免串上一首封面
                         currentCover = "";
                         syncFolia();
                         lyricView.setOffset(offsetOf(rid));

@@ -191,10 +191,13 @@ public class MusicApi {
      * 3) lrclib 公共库：~1.2s，实测 20/20 覆盖，作为最后兜底。
      * 三源互相独立，全部失败的概率极低；最坏等 12s 也一定会拿到结果。
      */
-    public static List<String[]> lyrics(final String rid, final String name, final String artist) {
+    public static List<String[]> lyrics(final String rid, final String name, String artist) {
         final List<String[]> empty = new ArrayList<>();
-        final boolean hasRid = rid != null && !rid.isEmpty();
+        // 本地曲的 rid 是 local:///content/file，不是线上歌曲 ID，不能拿去走 rid 直连
+        final boolean hasRid = rid != null && !rid.isEmpty() && !LocalMusic.isLocal(rid);
         final boolean hasName = name != null && !name.trim().isEmpty();
+        // “本地”只是占位艺术家，不能参与歌词检索，避免错配
+        if (artist == null || artist.trim().isEmpty() || "本地".equals(artist.trim())) artist = "";
         if (!hasRid && !hasName) return empty;
 
         final java.util.concurrent.ArrayBlockingQueue<List<String[]>> box =

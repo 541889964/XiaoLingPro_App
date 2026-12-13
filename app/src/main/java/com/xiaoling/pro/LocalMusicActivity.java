@@ -32,11 +32,13 @@ public class LocalMusicActivity extends AppCompatActivity {
     private TextView emptyBox, loadingBox, tvCount;
     private final List<String[]> list = new ArrayList<>();
     private Adapter adapter;
+    private BackdropVideo backdrop;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_local_music);
+        backdrop = BackdropVideo.attach(this);
 
         rv = findViewById(R.id.rvLocal);
         emptyBox = findViewById(R.id.emptyBox);
@@ -120,16 +122,63 @@ public class LocalMusicActivity extends AppCompatActivity {
         String[] s = list.get(position);
         boolean fav = MusicStore.isFavorite(this, s[0]);
         Sheet.show(this, s[1],
-                new String[]{"heart", "list"},
-                new String[]{fav ? "取消收藏" : "收藏", "打开播放器"},
+                new String[]{"heart", "list", "trash"},
+                new String[]{fav ? "取消收藏" : "收藏", "打开播放器", "删除歌曲"},
                 which -> {
                     if (which == 0) {
                         boolean added = MusicStore.toggleFavorite(this, s[0], s[1], s[2]);
                         Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
                     } else if (which == 1) {
                         startActivity(new Intent(this, MusicPlayerActivity.class));
+                    } else if (which == 2) {
+                        confirmDelete(position);
                     }
                 });
+    }
+
+    private void confirmDelete(int position) {
+        String[] s = list.get(position);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("删除歌曲")
+                .setMessage("确定删除《" + s[1] + "》？文件会一并从本机删除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> deleteSong(position))
+                .show();
+    }
+
+    private void deleteSong(int position) {
+        String[] s = list.get(position);
+        boolean ok = LocalMusic.delete(this, s[0]);
+        MusicStore.removeHistory(this, s[0]);
+        MusicStore.removeFavorite(this, s[0]);
+        if (ok) {
+            list.remove(position);
+            adapter.notifyDataSetChanged();
+            tvCount.setText(list.size() + " 首");
+            emptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+            if (list.isEmpty()) emptyBox.setText("下载目录还没有音频，先在解析页下载歌曲后回到这里。");
+            Toast.makeText(this, "已删除《" + s[1] + "》", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "删除失败，文件可能已被移动或占用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (backdrop != null) backdrop.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (backdrop != null) backdrop.pause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (backdrop != null) backdrop.release();
     }
 
     private class Adapter extends RecyclerView.Adapter<Adapter.VH> {
