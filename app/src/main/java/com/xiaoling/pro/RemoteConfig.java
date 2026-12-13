@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/12.9.2");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.9.3");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -171,6 +171,12 @@ public final class RemoteConfig {
         public String tokenEnc = "";
         public boolean pwd = false;
         public long time = 0;
+        /** 失效时间戳（毫秒），0 表示长期有效 */
+        public long expire = 0;
+
+        public boolean expired() {
+            return expire > 0 && System.currentTimeMillis() > expire;
+        }
     }
 
     /**
@@ -191,7 +197,8 @@ public final class RemoteConfig {
                 t.tokenEnc = o.optString("token_enc", "");
                 t.pwd = o.optBoolean("token_pwd", false);
                 t.time = o.optLong("time", 0);
-                if (!t.token.isEmpty() || !t.tokenEnc.isEmpty()) out.add(t);
+                t.expire = o.optLong("expire", 0);
+                if (!t.expired() && (!t.token.isEmpty() || !t.tokenEnc.isEmpty())) out.add(t);
             }
         }
         // 旧版单条兜底

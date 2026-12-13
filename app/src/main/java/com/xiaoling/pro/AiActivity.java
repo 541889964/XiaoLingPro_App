@@ -291,10 +291,14 @@ public class AiActivity extends AppCompatActivity {
 
         TextView meta = new TextView(this);
         String lock = t.pwd ? "有密码 · 需解锁" : "无密码 · 可直连";
-        String time = t.time > 0
-                ? new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(t.time))
-                : "";
-        meta.setText(time.isEmpty() ? lock : lock + " · " + time);
+        StringBuilder metaText = new StringBuilder(lock);
+        if (t.time > 0) {
+            metaText.append(" · ").append(new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(t.time)));
+        }
+        if (t.expire > 0) {
+            metaText.append(" · 失效 ").append(new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(t.expire)));
+        }
+        meta.setText(metaText.toString());
         meta.setTextSize(11);
         meta.setTextColor(0x99F0D6C6);
         meta.setPadding(0, Icons.dp(this, 4), 0, 0);
@@ -361,22 +365,22 @@ public class AiActivity extends AppCompatActivity {
 
         TextView bubble = new TextView(this);
         bubble.setText(text == null ? "" : text);
-        bubble.setTextSize(13);
-        bubble.setLineSpacing(Icons.dp(this, 3), 1f);
-        bubble.setPadding(Icons.dp(this, 14), Icons.dp(this, 11),
-                Icons.dp(this, 14), Icons.dp(this, 11));
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.72f));
+        bubble.setTextSize(13.5f);
+        bubble.setLineSpacing(Icons.dp(this, 4), 1f);
+        bubble.setPadding(Icons.dp(this, 15), Icons.dp(this, 12),
+                Icons.dp(this, 15), Icons.dp(this, 12));
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74f));
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Icons.dp(this, 18));
+        bg.setCornerRadius(Icons.dp(this, 20));
         if (isUser) {
             bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
             bg.setColors(new int[]{0xFFFFB387, 0xFFFF8A5C});
             bubble.setTextColor(0xFF051016);
             row.setGravity(Gravity.END);
         } else {
-            bg.setColor(0x1AFFFFFF);
-            bg.setStroke(1, 0x26FFFFFF);
+            bg.setColor(0x18FFFFFF);
+            bg.setStroke(1, 0x2FFFFFFF);
             bubble.setTextColor(Icons.TEXT);
             row.setGravity(Gravity.START);
         }
@@ -482,6 +486,15 @@ public class AiActivity extends AppCompatActivity {
         String systemPrompt = store.systemPrompt();
         String ctx = currentContext();
         if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
+        String mem = AiMemory.digest(this);
+        if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
+
+        // 明确的本机操作指令直接落地（受权限开关把关），其余交给 AI 回答
+        String cmd = AiCommands.match(q);
+        if (cmd != null) {
+            boolean done = AiCommands.run(this, cmd);
+            if (done) toast("已执行：" + AiCommands.label(cmd));
+        }
 
         final int placeholder = msgList.getChildCount();
         addBubble("assistant", "思考中…");

@@ -30,6 +30,11 @@ public class DouyinParser {
     private static final Pattern VIDEO_ID = Pattern.compile("(?:/video/|/note/|modal_id=|item_ids=)(\\d{8,25})");
     private static final Pattern VIDEO_HOST = Pattern.compile("douyinvod|video/tos|aweme/v1/play|\\.mp4", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMG_EXT = Pattern.compile("\\.(jpg|jpeg|png|webp|heic|heif)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern GIF_EXT = Pattern.compile("\\.gif(\\?.*)?$", Pattern.CASE_INSENSITIVE);
+
+    public static boolean isGif(String url) {
+        return url != null && GIF_EXT.matcher(url).find();
+    }
 
     /** 一个清晰度 */
     public static class Quality {
@@ -51,9 +56,10 @@ public class DouyinParser {
         public long durationMs = 0;
         public final List<Quality> videos = new ArrayList<>();
         public final List<String> images = new ArrayList<>();
+        public final List<String> gifs = new ArrayList<>();
 
         public boolean isImageSet() {
-            return !images.isEmpty();
+            return !images.isEmpty() || !gifs.isEmpty();
         }
 
         /** 默认用第一个（通常是无水印原画） */
@@ -249,7 +255,9 @@ public class DouyinParser {
             for (int i = 0; i < images.length(); i++) {
                 JSONObject img = images.optJSONObject(i);
                 String u = firstUrl(img == null ? null : img.optJSONArray("url_list"));
-                if (u != null && !u.isEmpty()) r.images.add(u);
+                if (u != null && !u.isEmpty()) {
+                    if (isGif(u)) r.gifs.add(u); else r.images.add(u);
+                }
             }
         }
 
@@ -376,7 +384,9 @@ public class DouyinParser {
                 JSONObject img = images.optJSONObject(i);
                 String u = firstUrl(img == null ? null : img.optJSONArray("url_list"));
                 if (u.isEmpty()) u = img == null ? "" : img.optString("url", "");
-                if (!u.isEmpty()) r.images.add(u);
+                if (!u.isEmpty()) {
+                    if (isGif(u)) r.gifs.add(u); else r.images.add(u);
+                }
             }
         }
 
@@ -455,7 +465,10 @@ public class DouyinParser {
             if (imgs != null) {
                 for (int i = 0; i < imgs.length(); i++) {
                     String u = imgs.optString(i, "");
-                    if (u.contains("douyinpic") && !r.images.contains(u)) r.images.add(u);
+                    if (u.contains("douyinpic") || u.contains("douyin")) {
+                        if (isGif(u)) { if (!r.gifs.contains(u)) r.gifs.add(u); }
+                        else if (!r.images.contains(u)) r.images.add(u);
+                    }
                 }
             }
             java.util.Iterator<String> it = jo.keys();

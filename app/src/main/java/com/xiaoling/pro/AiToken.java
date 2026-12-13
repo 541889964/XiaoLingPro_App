@@ -95,6 +95,9 @@ public final class AiToken {
         } else if (t == null) {
             source = "未选择";
             ok = false;
+        } else if (t.expired()) {
+            source = (t.name.isEmpty() ? "共享" : t.name) + " · 已失效";
+            ok = false;
         } else if (!t.token.isEmpty()) {
             source = (t.name.isEmpty() ? "明文共享" : t.name) + " · 无密码";
             ok = true;

@@ -566,6 +566,7 @@ public class MainActivity extends AppCompatActivity {
         tvSongName.setText(list.get(position)[1]);
         tvSongSinger.setText(list.get(position)[2]);
         MusicStore.addHistory(this, list.get(position)[0], list.get(position)[1], list.get(position)[2]);
+        AiMemory.recordSong(this, list.get(position)[0], list.get(position)[1], list.get(position)[2]);
         String[] cur = list.get(position);
         MusicMeta.prefetch(cur[0], cur[1], cur[2]);
         if (position + 1 < list.size()) {
@@ -645,6 +646,7 @@ public class MainActivity extends AppCompatActivity {
                             boolean added = MusicStore.toggleFavorite(MainActivity.this,
                                     song[0], song[1], song[2]);
                             toast(added ? "已收藏" : "已取消收藏");
+                            if (added) AiMemory.recordFavorite(MainActivity.this, song[1], song[2]);
                             if (tab == TAB_FAV) {
                                 data.clear();
                                 data.addAll(MusicStore.favorites(MainActivity.this));
@@ -1674,6 +1676,7 @@ public class MainActivity extends AppCompatActivity {
         tvParseInfo.setText(summaryOf(r));
         tvParseStatus.setText("多线路竞速胜出 · 耗时 " + (cost / 1000.0) + " 秒");
         saveParseHistory(r.title, lastRawLink);
+        AiMemory.recordParsed(this, r.title);
 
         btnParseDl.setVisibility(View.VISIBLE);
         btnParseWall.setVisibility(View.VISIBLE);
@@ -1730,43 +1733,45 @@ public class MainActivity extends AppCompatActivity {
 
     /** 图集：一次存全部，或者只存第一张 */
     private void showImageSheet(final DouyinParser.Result r) {
-        if (r == null || r.images.isEmpty()) return;
-        Sheet.show(this, "图集 " + r.images.size() + " 张", new String[]{"download", "image", "link"},
+        if (r == null || (r.images.isEmpty() && r.gifs.isEmpty())) return;
+        int total = r.images.size() + r.gifs.size();
+        Sheet.show(this, "图集 " + total + " 张", new String[]{"download", "image", "link"},
                 new String[]{"全部保存到相册", "只保存第一张", "复制第一张直链"}, index -> {
                     if (index == 0) {
-                        toast("开始保存 " + r.images.size() + " 张");
-                        for (int i = 0; i < r.images.size(); i++) {
-                            final int no = i + 1;
-                            DownloadUtil.download(this, r.images.get(i),
-                                    safeName(r.title) + "_" + no + ".jpg", "image/jpeg",
-                                    new DownloadUtil.Callback() {
-                                        @Override
-                                        public void onDone(String path) {
-                                            ui.post(() -> toast("第 " + no + " 张已保存"));
-                                        }
-
-                                        @Override
-                                        public void onError(String msg) {
-                                            ui.post(() -> toast("第 " + no + " 张失败：" + msg));
-                                        }
-                                    });
+                        toast("开始保存 " + total + " 张（动图按 .gif 原样保存）");
+                        int no = 1;
+                        for (String u : r.images) {
+                            final int fno = no++;
+                            downloadImg(r.title, u, fno, false);
+                        }
+                        for (String u : r.gifs) {
+                            final int fno = no++;
+                            downloadImg(r.title, u, fno, true);
                         }
                     } else if (index == 1) {
-                        DownloadUtil.download(this, r.images.get(0),
-                                safeName(r.title) + "_1.jpg", "image/jpeg",
-                                new DownloadUtil.Callback() {
-                                    @Override
-                                    public void onDone(String path) {
-                                        ui.post(() -> toast("已保存：" + path));
-                                    }
-
-                                    @Override
-                                    public void onError(String msg) {
-                                        ui.post(() -> toast("保存失败：" + msg));
-                                    }
-                                });
+                        String first = r.images.isEmpty() ? r.gifs.get(0) : r.images.get(0);
+                        downloadImg(r.title, first, 1, DouyinParser.isGif(first));
                     } else if (index == 2) {
-                        copyText(r.images.get(0));
+                        String first = r.images.isEmpty() ? r.gifs.get(0) : r.images.get(0);
+                        copyText(first);
+                    }
+                });
+    }
+
+    /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面 */
+    private void downloadImg(String title, String url, int no, boolean gif) {
+        String ext = gif ? ".gif" : ".jpg";
+        String mime = gif ? "image/gif" : "image/jpeg";
+        DownloadUtil.download(this, url, safeName(title) + "_" + no + ext, mime,
+                new DownloadUtil.Callback() {
+                    @Override
+                    public void onDone(String path) {
+                        ui.post(() -> toast((gif ? "动图" : "图片") + "第 " + no + " 张已保存"));
+                    }
+
+                    @Override
+                    public void onError(String msg) {
+                        ui.post(() -> toast("第 " + no + " 张失败：" + msg));
                     }
                 });
     }

@@ -54,7 +54,8 @@ public class AiOverlayService extends Service {
         v.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xCC22303C);
+        bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        bg.setColors(new int[]{0xFF5E5CE6, 0xFF0A84FF});
         bg.setStroke(1, 0x55FFFFFF);
         v.setBackground(bg);
         v.setPadding(dp(16), dp(16), dp(16), dp(16));
