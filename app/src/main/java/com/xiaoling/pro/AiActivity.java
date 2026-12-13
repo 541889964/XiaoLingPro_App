@@ -372,15 +372,16 @@ public class AiActivity extends AppCompatActivity {
         bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74f));
 
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Icons.dp(this, 20));
+        bg.setCornerRadius(Icons.dp(this, 22));
         if (isUser) {
             bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
             bg.setColors(new int[]{0xFFFFB387, 0xFFFF8A5C});
             bubble.setTextColor(0xFF051016);
             row.setGravity(Gravity.END);
         } else {
-            bg.setColor(0x18FFFFFF);
-            bg.setStroke(1, 0x2FFFFFFF);
+            bg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            bg.setColors(new int[]{0x265E5CE6, 0x1A0A84FF});
+            bg.setStroke(1, 0x33FFFFFF);
             bubble.setTextColor(Icons.TEXT);
             row.setGravity(Gravity.START);
         }
@@ -409,8 +410,8 @@ public class AiActivity extends AppCompatActivity {
                     Icons.dp(this, 13), Icons.dp(this, 8));
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(Icons.dp(this, 18));
-            bg.setColor(0x1FFFFFFF);
-            bg.setStroke(1, 0x26FFFFFF);
+            bg.setColor(0x1F2A2350);
+            bg.setStroke(1, 0x335E5CE6);
             chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -488,12 +489,30 @@ public class AiActivity extends AppCompatActivity {
         if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
         String mem = AiMemory.digest(this);
         if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
+        systemPrompt += "\n【能力边界】本机音乐的播放 / 暂停 / 切歌 / 打开播放器由客户端指令直接执行；用户让你放歌或切歌时，不要回复说自己无法控制播放器，客户端会落地执行。";
 
-        // 明确的本机操作指令直接落地（受权限开关把关），其余交给 AI 回答
+        // 明确的本机操作指令直接落地（受权限开关把关）；落地后用本地确认回复，不再打扰 AI
         String cmd = AiCommands.match(q);
         if (cmd != null) {
-            boolean done = AiCommands.run(this, cmd);
-            if (done) toast("已执行：" + AiCommands.label(cmd));
+            boolean needPlayGate = cmd != AiCommands.OPEN_PLAYER;
+            if (!needPlayGate || AiPerms.on(this, AiPerms.PLAY)) {
+                boolean done = AiCommands.run(this, cmd);
+                if (done) {
+                    String reply = "已执行：" + AiCommands.label(cmd);
+                    addBubble("assistant", reply);
+                    store.appendMessage("assistant", reply);
+                    busy = false;
+                    renderChips();
+                    return;
+                }
+            } else {
+                String reply = "「控制音乐播放」权限还没打开，先到助手权限里开启，我才能帮你放歌 / 切歌。";
+                addBubble("assistant", reply);
+                store.appendMessage("assistant", reply);
+                busy = false;
+                renderChips();
+                return;
+            }
         }
 
         final int placeholder = msgList.getChildCount();

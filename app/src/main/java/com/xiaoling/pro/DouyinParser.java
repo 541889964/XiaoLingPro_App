@@ -11,6 +11,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -62,9 +63,16 @@ public class DouyinParser {
             return !images.isEmpty() || !gifs.isEmpty();
         }
 
-        /** 默认用第一个（通常是无水印原画） */
+        public boolean hasUsable() {
+            return !videos.isEmpty() || !images.isEmpty() || !gifs.isEmpty();
+        }
+
+        /** 默认用第一个视频；视频为空时退回第一张图集/动图，保证下载/壁纸有东西可取 */
         public String best() {
-            return videos.isEmpty() ? "" : videos.get(0).url;
+            if (!videos.isEmpty()) return videos.get(0).url;
+            if (!images.isEmpty()) return images.get(0);
+            if (!gifs.isEmpty()) return gifs.get(0);
+            return "";
         }
     }
 
@@ -122,7 +130,7 @@ public class DouyinParser {
             Thread th = new Thread(() -> {
                 try {
                     Result r = t.run();
-                    if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
+                    if (r != null && r.hasUsable()) {
                         synchronized (holder) {
                             if (holder[0] == null) holder[0] = r;
                         }
@@ -249,15 +257,12 @@ public class DouyinParser {
         JSONObject author = item.optJSONObject("author");
         if (author != null) r.author = author.optString("nickname", "");
 
-        // 图集
+        // 图集（含实况/动图）：url_list、多分辨率 images[]、动态视频字段都尽量取到
         JSONArray images = item.optJSONArray("images");
         if (images != null) {
             for (int i = 0; i < images.length(); i++) {
                 JSONObject img = images.optJSONObject(i);
-                String u = firstUrl(img == null ? null : img.optJSONArray("url_list"));
-                if (u != null && !u.isEmpty()) {
-                    if (isGif(u)) r.gifs.add(u); else r.images.add(u);
-                }
+                collectNoteMedia(img, r);
             }
         }
 
@@ -329,21 +334,73 @@ public class DouyinParser {
         return false;
     }
 
+    /** 图集/实况条目里的多分辨率、动态视频字段统一归置到 videos / gifs / images */
+    private static void collectNoteMedia(JSONObject img, Result r) {
+        if (img == null) return;
+        for (String k : new String[]{"dynamic_url", "animated_url", "url", "webp_url"}) {
+            addNoteUrl(r, clean(img.optString(k, "")));
+        }
+        for (String k : new String[]{"url_list", "images", "images_url_list", "thumbs", "thumbnails"}) {
+            JSONArray arr = img.optJSONArray(k);
+            if (arr == null) continue;
+            for (int i = 0; i < arr.length(); i++) {
+                Object o = arr.opt(i);
+                if (o instanceof JSONObject) {
+                    JSONObject jo = (JSONObject) o;
+                    String u = firstUrl(jo.optJSONArray("url_list"));
+                    if (u.isEmpty()) u = clean(jo.optString("url", ""));
+                    addNoteUrl(r, u);
+                } else {
+                    addNoteUrl(r, clean(arr.optString(i, "")));
+                }
+            }
+        }
+        JSONObject video = img.optJSONObject("video");
+        if (video != null) {
+            JSONObject pa = video.optJSONObject("play_addr");
+            String u = clean(firstUrl(pa == null ? null : pa.optJSONArray("url_list")));
+            if (!u.isEmpty() && !hasUrl(r.videos, u)) r.videos.add(new Quality("实况动图", u));
+        }
+    }
+
+    private static void addNoteUrl(Result r, String u) {
+        if (u == null || u.isEmpty()) return;
+        if (u.matches("(?i).*\\.mp4(\\?.*)?")) {
+            if (!hasUrl(r.videos, u)) r.videos.add(new Quality("实况动图", u));
+        } else if (isGif(u)) {
+            if (!r.gifs.contains(u)) r.gifs.add(u);
+        } else if (!r.images.contains(u)) {
+            r.images.add(u);
+        }
+    }
+
     private static String firstUrl(JSONArray arr) {
         if (arr == null) return "";
         for (int i = 0; i < arr.length(); i++) {
             String u = arr.optString(i, "");
-            if (u.startsWith("http")) return u;
+            if (validUrl(u)) return u;
         }
         return "";
     }
 
-    /** 去水印：playwm → play，并尽量要求 watermark=0 */
+    /** 去水印：playwm → play，并尽量要求 watermark=0；同时堵掉 JSON null 被解析成字符串 "null" 的情况 */
     private static String clean(String url) {
-        if (url == null || url.isEmpty()) return "";
-        String u = url.replace("/playwm/", "/play/").replace("playwm", "play");
+        if (url == null) return "";
+        String u = url.trim();
+        if (!validUrl(u)) return "";
+        u = u.replace("/playwm/", "/play/").replace("playwm", "play");
         u = u.replace("watermark=1", "watermark=0");
         return u;
+    }
+
+    /** 仅保留合法 http(s) 直链；"null"/"nil"/"undefined"/相对路径一律视为空 */
+    private static boolean validUrl(String u) {
+        if (u == null) return false;
+        String s = u.trim();
+        if (s.isEmpty()) return false;
+        String low = s.toLowerCase(Locale.ROOT);
+        if (low.equals("null") || low.equals("nil") || low.equals("undefined")) return false;
+        return s.startsWith("http://") || s.startsWith("https://");
     }
 
     // ===================== 第三方接口 =====================
@@ -383,10 +440,8 @@ public class DouyinParser {
             for (int i = 0; i < images.length(); i++) {
                 JSONObject img = images.optJSONObject(i);
                 String u = firstUrl(img == null ? null : img.optJSONArray("url_list"));
-                if (u.isEmpty()) u = img == null ? "" : img.optString("url", "");
-                if (!u.isEmpty()) {
-                    if (isGif(u)) r.gifs.add(u); else r.images.add(u);
-                }
+                if (u.isEmpty()) u = clean(img == null ? "" : img.optString("url", ""));
+                if (!u.isEmpty()) addNoteUrl(r, u);
             }
         }
 
@@ -411,7 +466,7 @@ public class DouyinParser {
                 r.videos.add(new Quality(label, bu));
             }
         }
-        if (r.videos.isEmpty() && r.images.isEmpty()) return null;
+        if (r.videos.isEmpty() && r.images.isEmpty() && r.gifs.isEmpty()) return null;
         return r;
     }
 
@@ -434,7 +489,7 @@ public class DouyinParser {
         } catch (Exception e) {
             return null;
         }
-        if (r.videos.isEmpty() && r.images.isEmpty()) return null;
+        if (r.videos.isEmpty() && r.images.isEmpty() && r.gifs.isEmpty()) return null;
         if (r.title.isEmpty()) r.title = "抖音视频";
         return r;
     }
@@ -464,10 +519,14 @@ public class DouyinParser {
             JSONArray imgs = jo.optJSONArray("images");
             if (imgs != null) {
                 for (int i = 0; i < imgs.length(); i++) {
-                    String u = imgs.optString(i, "");
-                    if (u.contains("douyinpic") || u.contains("douyin")) {
-                        if (isGif(u)) { if (!r.gifs.contains(u)) r.gifs.add(u); }
-                        else if (!r.images.contains(u)) r.images.add(u);
+                    Object io = imgs.opt(i);
+                    if (io instanceof JSONObject) {
+                        JSONObject ijo = (JSONObject) io;
+                        String u = firstUrl(ijo.optJSONArray("url_list"));
+                        if (u.isEmpty()) u = clean(ijo.optString("url", ""));
+                        addNoteUrl(r, u);
+                    } else {
+                        addNoteUrl(r, clean(imgs.optString(i, "")));
                     }
                 }
             }

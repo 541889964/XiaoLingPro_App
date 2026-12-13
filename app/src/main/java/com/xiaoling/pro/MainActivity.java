@@ -41,6 +41,8 @@ import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 主界面：搜索 / 收藏 / 我的，全部玻璃卡片，图标全部代码绘制。
@@ -86,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
     private String parseTitle = "";
     private String lastRawLink = "";
     private DouyinParser.Result parseResult;
+    private volatile boolean parsing = false;
 
     private WallpaperUtil wallpaper;
     private String lastWallSignature = "";
@@ -1167,7 +1170,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void doBatch() {
         String raw = etLink == null ? "" : etLink.getText().toString();
-        java.util.List<String> links = new ArrayList<>();
+        List<String> links = new ArrayList<>();
         for (String piece : raw.split("[\\n,，;；]")) {
             String l = DouyinParser.firstLink(piece.trim());
             if (!l.isEmpty() && !links.contains(l)) links.add(l);
@@ -1177,17 +1180,29 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (links.size() == 1) {
-            doParse();
+            beginParse(links.get(0));
             return;
         }
         toast("批量解析 " + links.size() + " 条，逐条进行中…");
+        // 单工作线程串行：一条解析完（UI 回填落定）再下一条，避免多线程一起刷视图闪退
         new Thread(() -> {
             for (String l : links) {
-                ui.post(() -> etLink.setText(l));
-                doParse();
-                try { Thread.sleep(2200); } catch (InterruptedException ignored) { }
+                CountDownLatch done = new CountDownLatch(1);
+                ui.post(() -> beginParse(l, done));
+                try {
+                    done.await(16, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException ignored) {
+                }
             }
         }).start();
+    }
+
+    private void releaseLatch(CountDownLatch latch) {
+        if (latch != null) latch.countDown();
     }
 
     private void recordStat(boolean ok, long costMs) {
@@ -1575,7 +1590,7 @@ public class MainActivity extends AppCompatActivity {
                     // 抖音分享链接：先跑解析，取无水印视频或图集首图
                     if (w.type.equals("douyin")) {
                         DouyinParser.Result pr = DouyinParser.parse(w.url);
-                        if (pr == null || (pr.videos.isEmpty() && pr.images.isEmpty())) {
+                        if (pr == null || !pr.hasUsable()) {
                             throw new Exception("这条壁纸解析失败，换一条试试");
                         }
                         if (pr.isImageSet()) {
@@ -1617,11 +1632,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void doParse() {
-        final String raw = etLink == null ? "" : etLink.getText().toString().trim();
-        if (raw.isEmpty()) {
-            toast("先粘贴抖音链接");
+        String raw = etLink == null ? "" : etLink.getText().toString().trim();
+        beginParse(raw);
+    }
+
+    private void beginParse(String raw) {
+        beginParse(raw, null);
+    }
+
+    /** 串行解析入口：UI 重置在主线程，网络在子线程；latch 供批量逐条等待 */
+    private void beginParse(final String raw, CountDownLatch latch) {
+        if (raw == null || raw.trim().isEmpty()) {
+            releaseLatch(latch);
             return;
         }
+        if (parsing) {
+            releaseLatch(latch);
+            return;
+        }
+        parsing = true;
         parseStartMs = System.currentTimeMillis();
         tvParseInfo.setText("解析中…（服务端多线路竞速，约 5–10 秒）");
         tvParseStatus.setText("");
@@ -1635,32 +1664,34 @@ public class MainActivity extends AppCompatActivity {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
             lastRawLink = link;
-            // 只要有链接就交给解析器（服务端接口直接吃分享短链），不强制先解析出作品 id
             if (link.isEmpty()) {
+                parsing = false;
                 ui.post(() -> tvParseInfo.setText(
                         "解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来"));
+                releaseLatch(latch);
                 return;
             }
-            if (!link.isEmpty() && etLink != null && !raw.equals(link)) {
+            if (etLink != null && !raw.equals(link)) {
                 ui.post(() -> etLink.setText(link));
             }
-            // 先服务端多线路竞速（第三方接口 + 官方接口）
             try {
                 DouyinParser.Result pr = DouyinParser.parse(raw);
                 ui.post(() -> applyResult(pr));
             } catch (Exception e) {
                 recordStat(false, System.currentTimeMillis() - parseStartMs);
-                // 服务端都没取到，最后再用本机 WebView 打开页面
                 ui.post(() -> {
                     tvParseInfo.setText("服务端没取到，正在本机打开页面…");
                     DouyinWeb.resolve(this, id, (r, err) -> {
-                        if (r != null && (!r.videos.isEmpty() || !r.images.isEmpty())) {
+                        if (r != null && r.hasUsable()) {
                             applyResult(r);
                         } else {
                             tvParseInfo.setText(err == null ? "解析失败：没拿到播放地址" : err);
                         }
                     });
                 });
+            } finally {
+                parsing = false;
+                ui.postDelayed(() -> releaseLatch(latch), 600);
             }
         }).start();
     }
@@ -1678,11 +1709,18 @@ public class MainActivity extends AppCompatActivity {
         saveParseHistory(r.title, lastRawLink);
         AiMemory.recordParsed(this, r.title);
 
-        btnParseDl.setVisibility(View.VISIBLE);
-        btnParseWall.setVisibility(View.VISIBLE);
+        boolean usable = r.hasUsable();
+        btnParseDl.setVisibility(usable ? View.VISIBLE : View.GONE);
+        btnParseWall.setVisibility(usable ? View.VISIBLE : View.GONE);
         btnParseFav.setVisibility(View.VISIBLE);
         btnParseCover.setVisibility(r.cover != null && !r.cover.isEmpty() ? View.VISIBLE : View.GONE);
         btnParseAudio.setVisibility(r.musicUrl != null && !r.musicUrl.isEmpty() ? View.VISIBLE : View.GONE);
+        if (!usable) {
+            btnParsePlay.setVisibility(View.GONE);
+            btnParseQuality.setVisibility(View.GONE);
+            tvParseInfo.setText("解析到作品，但没拿到可下载的图片 / 视频，可能链接已过期，换一条试试");
+            return;
+        }
         if (r.isImageSet()) {
             btnParsePlay.setVisibility(View.GONE);
             btnParseQuality.setVisibility(View.GONE);
@@ -1760,6 +1798,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面 */
     private void downloadImg(String title, String url, int no, boolean gif) {
+        if (url == null || !url.startsWith("http://") && !url.startsWith("https://")) {
+            ui.post(() -> toast("第 " + no + " 张链接无效，已跳过"));
+            return;
+        }
         String ext = gif ? ".gif" : ".jpg";
         String mime = gif ? "image/gif" : "image/jpeg";
         DownloadUtil.download(this, url, safeName(title) + "_" + no + ext, mime,
@@ -1776,6 +1818,15 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
+    private static boolean validMediaUrl(String s) {
+        if (s == null) return false;
+        String u = s.trim();
+        if (u.isEmpty()) return false;
+        String low = u.toLowerCase(Locale.ROOT);
+        if (low.equals("null") || low.equals("nil") || low.equals("undefined")) return false;
+        return u.startsWith("http://") || u.startsWith("https://");
+    }
+
     private static String safeName(String s) {
         if (s == null || s.isEmpty()) return "douyin";
         String t = s.replaceAll("[\\\\/:*?\"<>|\n\r\t]", "").trim();
@@ -1784,7 +1835,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openVideo() {
-        if (parseUrl.isEmpty()) return;
+        if (!validMediaUrl(parseUrl)) { toast("播放链接无效，重新解析一次试试"); return; }
         Intent i = new Intent(this, PlayerActivity.class);
         i.putExtra(PlayerActivity.EXTRA_URL, parseUrl);
         i.putExtra(PlayerActivity.EXTRA_TITLE, parseTitle);
@@ -1796,8 +1847,8 @@ public class MainActivity extends AppCompatActivity {
             showImageSheet(parseResult);
             return;
         }
-        if (parseUrl.isEmpty()) {
-            toast("先解析一条链接");
+        if (!validMediaUrl(parseUrl)) {
+            toast("下载链接无效，先解析一条可下载的内容");
             return;
         }
         toast("已加入下载任务，通知栏可看进度");

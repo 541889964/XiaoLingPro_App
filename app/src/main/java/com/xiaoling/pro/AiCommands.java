@@ -30,8 +30,8 @@ public final class AiCommands {
         if (text == null) return null;
         String t = text.toLowerCase(Locale.ROOT);
         if (has(t, "暂停", "停下", "停一下")) return PAUSE;
-        if (has(t, "继续播放", "开始播放", "放歌")) return TOGGLE;
-        if (has(t, "下一首", "切下一首", "换一首", "跳过这首")) return NEXT;
+        if (has(t, "继续播放", "开始播放", "放歌", "播放", "来一首", "放一首", "唱歌", "听听")) return TOGGLE;
+        if (has(t, "下一首", "切下一首", "换一首", "跳过这首", "再来一首")) return NEXT;
         if (has(t, "上一首", "回到上一首", "刚才那首")) return PREV;
         if (has(t, "打开播放器", "播放界面", "去播放器")) return OPEN_PLAYER;
         return null;
