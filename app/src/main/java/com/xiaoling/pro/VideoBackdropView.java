@@ -160,14 +160,16 @@ public class VideoBackdropView extends FrameLayout {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
-        if (videoW <= 0 || videoH <= 0) {
-            // 尺寸还没回来：先不缩放，避免画面被压成一小块
-            texture.setTransform(new Matrix());
-            return;
+        int vw = videoW;
+        int vh = videoH;
+        if (vw <= 0 || vh <= 0) {
+            // 尺寸还没回来：远端竖屏壁纸先按 9:16 铺满兜底，避免画面按原生尺寸偏小留边
+            vw = 9;
+            vh = 16;
         }
         float scale = contain
-                ? Math.min(w / (float) videoW, h / (float) videoH)
-                : Math.max(w / (float) videoW, h / (float) videoH);
+                ? Math.min(w / (float) vw, h / (float) vh)
+                : Math.max(w / (float) vw, h / (float) vh);
         Matrix m = new Matrix();
         m.setScale(scale, scale, w / 2f, h / 2f);
         texture.setTransform(m);

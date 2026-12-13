@@ -261,7 +261,7 @@ public class MusicService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         // 被系统回收后 START_STICKY 会带 null intent 回来：把上次的歌接上
         if (intent == null || intent.getAction() == null) {
-            resumeLast();
+            if (queue.isEmpty()) resumeLast();
             return START_STICKY;
         }
         String action = intent.getAction();
@@ -354,6 +354,10 @@ public class MusicService extends Service {
                 broadcastState();
                 break;
             }
+            case "REQUEST_STATE":
+                // 播放页进来时只回一次当前状态，不重新解析、不从头放
+                broadcastState();
+                break;
             case "STOP":
                 if (player != null) player.stop();
                 stopForeground(true);

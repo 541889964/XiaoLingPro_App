@@ -228,6 +228,17 @@ public class LyricView extends View {
         setPosition(ms, playing);
     }
 
+    /** 直接定位到某句，不做从第一行滚动追上去的动画（重进页面/切歌时用） */
+    public void snapTo(long ms, boolean isPlaying) {
+        basePos = ms;
+        baseAt = SystemClock.uptimeMillis();
+        playing = isPlaying;
+        int idx = indexAt(ms + offsetMs);
+        current = idx;
+        scroll = Math.max(0, idx);
+        invalidate();
+    }
+
     private long pos() {
         long p = basePos;
         if (playing) p += SystemClock.uptimeMillis() - baseAt;

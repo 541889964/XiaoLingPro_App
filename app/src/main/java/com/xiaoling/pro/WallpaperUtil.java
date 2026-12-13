@@ -305,10 +305,11 @@ public class WallpaperUtil {
         if (cover == null) cover = b;
         else if (cover != b) b.recycle();
         try {
-            wm.setBitmap(cover);
+            // 标准写法：整图 + 全图可见 + 允许备份
+            wm.setBitmap(cover, null, true);
         } catch (Exception e) {
-            // 部分机型要求显式指定目标矩形
-            wm.setBitmap(cover, new android.graphics.Rect(0, 0, cover.getWidth(), cover.getHeight()), true);
+            // 旧机型/个别 ROM 退回单参写法
+            wm.setBitmap(cover);
         }
         return true;
     }

@@ -873,8 +873,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (foliaLyric != null) {
                     foliaLyric.setLyric(info.lyric, info.source == null ? "" : info.source);
                 }
-                // 缓存命中时歌词可能在第一条进度广播前就装好，先对齐到当前播放位置，避免跳回开头
-                lyricView.setPosition(currentPos, playingNow);
+                // 缓存命中时歌词可能在第一条进度广播前就装好，直接定位到当前位置，不滚动追帧
+                lyricView.snapTo(currentPos, playingNow);
                 if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
             } else {
                 retryLyric(rid, name, singer, 0);
@@ -896,7 +896,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (!rid.equals(boundRid)) return;
                 if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
                     lyricView.setLyric(again.lyric, again.source == null ? "" : again.source);
-                    lyricView.setPosition(currentPos, playingNow);
+                    lyricView.snapTo(currentPos, playingNow);
                     if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
                 } else {
                     retryLyric(rid, name, singer, round + 1);
@@ -1079,7 +1079,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
         } else {
             registerReceiver(receiver, filter);
         }
-        startService(new Intent(this, MusicService.class));
+        Intent req = new Intent(this, MusicService.class);
+        req.setAction("REQUEST_STATE");
+        startService(req);
         if (backdrop != null) backdrop.resume();
         if (foliaOn) applyBgVideo();
     }
