@@ -57,7 +57,9 @@ public final class LocalMusic {
                 if (title == null || title.trim().isEmpty()) title = "未知曲目";
                 if (artist == null || artist.trim().isEmpty() || artist.equals("<unknown>")) artist = "本地";
                 if (id == null || id.isEmpty()) continue;
-                Uri content = ContentUris.withAppendedId(uri, id);
+                long rid;
+                try { rid = Long.parseLong(id); } catch (Exception ignored) { continue; }
+                Uri content = ContentUris.withAppendedId(uri, rid);
                 out.add(new String[]{PREFIX + content.toString(), title.trim(), artist.trim()});
             }
         } catch (Exception ignored) {
