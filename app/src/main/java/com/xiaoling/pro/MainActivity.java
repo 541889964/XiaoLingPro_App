@@ -1584,33 +1584,46 @@ public class MainActivity extends AppCompatActivity {
         Sheet.show(this, "推荐壁纸", icons, labels, index -> {
             if (index < 0 || index >= ws.size()) return;
             final RemoteConfig.Wallpaper w = ws.get(index);
-            toast("正在设置「" + w.title + "」…");
+            toast("正在解析「" + w.title + "」…");
             new Thread(() -> {
                 try {
-                    String target = w.url;
-                    boolean video = !w.type.equals("image");
-                    // 抖音分享链接：先跑解析，取无水印视频或图集首图
+                    String target;
+                    boolean video;
                     if (w.type.equals("douyin")) {
                         DouyinParser.Result pr = DouyinParser.parse(w.url);
                         if (pr == null || !pr.hasUsable()) {
                             throw new Exception("这条壁纸解析失败，换一条试试");
                         }
-                        if (pr.isImageSet()) {
-                            target = pr.images.get(0);
-                            video = false;
-                        } else {
-                            target = pr.best();
+                        // 先挑可达的动态视频；不可用再退回图集 / 动图，直链都要过可达性校验
+                        String v = DouyinParser.firstUsableVideo(pr.videos);
+                        if (!v.isEmpty()) {
+                            target = v;
                             video = true;
+                        } else {
+                            String img = DouyinParser.firstUsable(pr.images);
+                            if (img.isEmpty()) img = DouyinParser.firstUsable(pr.gifs);
+                            if (img.isEmpty()) throw new Exception("候选链接都不可用，换一条试试");
+                            target = img;
+                            video = false;
                         }
+                    } else {
+                        if (!DouyinParser.reachable(w.url, 8000)) {
+                            throw new Exception("链接已失效，换一条试试");
+                        }
+                        target = w.url;
+                        video = !w.type.equals("image");
                     }
-                    WallpaperUtil.importRemote(this, target, video);
+                    final String fTarget = target;
+                    final boolean fVideo = video;
                     ui.post(() -> {
-                        applyWallpaper(true);
-                        String[] cur = Backdrop.current(this);
-                        toast("已设为" + ("video".equals(cur[0]) ? "动态" : "静态") + "背景");
+                        Intent i = new Intent(this, WallpaperPreviewActivity.class);
+                        i.putExtra(WallpaperPreviewActivity.EXTRA_URL, fTarget);
+                        i.putExtra(WallpaperPreviewActivity.EXTRA_TYPE, fVideo ? "video" : "image");
+                        i.putExtra(WallpaperPreviewActivity.EXTRA_TITLE, w.title);
+                        startActivity(i);
                     });
                 } catch (Exception e) {
-                    ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
+                    ui.post(() -> toast("加载失败：" + (e.getMessage() == null ? "" : e.getMessage())));
                 }
             }).start();
         });
@@ -1798,26 +1811,32 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面 */
+    /** 保存图集图片；动图按 .gif / image/gif 原样下载，不存成静态封面。下载前先校验直链可用 */
     private void downloadImg(String title, String url, int no, boolean gif) {
-        if (url == null || !url.startsWith("http://") && !url.startsWith("https://")) {
+        if (url == null || !validMediaUrl(url)) {
             ui.post(() -> toast("第 " + no + " 张链接无效，已跳过"));
             return;
         }
-        String ext = gif ? ".gif" : ".jpg";
-        String mime = gif ? "image/gif" : "image/jpeg";
-        DownloadUtil.download(this, url, safeName(title) + "_" + no + ext, mime,
-                new DownloadUtil.Callback() {
-                    @Override
-                    public void onDone(String path) {
-                        ui.post(() -> toast((gif ? "动图" : "图片") + "第 " + no + " 张已保存"));
-                    }
+        new Thread(() -> {
+            if (!DouyinParser.reachable(url, 8000)) {
+                ui.post(() -> toast("第 " + no + " 张链接已失效，已跳过"));
+                return;
+            }
+            String ext = gif ? ".gif" : ".jpg";
+            String mime = gif ? "image/gif" : "image/jpeg";
+            DownloadUtil.download(this, url, safeName(title) + "_" + no + ext, mime,
+                    new DownloadUtil.Callback() {
+                        @Override
+                        public void onDone(String path) {
+                            ui.post(() -> toast((gif ? "动图" : "图片") + "第 " + no + " 张已保存"));
+                        }
 
-                    @Override
-                    public void onError(String msg) {
-                        ui.post(() -> toast("第 " + no + " 张失败：" + msg));
-                    }
-                });
+                        @Override
+                        public void onError(String msg) {
+                            ui.post(() -> toast("第 " + no + " 张失败：" + msg));
+                        }
+                    });
+        }).start();
     }
 
     private static boolean validMediaUrl(String s) {
@@ -1842,6 +1861,7 @@ public class MainActivity extends AppCompatActivity {
         i.putExtra(PlayerActivity.EXTRA_URL, parseUrl);
         i.putExtra(PlayerActivity.EXTRA_TITLE, parseTitle);
         startActivity(i);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     private void downloadVideo() {
@@ -1883,6 +1903,9 @@ public class MainActivity extends AppCompatActivity {
         toast("正在下载并设置壁纸…");
         new Thread(() -> {
             try {
+                if (!DouyinParser.reachable(url, 8000)) {
+                    throw new Exception("链接已失效，重新解析一次试试");
+                }
                 WallpaperUtil.importRemote(this, url, !image);
                 ui.post(() -> {
                     applyWallpaper(true);

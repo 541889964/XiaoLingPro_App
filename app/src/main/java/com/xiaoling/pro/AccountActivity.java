@@ -178,7 +178,7 @@ public class AccountActivity extends AppCompatActivity {
         et.setTextColor(0xFFF7F0EB);
         et.setHintTextColor(0x668FA9BC);
         et.setTextSize(14);
-        LinearLayout lp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Icons.dp(this, 46));
         lp.bottomMargin = Icons.dp(this, 12);
         et.setLayoutParams(lp);

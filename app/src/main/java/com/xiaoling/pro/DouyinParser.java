@@ -81,6 +81,58 @@ public class DouyinParser {
         Result run() throws Exception;
     }
 
+    /**
+     * 校验直链是否真实可用：GET 只取前 2KB，限时；返回 2xx/3xx 且能读到内容才算可用。
+     * 下载 / 设壁纸前先过这一关，避免把失效链接落到本机。
+     */
+    public static boolean reachable(String url, int timeoutMs) {
+        if (!validUrl(url)) return false;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Referer", "https://www.douyin.com/");
+            c.setRequestMethod("GET");
+            c.setRequestProperty("Range", "bytes=0-2048");
+            int code = c.getResponseCode();
+            if (code >= 400) return false;
+            long len = c.getContentLengthLong();
+            if (len > 0) return true;
+            InputStream in = c.getInputStream();
+            if (in == null) return false;
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            in.close();
+            return n > 0;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** 从一组直链里挑第一个真实可用的；都不可用返回空串 */
+    public static String firstUsable(List<String> urls) {
+        if (urls == null) return "";
+        for (String u : urls) {
+            if (reachable(u, 6000)) return u;
+        }
+        return "";
+    }
+
+    /** 视频候选里挑第一个可达的清晰度；不可用返回空串 */
+    public static String firstUsableVideo(List<Quality> videos) {
+        if (videos == null) return "";
+        for (Quality q : videos) {
+            if (reachable(q.url, 6000)) return q.url;
+        }
+        return "";
+    }
+
+
     public static Result parse(String text) throws Exception {
         Matcher m = LINK.matcher(text == null ? "" : text);
         if (!m.find()) throw new Exception("没找到链接，粘贴完整的分享文案试试");
