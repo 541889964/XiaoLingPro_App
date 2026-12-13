@@ -1329,6 +1329,8 @@ public class MainActivity extends AppCompatActivity {
         rows.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
                 Icons.dp(this, 6), Icons.dp(this, 4));
 
+        rows.addView(featureRow("user", "账号 · 设备标识", "本机登录 · 设备标记 · 机型信息", v ->
+                startActivity(new Intent(this, AccountActivity.class))));
         rows.addView(featureRow("shuffle", "随机来一首", "从收藏和最近播放里抽", v -> playRandom()));
         rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
         rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));

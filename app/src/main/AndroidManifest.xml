@@ -65,6 +65,10 @@
             android:exported="false"
             android:configChanges="orientation|screenSize" />
         <activity
+            android:name=".AccountActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize" />
+        <activity
             android:name=".GalleryPickerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize" />
