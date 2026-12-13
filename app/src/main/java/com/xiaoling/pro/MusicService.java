@@ -447,6 +447,7 @@ public class MusicService extends Service {
             try {
                 final String url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
                 handler.post(() -> {
+                    if (player == null) return;
                     player.setPlaybackParameters(new PlaybackParameters(speed));
                     player.setMediaItem(MediaItem.fromUri(url));
                     player.prepare();
@@ -480,7 +481,15 @@ public class MusicService extends Service {
     private void next() {
         if (queue.isEmpty()) return;
         if (loopMode == LOOP_SHUFFLE) {
-            index = new Random().nextInt(queue.size());
+            if (queue.size() == 1) {
+                playIndex(index);
+                return;
+            }
+            int n;
+            do {
+                n = new Random().nextInt(queue.size());
+            } while (n == index);
+            index = n;
         } else {
             index = index + 1;
             if (index >= queue.size()) index = 0;

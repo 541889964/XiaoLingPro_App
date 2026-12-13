@@ -25,11 +25,12 @@ public class VideoWallpaperService extends WallpaperService {
         @Override
         public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
-            String[] cur = Backdrop.current(VideoWallpaperService.this);
-            videoPath = "video".equals(cur[0]) ? cur[1] : "";
+            reloadCurrent();
             holder.addCallback(new SurfaceHolder.Callback() {
                 @Override
                 public void surfaceCreated(SurfaceHolder h) {
+                    // 表面就绪后再装载；若壁纸在服务存活期间被换过，这里一并刷新
+                    reloadCurrent();
                     ensurePlayer(h);
                 }
 
@@ -44,19 +45,44 @@ public class VideoWallpaperService extends WallpaperService {
             });
         }
 
+        /** 重新读取 App 当前背景；路径变了就重建播放内容 */
+        private void reloadCurrent() {
+            String[] cur = Backdrop.current(VideoWallpaperService.this);
+            String p = "video".equals(cur[0]) ? cur[1] : "";
+            boolean changed = p == null || p.isEmpty() ? videoPath != null
+                    : !p.equals(videoPath);
+            videoPath = p == null ? "" : p;
+            if (changed && player != null) {
+                try {
+                    player.stop();
+                    player.clearMediaItems();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
         private void ensurePlayer(SurfaceHolder h) {
-            if (player != null) return;
+            if (player == null) {
+                if (videoPath == null || videoPath.isEmpty()) return;
+                try {
+                    player = new ExoPlayer.Builder(VideoWallpaperService.this).build();
+                    player.setRepeatMode(Player.REPEAT_MODE_ONE);
+                    player.setVolume(0f);
+                    player.setVideoSurface(h.getSurface());
+                } catch (Exception ignored) {
+                    player = null;
+                    return;
+                }
+            }
             if (videoPath == null || videoPath.isEmpty()) return;
             try {
-                player = new ExoPlayer.Builder(VideoWallpaperService.this).build();
-                player.setRepeatMode(Player.REPEAT_MODE_ONE);
-                player.setVolume(0f);
-                player.setVideoSurface(h.getSurface());
-                player.setMediaItem(MediaItem.fromUri(WallpaperUtil.toUri(videoPath)));
-                player.prepare();
-                player.setPlayWhenReady(true);
+                MediaItem item = MediaItem.fromUri(WallpaperUtil.toUri(videoPath));
+                if (player.getCurrentMediaItem() == null) {
+                    player.setMediaItem(item);
+                    player.prepare();
+                    player.setPlayWhenReady(isVisible());
+                }
             } catch (Exception ignored) {
-                player = null;
             }
         }
 

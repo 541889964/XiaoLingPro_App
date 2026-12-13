@@ -41,7 +41,8 @@ public class WallpaperUtil {
             bgPlayerView.setVisibility(View.GONE);
             bgImage.setVisibility(View.VISIBLE);
             try {
-                Bitmap b = decodeImageFile(path, 0, 0);
+                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+                Bitmap b = decodeImageFile(path, dm.widthPixels, dm.heightPixels);
                 if (b != null) bgImage.setImageBitmap(b);
                 else bgImage.setImageURI(toUri(path));
             } catch (Exception ignored) {
@@ -64,6 +65,23 @@ public class WallpaperUtil {
     private static String prefix(Context c) {
         boolean tablet = c.getResources().getConfiguration().smallestScreenWidthDp >= 600;
         return tablet ? "tablet_" : "phone_";
+    }
+
+    /** 文件变化戳：同一路径被新内容覆盖时，靠长度/修改时间识别成“新壁纸”，避免旧播放器不刷新 */
+    public static String fileStamp(String path) {
+        if (path == null || path.isEmpty()) return "";
+        File f = new File(path);
+        if (!f.exists()) return "missing";
+        return f.length() + "_" + f.lastModified();
+    }
+
+    /** 壁纸配置签名：类型 + 路径 + 文件戳，重复换片也能被判定为新配置 */
+    public static String signature(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE);
+        String prefix = prefix(c);
+        String type = sp.getString(prefix + "type", "none");
+        String path = sp.getString(prefix + "path", "");
+        return type + "|" + path + "|" + fileStamp(path);
     }
 
     public static Uri toUri(String path) {
@@ -138,7 +156,6 @@ public class WallpaperUtil {
         if (url == null || url.isEmpty()) throw new Exception("地址为空");
         File dir = new File(c.getFilesDir(), "bg");
         if (!dir.mkdirs() && !dir.exists()) throw new Exception("建目录失败");
-        File out = new File(dir, video ? "wallpaper.mp4" : "wallpaper.img");
 
         Request req = new Request.Builder()
                 .url(url)
@@ -155,6 +172,15 @@ public class WallpaperUtil {
             resp.close();
             throw new Exception("响应为空");
         }
+        String contentType = resp.header("Content-Type", "");
+        boolean urlIsImage = url.matches(".*\\.(jpg|jpeg|png|webp|heic|heif)(\\?.*)?$");
+        boolean urlIsVideo = url.matches(".*\\.(mp4|webm|mov|m3u8)(\\?.*)?$");
+        // 按真实类型落盘，避免把图片当视频存、或反过来导致黑屏/静态
+        boolean isImage = contentType != null && contentType.startsWith("image/");
+        if (!isImage && urlIsImage) isImage = true;
+        if (urlIsVideo) isImage = false;
+        File out = new File(dir, isImage ? "wallpaper.img" : "wallpaper.mp4");
+
         InputStream is = body.byteStream();
         OutputStream os = new FileOutputStream(out);
         byte[] buf = new byte[256 * 1024];
@@ -175,18 +201,69 @@ public class WallpaperUtil {
             if (out.exists()) out.delete();
             throw new Exception("下载内容为空");
         }
-        setWallpaper(c, video ? "video" : "image", out.getAbsolutePath());
+        // 内容头仍像图片时校正类型
+        if (!isImage && total > 12) {
+            try {
+                java.io.FileInputStream fis = new java.io.FileInputStream(out);
+                byte[] h = new byte[12];
+                int n = fis.read(h);
+                fis.close();
+                if (n >= 3 && (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8) isImage = true; // JPEG
+                else if (n >= 8 && h[0] == 'P' && h[1] == 'N' && h[2] == 'G') isImage = true;  // PNG
+            } catch (Exception ignored) {
+            }
+        }
+        if (isImage && !out.getName().endsWith(".img")) {
+            File img = new File(dir, "wallpaper.img");
+            if (out.renameTo(img)) out = img;
+        }
+        setWallpaper(c, isImage ? "image" : "video", out.getAbsolutePath());
         return out.getAbsolutePath();
     }
 
     // ---------------- 系统壁纸 ----------------
 
-    /** 当前 App 背景里的静态图（已校正方向、按屏幕裁切），没有则返回 null */
+    /** 屏幕真实宽高；系统给的 desiredMinimum 常常是 0，用它兜底 */
+    private static int[] screenSize(Context c) {
+        int w = 0, h = 0;
+        try {
+            android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            w = dm.widthPixels;
+            h = dm.heightPixels;
+            android.view.WindowManager wm =
+                    (android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null) {
+                android.graphics.Point p = new android.graphics.Point();
+                wm.getDefaultDisplay().getRealSize(p);
+                if (p.x > 0 && p.y > 0) {
+                    w = p.x;
+                    h = p.y;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return new int[]{w, h};
+    }
+
+    /** 系统壁纸目标尺寸：优先系统建议，取不到就用屏幕真实尺寸 */
+    private static int[] targetSize(Context c) {
+        WallpaperManager wm = WallpaperManager.getInstance(c);
+        int w = wm.getDesiredMinimumWidth();
+        int h = wm.getDesiredMinimumHeight();
+        if (w <= 0 || h <= 0) {
+            int[] s = screenSize(c);
+            w = s[0];
+            h = s[1];
+        }
+        return new int[]{Math.max(w, 1), Math.max(h, 1)};
+    }
+
+    /** 当前 App 背景里的静态图（已校正方向、按屏幕裁切铺满），没有则返回 null */
     public static Bitmap currentSystemBitmap(Context c) {
         String[] cur = Backdrop.current(c);
         if (!"image".equals(cur[0]) || cur[1].isEmpty()) return null;
-        WallpaperManager wm = WallpaperManager.getInstance(c);
-        return decodeAndCrop(cur[1], wm.getDesiredMinimumWidth(), wm.getDesiredMinimumHeight());
+        int[] t = targetSize(c);
+        return decodeAndCrop(cur[1], t[0], t[1]);
     }
 
     /**
@@ -196,18 +273,37 @@ public class WallpaperUtil {
      */
     public static boolean applyToSystemWallpaper(Context c, boolean video) throws Exception {
         WallpaperManager wm = WallpaperManager.getInstance(c);
+        String[] cur = Backdrop.current(c);
         if (video) {
+            // 动态壁纸先确认文件还在，不然进预览是空的
+            File vf = new File(cur[1]);
+            if (cur[1].isEmpty() || !vf.exists()) throw new Exception("动态壁纸文件已失效，重新选一段试试");
             Intent i = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
             i.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
                     new ComponentName(c, VideoWallpaperService.class));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            c.startActivity(i);
+            try {
+                c.startActivity(i);
+            } catch (Exception e) {
+                // 个别 ROM 不支持直达预览：退回系统壁纸选择器手动选
+                Intent picker = new Intent(WallpaperManager.ACTION_LIVE_WALLPAPER);
+                picker.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(picker);
+            }
             return true;
         }
         Bitmap b = currentSystemBitmap(c);
         if (b == null) throw new Exception("当前没有静态背景可设");
-        Bitmap cover = Backdrop.coverCrop(b, wm.getDesiredMinimumWidth(), wm.getDesiredMinimumHeight());
-        wm.setBitmap(cover);
+        int[] t = targetSize(c);
+        Bitmap cover = Backdrop.coverCrop(b, t[0], t[1]);
+        if (cover == null) cover = b;
+        else if (cover != b) b.recycle();
+        try {
+            wm.setBitmap(cover);
+        } catch (Exception e) {
+            // 部分机型要求显式指定目标矩形
+            wm.setBitmap(cover, new android.graphics.Rect(0, 0, cover.getWidth(), cover.getHeight()), true);
+        }
         return true;
     }
 

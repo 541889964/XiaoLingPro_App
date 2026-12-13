@@ -33,7 +33,8 @@ public class Backdrop {
         if (path == null || path.isEmpty() || "none".equals(type)) return null;
         try {
             if ("image".equals(type)) {
-                Bitmap b = WallpaperUtil.decodeImageFile(path, 0, 0);
+                android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+                Bitmap b = WallpaperUtil.decodeImageFile(path, dm.widthPixels, dm.heightPixels);
                 if (b != null) return b;
             } else if ("video".equals(type)) {
                 MediaMetadataRetriever r = new MediaMetadataRetriever();

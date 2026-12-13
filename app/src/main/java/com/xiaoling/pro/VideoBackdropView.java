@@ -2,6 +2,7 @@ package com.xiaoling.pro;
 
 import android.content.Context;
 import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.view.TextureView;
 import android.widget.FrameLayout;
@@ -17,6 +18,9 @@ import com.google.android.exoplayer2.video.VideoSize;
  * 之前用 PlayerView（内部是 SurfaceView），SurfaceView 是单独一层，
  * 和窗口背景、透明布局叠在一起时经常被“挖洞”盖住，表现就是只看到一帧静态画面。
  * 这里改用 TextureView，视频就是普通视图，铺在谁下面就是谁下面，画面实时动。
+ *
+ * 表面（SurfaceTexture）没就绪时先不装载，等 surfaceAvailable 再 prepare，
+ * 避免播放器在空表面上起播、最后冻结成第一帧。
  */
 public class VideoBackdropView extends FrameLayout {
 
@@ -24,6 +28,7 @@ public class VideoBackdropView extends FrameLayout {
     private ExoPlayer player;
     private Uri uri;
     private boolean paused;
+    private boolean surfaceReady;
     private int videoW = 0, videoH = 0;
     /** true = 完整显示（留边，不裁切）；false = 铺满裁切 */
     private boolean contain = true;
@@ -42,6 +47,30 @@ public class VideoBackdropView extends FrameLayout {
         setClipChildren(true);
         texture = new TextureView(c);
         texture.setOpaque(false);
+        texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+                surfaceReady = true;
+                applyPendingVideo();
+                applyCrop();
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
+                applyCrop();
+            }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+                surfaceReady = false;
+                if (player != null) player.pause();
+                return true;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture st) {
+            }
+        });
         addView(texture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
@@ -53,9 +82,23 @@ public class VideoBackdropView extends FrameLayout {
             return;
         }
         uri = u;
+        if (surfaceReady) {
+            ensurePlayer();
+            try {
+                player.setMediaItem(MediaItem.fromUri(u));
+                player.prepare();
+                player.setPlayWhenReady(!paused);
+            } catch (Exception ignored) {
+            }
+        }
+        // 表面没就绪：等 onSurfaceTextureAvailable 里 applyPendingVideo 再装载
+    }
+
+    private void applyPendingVideo() {
+        if (uri == null) return;
         ensurePlayer();
         try {
-            player.setMediaItem(MediaItem.fromUri(u));
+            player.setMediaItem(MediaItem.fromUri(uri));
             player.prepare();
             player.setPlayWhenReady(!paused);
         } catch (Exception ignored) {
@@ -136,6 +179,18 @@ public class VideoBackdropView extends FrameLayout {
         applyCrop();
     }
 
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (surfaceReady && uri != null) resume();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (player != null) player.pause();
+    }
+
     public void release() {
         if (player != null) {
             try {
@@ -145,5 +200,6 @@ public class VideoBackdropView extends FrameLayout {
             player = null;
         }
         uri = null;
+        surfaceReady = false;
     }
 }

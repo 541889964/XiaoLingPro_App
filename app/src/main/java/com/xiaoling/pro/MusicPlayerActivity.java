@@ -1036,6 +1036,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 }
                 Icons.set(btnPlay, playing ? "pause" : "play", 0xFF5A2A34);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
+                speedIndex = speedIndexOf(speed);
                 tvSpeed.setText(formatSpeed(speed));
 
                 lyricView.setPosition(pos, playing);
@@ -1106,6 +1107,20 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private String formatSpeed(float s) {
         if (s == Math.round(s)) return (int) s + ".0x";
         return String.format(Locale.US, "%.2fx", s);
+    }
+
+    /** 让本地倍速档位和服务里实际生效的速度对齐，避免进页后点一下跳错档 */
+    private int speedIndexOf(float s) {
+        int best = 0;
+        float bestDiff = Float.MAX_VALUE;
+        for (int i = 0; i < SPEEDS.length; i++) {
+            float d = Math.abs(SPEEDS[i] - s);
+            if (d < bestDiff) {
+                bestDiff = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     private String fmt(long ms) {
