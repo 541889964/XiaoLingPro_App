@@ -411,7 +411,10 @@ public class AiActivity extends AppCompatActivity {
                 renderChips();
                 dismissDialog();
             });
-            row.setOnLongClickListener(v -> confirmDelete(s));
+            row.setOnLongClickListener(v -> {
+                confirmDelete(s);
+                return true;
+            });
             box.addView(row);
         }
 
