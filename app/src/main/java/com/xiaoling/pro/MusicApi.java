@@ -197,7 +197,8 @@ public class MusicApi {
         final boolean hasRid = rid != null && !rid.isEmpty() && !LocalMusic.isLocal(rid);
         final boolean hasName = name != null && !name.trim().isEmpty();
         // “本地”只是占位艺术家，不能参与歌词检索，避免错配
-        if (artist == null || artist.trim().isEmpty() || "本地".equals(artist.trim())) artist = "";
+        final String ar = (artist == null || artist.trim().isEmpty() || "本地".equals(artist.trim()))
+                ? "" : artist.trim();
         if (!hasRid && !hasName) return empty;
 
         final java.util.concurrent.ArrayBlockingQueue<List<String[]>> box =
@@ -224,7 +225,7 @@ public class MusicApi {
 
         if (hasName) {
             Thread t = new Thread(() -> {
-                List<String[]> r = kugou(name, artist);
+                List<String[]> r = kugou(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         lastSource = "酷狗";
@@ -236,7 +237,7 @@ public class MusicApi {
             t.start();
 
             Thread t2 = new Thread(() -> {
-                List<String[]> r = netease(name, artist);
+                List<String[]> r = netease(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         lastSource = "网易云";
@@ -248,7 +249,7 @@ public class MusicApi {
             t2.start();
 
             Thread tv = new Thread(() -> {
-                List<String[]> r = kuwoVariants(name, artist, rid);
+                List<String[]> r = kuwoVariants(name, ar, rid);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         lastSource = "酷我(其他版本)";
@@ -260,7 +261,7 @@ public class MusicApi {
             tv.start();
 
             Thread t3 = new Thread(() -> {
-                List<String[]> r = lrclib(name, artist);
+                List<String[]> r = lrclib(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         lastSource = "lrclib";
