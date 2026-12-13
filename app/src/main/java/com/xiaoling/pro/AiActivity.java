@@ -44,6 +44,10 @@ public class AiActivity extends AppCompatActivity {
 
     private static final int REQ_VOICE = 10;
 
+    /** 模型下发的本机动作标记：@@PLAY@@歌名 / @@PAUSE@@ / @@TOGGLE@@ ... */
+    private static final java.util.regex.Pattern ACTION_PATTERN =
+            java.util.regex.Pattern.compile("@@(PLAY|PAUSE|TOGGLE|NEXT|PREV|OPEN)@@([^\\n]*)");
+
     private AiStore store;
     private BackdropVideo backdrop;
 
@@ -489,55 +493,23 @@ public class AiActivity extends AppCompatActivity {
         if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
         String mem = AiMemory.digest(this);
         if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
-        systemPrompt += "\n【能力边界】本机音乐的播放 / 暂停 / 切歌 / 打开播放器由客户端指令直接执行；用户让你放歌、切歌、暂停或打开播放器时，不要回复说自己无法控制播放器、不能发声或不能操作软件——这些动作由客户端落地，你只需确认指令已收到并回显当前播放状态。";
-        systemPrompt += "\n【可用本机指令】播放/暂停(TOGGLE)、暂停(PAUSE)、下一首(NEXT)、上一首(PREV)、打开播放器(OPEN_PLAYER)、按歌名搜索播放(PLAY_SONG，如「播放晴天」「帮我放最长的电影」)。用户说要听某首歌时，客户端会直接搜索并播放，不要推脱说自己无法放歌；回复只需确认正在播放的歌名。";
+        systemPrompt += "\n【本机控制协议】你理解用户意图后，需要客户端执行本机动作时，在回复里单独给出一个动作标记；只是聊天或提问时只输出正常回复，不要带任何标记。可用标记：\n"
+                + "· 播放某首歌：`@@PLAY@@歌名`\n"
+                + "· 暂停：`@@PAUSE@@`\n"
+                + "· 继续 / 暂停切换：`@@TOGGLE@@`\n"
+                + "· 下一首：`@@NEXT@@`\n"
+                + "· 上一首：`@@PREV@@`\n"
+                + "· 打开播放器：`@@OPEN@@`\n"
+                + "动作由客户端落地，不要推脱说自己无法操作播放器；标记之外用中文正常回应用户。";
 
-        // 明确的本机操作指令直接落地（受权限开关把关）；落地后用本地确认回复，不再打扰 AI
-        String cmd = AiCommands.match(q);
-        if (cmd != null) {
-            boolean needPlayGate = cmd != AiCommands.OPEN_PLAYER;
-            if (!needPlayGate || AiPerms.on(this, AiPerms.PLAY)) {
-                if (cmd == AiCommands.PLAY_SONG) {
-                    handlePlaySong();
-                    return;
-                }
-                boolean done = AiCommands.run(this, cmd);
-                if (done) {
-                    String[] sn = MusicService.snapshot(this);
-                    String track = sn[0].isEmpty() ? "暂无正在播放的歌曲"
-                            : sn[0] + (sn[1].isEmpty() ? "" : " - " + sn[1]);
-                    String state = "1".equals(sn[2]) ? "播放中" : "已暂停";
-                    String reply;
-                    switch (cmd) {
-                        case AiCommands.NEXT:
-                            reply = "已切到下一首 · " + track + "（" + state + "）";
-                            break;
-                        case AiCommands.PREV:
-                            reply = "已回到上一首 · " + track + "（" + state + "）";
-                            break;
-                        case AiCommands.PAUSE:
-                            reply = "已暂停 · " + track;
-                            break;
-                        case AiCommands.OPEN_PLAYER:
-                            reply = "已打开播放器 · " + track + "（" + state + "）";
-                            break;
-                        default:
-                            reply = "已切换播放状态 · " + track + "（" + state + "）";
-                    }
-                    addBubble("assistant", reply);
-                    store.appendMessage("assistant", reply);
-                    busy = false;
-                    renderChips();
-                    return;
-                }
-            } else {
-                String reply = "「控制音乐播放」权限还没打开，先到助手权限里开启，我才能帮你放歌 / 切歌。";
-                addBubble("assistant", reply);
-                store.appendMessage("assistant", reply);
-                busy = false;
-                renderChips();
-                return;
-            }
+        // 未配置 / 未解锁有效 token：不伪造本地指令回复，直接告知不可用
+        if (AiToken.activeToken(this).isEmpty()) {
+            String m = "未配置有效的 AI token：请在 token 选择里解锁一条有效共享 token，模型才能理解指令并控制本机。";
+            addBubble("assistant", m);
+            store.appendMessage("assistant", m);
+            busy = false;
+            renderChips();
+            return;
         }
 
         final int placeholder = msgList.getChildCount();
@@ -552,13 +524,14 @@ public class AiActivity extends AppCompatActivity {
             @Override
             public void onDone(String full, String conversationId) {
                 busy = false;
-                store.appendMessage("assistant", full);
                 if (conversationId != null && !conversationId.isEmpty()) {
                     store.setConversationId(conversationId);
                 }
-                replaceBubble(placeholder, full);
-                if (AiPerms.on(AiActivity.this, AiPerms.SPEAK) && tts != null && !full.isEmpty()) {
-                    tts.speak(full, TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
+                String visible = runModelAction(full);
+                store.appendMessage("assistant", visible);
+                replaceBubble(placeholder, visible);
+                if (AiPerms.on(AiActivity.this, AiPerms.SPEAK) && tts != null && !visible.isEmpty()) {
+                    tts.speak(visible, TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
                 }
                 renderChips();
             }
@@ -572,22 +545,57 @@ public class AiActivity extends AppCompatActivity {
     }
 
     /**
-     * 按歌名搜索并后台播放：全程停留在对话页，分步回显「正在搜索 → 正在播放」。
+     * 解析模型回复里的动作标记并执行；决策由模型做出，客户端只落地。
+     * 返回去掉标记后的展示文本。
      */
-    private void handlePlaySong() {
-        final String kw = AiCommands.pendingSong == null ? "" : AiCommands.pendingSong.trim();
+    private String runModelAction(String full) {
+        if (full == null || full.isEmpty()) return "";
+        java.util.regex.Matcher m = ACTION_PATTERN.matcher(full);
+        if (!m.find()) return full.trim();
+
+        String act = m.group(1);
+        String arg = m.group(2).trim();
+        String visible = (full.substring(0, m.start()) + " " + full.substring(m.end())).trim();
+
+        boolean playGate = !act.equals("OPEN");
+        if (playGate && !AiPerms.on(this, AiPerms.PLAY)) {
+            return visible + "\n「控制音乐播放」权限还没打开，先到助手权限里开启。";
+        }
+
+        switch (act) {
+            case "OPEN":
+                AiCommands.run(this, AiCommands.OPEN_PLAYER);
+                break;
+            case "PLAY":
+                if (!arg.isEmpty()) playByModelTitle(arg);
+                break;
+            case "PAUSE":
+                AiCommands.run(this, AiCommands.PAUSE);
+                break;
+            case "TOGGLE":
+                AiCommands.run(this, AiCommands.TOGGLE);
+                break;
+            case "NEXT":
+                AiCommands.run(this, AiCommands.NEXT);
+                break;
+            case "PREV":
+                AiCommands.run(this, AiCommands.PREV);
+                break;
+        }
+        return visible;
+    }
+
+    /** 按模型给出的歌名后台搜索并播放：全程停留在对话页，分步回显 */
+    private void playByModelTitle(final String kw) {
         if (kw.isEmpty()) {
             String m = "没听清想播放哪首歌，再说一次歌名试试";
             addBubble("assistant", m);
             store.appendMessage("assistant", m);
-            busy = false;
-            renderChips();
             return;
         }
         String searching = "正在搜索《" + kw + "》…";
         addBubble("assistant", searching);
         store.appendMessage("assistant", searching);
-        busy = true;
 
         new Thread(() -> {
             List<String[]> res = AiCommands.searchSong(kw);
@@ -596,7 +604,6 @@ public class AiActivity extends AppCompatActivity {
                     String m = "没搜到《" + kw + "》，换个歌名或加上歌手再试试";
                     addBubble("assistant", m);
                     store.appendMessage("assistant", m);
-                    busy = false;
                     renderChips();
                     return;
                 }
@@ -616,7 +623,6 @@ public class AiActivity extends AppCompatActivity {
                         + (top[2] == null || top[2].isEmpty() ? "" : " - " + top[2]);
                 addBubble("assistant", m);
                 store.appendMessage("assistant", m);
-                busy = false;
                 renderChips();
             });
         }).start();
