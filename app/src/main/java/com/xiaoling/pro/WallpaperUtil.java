@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.view.View;
 import android.widget.ImageView;
@@ -57,12 +58,21 @@ public class WallpaperUtil {
             } catch (Exception ignored) {
             }
         } else if (type.equals("video") && !path.isEmpty()) {
-            bgImage.setVisibility(View.GONE);
-            bgPlayerView.setVisibility(View.VISIBLE);
-            // 主界面壁纸铺满，不缩原视频；Folia 里的视频单独用完整显示
-            bgPlayerView.setContain(false);
-            bgPlayerView.setVideo(toUri(path));
-            bgPlayerView.play();
+            // 主背景不挂 ExoPlayer 纹理层（不同机型矩阵容易二次缩放、放大裁切），
+            // 取视频首帧按封面裁裁切铺到静态图层，取景与系统壁纸保持一致；动态播放交给系统桌面动态壁纸服务。
+            bgPlayerView.setVisibility(View.GONE);
+            bgImage.setVisibility(View.VISIBLE);
+            try {
+                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+                bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Bitmap b = decodeVideoFrame(path, dm.widthPixels, dm.heightPixels);
+                if (b != null) {
+                    Bitmap cover = Backdrop.coverCrop(b, dm.widthPixels, dm.heightPixels);
+                    if (cover != null && cover != b) b.recycle();
+                    bgImage.setImageBitmap(cover != null ? cover : b);
+                }
+            } catch (Exception ignored) {
+            }
         } else {
             // 无壁纸：两层都藏起来，清掉残留图，避免重置后旧画面还留在屏上
             bgPlayerView.setVisibility(View.GONE);
@@ -270,7 +280,7 @@ public class WallpaperUtil {
     /** 当前 App 背景里的静态图（已校正方向、按屏幕裁切铺满），没有则返回 null */
     public static Bitmap currentSystemBitmap(Context c) {
         String[] cur = Backdrop.current(c);
-        if (!"image".equals(cur[0]) || cur[1].isEmpty()) return null;
+        if (cur[1] == null || cur[1].isEmpty() || "none".equals(cur[0])) return null;
         int[] t = targetSize(c);
         return decodeAndCrop(cur[1], t[0], t[1]);
     }
@@ -353,6 +363,7 @@ public class WallpaperUtil {
     /** 解码后按目标尺寸居中裁切铺满（用于系统壁纸） */
     public static Bitmap decodeAndCrop(String path, int reqW, int reqH) {
         Bitmap b = decodeImageFile(path, reqW, reqH);
+        if (b == null) b = decodeVideoFrame(path, reqW, reqH);
         if (b == null) return null;
         if (reqW > 0 && reqH > 0) {
             Bitmap cover = Backdrop.coverCrop(b, reqW, reqH);
@@ -360,6 +371,20 @@ public class WallpaperUtil {
             b = cover;
         }
         return b;
+    }
+
+    /** 取视频首帧；retriever 会按内嵌方向信息校正画面 */
+    public static Bitmap decodeVideoFrame(String path, int reqW, int reqH) {
+        if (path == null || path.isEmpty()) return null;
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(path);
+            return r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            try { r.release(); } catch (Exception ignored) { }
+        }
     }
 
     private static int readExifRotation(String path) {
