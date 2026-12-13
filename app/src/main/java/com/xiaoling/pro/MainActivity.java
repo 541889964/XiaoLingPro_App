@@ -77,6 +77,7 @@ public class MainActivity extends AppCompatActivity {
     private String barRid = "";
     private String parseUrl = "";
     private String parseTitle = "";
+    private String lastRawLink = "";
     private DouyinParser.Result parseResult;
 
     private WallpaperUtil wallpaper;
@@ -836,6 +837,90 @@ public class MainActivity extends AppCompatActivity {
         hintText.setLineSpacing(Icons.dp(this, 3), 1f);
         hint.addView(hintText);
         douList.addView(hint, blockLp(8));
+
+        renderParseHistory();
+    }
+
+    // ---------------- 最近解析记录 ----------------
+
+    private void saveParseHistory(String title, String link) {
+        if (link == null || link.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = readParseHistory();
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("title", title == null || title.isEmpty() ? "未命名作品" : title);
+            entry.put("link", link);
+            // 去重：同链接置顶
+            org.json.JSONArray kept = new org.json.JSONArray();
+            kept.put(entry);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                if (!link.equals(o.optString("link"))) kept.put(o);
+            }
+            getSharedPreferences("parse_history", MODE_PRIVATE)
+                    .edit().putString("items", kept.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private org.json.JSONArray readParseHistory() {
+        try {
+            String s = getSharedPreferences("parse_history", MODE_PRIVATE).getString("items", "");
+            if (s.isEmpty()) return new org.json.JSONArray();
+            return new org.json.JSONArray(s);
+        } catch (Exception e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private void renderParseHistory() {
+        org.json.JSONArray arr = readParseHistory();
+        // 先移除旧的历史卡片（重复进入时）
+        int removeFrom = -1;
+        for (int i = 0; i < douList.getChildCount(); i++) {
+            if ("parse_hist".equals(douList.getChildAt(i).getTag())) removeFrom = i;
+        }
+        if (removeFrom >= 0) {
+            while (douList.getChildCount() > removeFrom) douList.removeViewAt(removeFrom);
+        }
+        if (arr.length() == 0) return;
+
+        douList.addView(sectionTitle("最近解析", "clock"), blockLp(4));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(card, 20);
+        card.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
+                Icons.dp(this, 6), Icons.dp(this, 4));
+        card.setTag("parse_hist");
+
+        int n = Math.min(arr.length(), 10);
+        for (int i = 0; i < n; i++) {
+            final org.json.JSONObject o;
+            try { o = arr.getJSONObject(i); } catch (Exception e) { continue; }
+            final String t = o.optString("title", "未命名作品");
+            final String l = o.optString("link", "");
+            View row = miniRow(t, l, "list", v -> {
+                etLink.setText(l);
+                doParse();
+            });
+            card.addView(row);
+        }
+
+        TextView clear = new TextView(this);
+        clear.setText("清空记录");
+        clear.setTextSize(11);
+        clear.setTextColor(0x80FFB387);
+        clear.setPadding(Icons.dp(this, 12), Icons.dp(this, 10),
+                Icons.dp(this, 12), Icons.dp(this, 10));
+        clear.setOnClickListener(v -> {
+            getSharedPreferences("parse_history", MODE_PRIVATE).edit().remove("items").apply();
+            renderParseHistory();
+            toast("已清空解析记录");
+        });
+        card.addView(clear);
+
+        douList.addView(card, blockLp(8));
     }
 
     // ==================== 我的 ====================
@@ -1248,6 +1333,7 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
+            lastRawLink = link;
             // 只要有链接就交给解析器（服务端接口直接吃分享短链），不强制先解析出作品 id
             if (link.isEmpty()) {
                 ui.post(() -> tvParseInfo.setText(
@@ -1284,6 +1370,7 @@ public class MainActivity extends AppCompatActivity {
         parseTitle = r.title;
         parseUrl = r.best();
         tvParseInfo.setText(summaryOf(r));
+        saveParseHistory(r.title, lastRawLink);
         btnParseDl.setVisibility(View.VISIBLE);
         btnParseWall.setVisibility(View.VISIBLE);
         if (r.isImageSet()) {

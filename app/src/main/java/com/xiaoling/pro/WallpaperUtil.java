@@ -42,9 +42,15 @@ public class WallpaperUtil {
             bgImage.setVisibility(View.VISIBLE);
             try {
                 android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+                bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 Bitmap b = decodeImageFile(path, dm.widthPixels, dm.heightPixels);
-                if (b != null) bgImage.setImageBitmap(b);
-                else bgImage.setImageURI(toUri(path));
+                if (b != null) {
+                    Bitmap cover = Backdrop.coverCrop(b, dm.widthPixels, dm.heightPixels);
+                    if (cover != null && cover != b) b.recycle();
+                    bgImage.setImageBitmap(cover != null ? cover : b);
+                } else {
+                    bgImage.setImageURI(toUri(path));
+                }
             } catch (Exception ignored) {
             }
         } else if (type.equals("video") && !path.isEmpty()) {

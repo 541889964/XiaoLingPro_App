@@ -60,6 +60,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private String currentName = "";
     private String currentSinger = "";
     private long sleepAt = 0;
+    private long currentPos = 0;
 
     private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
     private int speedIndex = 0;
@@ -872,6 +873,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (foliaLyric != null) {
                     foliaLyric.setLyric(info.lyric, info.source == null ? "" : info.source);
                 }
+                // 缓存命中时歌词可能在第一条进度广播前就装好，先对齐到当前播放位置，避免跳回开头
+                lyricView.setPosition(currentPos, playingNow);
+                if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
             } else {
                 retryLyric(rid, name, singer, 0);
             }
@@ -892,6 +896,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (!rid.equals(boundRid)) return;
                 if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
                     lyricView.setLyric(again.lyric, again.source == null ? "" : again.source);
+                    lyricView.setPosition(currentPos, playingNow);
+                    if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
                 } else {
                     retryLyric(rid, name, singer, round + 1);
                 }
@@ -1006,6 +1012,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 boolean playing = intent.getBooleanExtra("playing", false);
                 long pos = intent.getLongExtra("pos", 0);
                 long dur = intent.getLongExtra("dur", 0);
+                currentPos = pos;
                 int loop = intent.getIntExtra("loop", 0);
                 float speed = intent.getFloatExtra("speed", 1f);
                 sleepAt = intent.getLongExtra("sleepAt", sleepAt);
