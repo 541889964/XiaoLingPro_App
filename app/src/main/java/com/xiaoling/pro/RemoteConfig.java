@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/11.9");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.0");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));

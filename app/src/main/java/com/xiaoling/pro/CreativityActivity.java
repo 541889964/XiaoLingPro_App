@@ -481,4 +481,10 @@ public class CreativityActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
     }
+
+    @Override
+    protected void onDestroy() {
+        if (backdrop != null) backdrop.release();
+        super.onDestroy();
+    }
 }

@@ -80,6 +80,7 @@ public class MainActivity extends AppCompatActivity {
     private DouyinParser.Result parseResult;
 
     private WallpaperUtil wallpaper;
+    private String lastWallSignature = "";
     private BroadcastReceiver rx;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -1130,18 +1131,41 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickWallpaper() {
-        Sheet.show(this, "背景", new String[]{"camera", "video", "grid", "back"},
-                new String[]{"从相册选图片", "从相册选视频（动态）", "推荐壁纸（云端更新）", "恢复默认背景"},
+        Sheet.show(this, "背景", new String[]{"camera", "video", "grid", "album", "back"},
+                new String[]{"从相册选图片", "从相册选视频（动态）", "推荐壁纸（云端更新）",
+                        "设为手机桌面壁纸（当前背景）", "恢复默认背景"},
                 index -> {
                     if (index == 0) pickWallImage.launch(false);
                     else if (index == 1) pickWallVideo.launch(true);
                     else if (index == 2) showRecommendWallpaper();
+                    else if (index == 3) applySystemWallpaper();
                     else {
+                        WallpaperUtil.clearCachedFiles(this);
                         WallpaperUtil.setWallpaper(this, "none", "");
                         applyWallpaper();
                         toast("已恢复默认背景");
                     }
                 });
+    }
+
+    /** 把当前背景写进系统桌面：静态图直接设壁纸，动态视频打开系统动态壁纸预览 */
+    private void applySystemWallpaper() {
+        String[] cur = Backdrop.current(this);
+        if (cur[1] == null || cur[1].isEmpty()) {
+            toast("当前没有背景可设");
+            return;
+        }
+        final boolean video = "video".equals(cur[0]);
+        toast(video ? "正在打开系统动态壁纸预览…" : "正在设为手机桌面壁纸…");
+        new Thread(() -> {
+            try {
+                WallpaperUtil.applyToSystemWallpaper(this, video);
+                ui.post(() -> toast(video ? "已打开系统动态壁纸预览，点「设置壁纸」生效"
+                        : "已设为手机桌面壁纸"));
+            } catch (Exception e) {
+                ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
+            }
+        }).start();
     }
 
     /** 云端推荐壁纸列表；点选直接下载并设为背景；douyin 条目先解析再取片 */
@@ -1594,8 +1618,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyWallpaper() {
+        String[] cur = Backdrop.current(this);
+        String sig = cur[0] + "|" + cur[1];
+        if (sig.equals(lastWallSignature) && wallpaper != null) {
+            // 配置没变：只重算玻璃底片，不重建播放器，避免每次回前台视频重播
+            findViewById(R.id.root).post(this::buildBackdrop);
+            return;
+        }
         if (wallpaper != null) wallpaper.release();
         wallpaper = new WallpaperUtil(this, findViewById(R.id.bgPlayer), findViewById(R.id.bgImage));
+        lastWallSignature = sig;
         findViewById(R.id.root).post(this::buildBackdrop);
         findViewById(R.id.root).postDelayed(this::buildBackdrop, 600);
     }

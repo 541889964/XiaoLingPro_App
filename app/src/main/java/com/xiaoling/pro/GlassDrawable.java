@@ -110,35 +110,36 @@ public class GlassDrawable extends Drawable {
 
         boolean hasBackdrop = drawBackdrop(c, b);
 
-        if (hasBackdrop) {
-            // 冷色玻璃底色，压住壁纸的杂色，保证文字对比；浓淡档位整体缩放
-            int dark = (int) (77 * alphaFactor());
-            int dark2 = (int) (46 * alphaFactor());
-            fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    (dark << 24) | 0x060B14, (dark2 << 24) | 0x060B14, Shader.TileMode.CLAMP));
-            c.drawRect(rect, fill);
-        } else {
-            fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    0x33FFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
-            c.drawRect(rect, fill);
-        }
-
-        // 磨砂白雾，上浓下淡
+        // 深色基底：无论有没有壁纸底片，先压一层足够深的底色，保证白字不被背景花纹淹没
+        float f = alphaFactor();
+        int top = (int) (138 * f);
+        int bot = (int) (100 * f);
         fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                0x26FFFFFF, 0x0AFFFFFF, Shader.TileMode.CLAMP));
+                (top << 24) | 0x0A0E16, (bot << 24) | 0x0A0E16, Shader.TileMode.CLAMP));
+        c.drawRect(rect, fill);
+
+        // 一层中性暗色压底，进一步压住底片杂色（浓淡档位越高压得越实）
+        int scrim = (int) (58 * f);
+        fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
+                (scrim << 24), (Math.max(0, scrim - 22) << 24), Shader.TileMode.CLAMP));
+        c.drawRect(rect, fill);
+
+        // 磨砂白雾，上浓下淡；比之前压淡，避免盖住文字
+        fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
+                0x18FFFFFF, 0x07FFFFFF, Shader.TileMode.CLAMP));
         c.drawRect(rect, fill);
 
         // 左上镜面高光
         sheen.setShader(new RadialGradient(b.left + b.width() * 0.18f, b.top - b.height() * 0.2f,
                 Math.max(b.width(), b.height()) * 0.85f,
-                new int[]{0x42FFFFFF, 0x10FFFFFF, 0x00FFFFFF},
+                new int[]{0x2EFFFFFF, 0x0CFFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
         // 斜向流光：一条很淡的宽带扫过表面，才有液态的湿润感
         sheen.setShader(new LinearGradient(b.left - b.height() * 0.2f, b.top,
                 b.left + b.width() * 0.55f, b.bottom,
-                new int[]{0x00FFFFFF, 0x1FFFFFFF, 0x0AFFFFFF, 0x00FFFFFF},
+                new int[]{0x00FFFFFF, 0x16FFFFFF, 0x08FFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.32f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
@@ -168,9 +169,9 @@ public class GlassDrawable extends Drawable {
 
         // 外描边：左上亮 → 右下几乎透明
         edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(1.3f);
+        edge.setStrokeWidth(1.6f);
         edge.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                0xA6FFFFFF, 0x24FFFFFF, Shader.TileMode.CLAMP));
+                0xDDFFFFFF, 0x40FFFFFF, Shader.TileMode.CLAMP));
         c.drawRoundRect(rect, r, r, edge);
 
         // 内高光：贴边再画一圈更细的白线，玻璃边缘会更“脆”
@@ -178,7 +179,7 @@ public class GlassDrawable extends Drawable {
         inner.setStrokeWidth(1f);
         innerRect.set(b.left + 1.2f, b.top + 1.2f, b.right - 1.2f, b.bottom - 1.2f);
         inner.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                0x59FFFFFF, 0x0DFFFFFF, Shader.TileMode.CLAMP));
+                0x70FFFFFF, 0x14FFFFFF, Shader.TileMode.CLAMP));
         c.drawRoundRect(innerRect, Math.max(0, r - 1.2f), Math.max(0, r - 1.2f), inner);
 
         // 顶边一道亮弧（光源在上方）
@@ -198,7 +199,7 @@ public class GlassDrawable extends Drawable {
         v.getLocationOnScreen(loc);
         float sx = (float) BACKDROP.getWidth() / SCREEN[0];
         float sy = (float) BACKDROP.getHeight() / SCREEN[1];
-        backdropPaint.setAlpha((int) (238 * alphaFactor()));
+        backdropPaint.setAlpha((int) (196 * alphaFactor()));
 
         // 折射：以控件中心为原点放大 1.06 倍
         float cx = b.centerX();

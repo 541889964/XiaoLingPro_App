@@ -33,9 +33,7 @@ public class Backdrop {
         if (path == null || path.isEmpty() || "none".equals(type)) return null;
         try {
             if ("image".equals(type)) {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inSampleSize = 2;
-                Bitmap b = BitmapFactory.decodeFile(path, o);
+                Bitmap b = WallpaperUtil.decodeImageFile(path, 0, 0);
                 if (b != null) return b;
             } else if ("video".equals(type)) {
                 MediaMetadataRetriever r = new MediaMetadataRetriever();
@@ -80,7 +78,7 @@ public class Backdrop {
     }
 
     /** 按屏幕尺寸居中裁切铺满，避免原图按像素贴上去显得缩小、留边 */
-    private static Bitmap coverCrop(Bitmap src, int sw, int sh) {
+    public static Bitmap coverCrop(Bitmap src, int sw, int sh) {
         if (src == null || sw <= 0 || sh <= 0) return src;
         int bw = src.getWidth();
         int bh = src.getHeight();

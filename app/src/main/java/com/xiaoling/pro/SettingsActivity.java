@@ -208,6 +208,7 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnChangelog).setOnClickListener(v -> UpdateChecker.showChangelog(this));
 
         findViewById(R.id.btnBg).setOnClickListener(v -> {
+            WallpaperUtil.clearCachedFiles(this);
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();
             stopService(new Intent(this, LyricService.class));
             Toast.makeText(this, "已重置，返回后生效", Toast.LENGTH_SHORT).show();

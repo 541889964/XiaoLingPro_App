@@ -66,5 +66,17 @@
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
         <service android:name=".LyricService" />
+        <service
+            android:name=".VideoWallpaperService"
+            android:label="小灵动态壁纸"
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:exported="true">
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+            <intent-filter>
+                <action android:name="android.service.wallpaper" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
