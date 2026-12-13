@@ -10,8 +10,8 @@ android {
         applicationId "com.xiaoling.pro"
         minSdk 27
         targetSdk 36
-        versionCode 50
-        versionName "12.5"
+        versionCode 51
+        versionName "12.6"
         // 只保留 arm64：2018 年后的手机基本都是 64 位，省掉 32 位那套 native 库
         ndk {
             abiFilters 'arm64-v8a'
@@ -56,6 +56,8 @@ dependencies {
 
     // 音频内核
     implementation 'com.google.android.exoplayer:exoplayer:2.19.1'
+    // 播放器视图：texture_view + zoom 封面裁切，内部处理缩放，避免手写矩阵二次缩放
+    implementation 'com.google.android.exoplayer:exoplayer-ui:2.19.1'
     // 视频内核：自带软解，H.265 也能出画面
     implementation 'org.videolan.android:libvlc-all:3.6.5'
 

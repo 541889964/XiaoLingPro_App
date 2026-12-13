@@ -58,21 +58,12 @@ public class WallpaperUtil {
             } catch (Exception ignored) {
             }
         } else if (type.equals("video") && !path.isEmpty()) {
-            // 主背景不挂 ExoPlayer 纹理层（不同机型矩阵容易二次缩放、放大裁切），
-            // 取视频首帧按封面裁裁切铺到静态图层，取景与系统壁纸保持一致；动态播放交给系统桌面动态壁纸服务。
-            bgPlayerView.setVisibility(View.GONE);
-            bgImage.setVisibility(View.VISIBLE);
-            try {
-                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
-                bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                Bitmap b = decodeVideoFrame(path, dm.widthPixels, dm.heightPixels);
-                if (b != null) {
-                    Bitmap cover = Backdrop.coverCrop(b, dm.widthPixels, dm.heightPixels);
-                    if (cover != null && cover != b) b.recycle();
-                    bgImage.setImageBitmap(cover != null ? cover : b);
-                }
-            } catch (Exception ignored) {
-            }
+            bgImage.setVisibility(View.GONE);
+            bgPlayerView.setVisibility(View.VISIBLE);
+            // 主界面壁纸走 zoom 封面裁切铺满，不缩原视频；Folia 里的视频单独用完整显示
+            bgPlayerView.setContain(false);
+            bgPlayerView.setVideo(toUri(path));
+            bgPlayerView.play();
         } else {
             // 无壁纸：两层都藏起来，清掉残留图，避免重置后旧画面还留在屏上
             bgPlayerView.setVisibility(View.GONE);

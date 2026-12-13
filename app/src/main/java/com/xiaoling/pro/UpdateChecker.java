@@ -48,10 +48,10 @@ public final class UpdateChecker {
 
     /** 本机当前版本更新摘要：远端 version.json 取不到时的兜底 */
     private static final String CURRENT_NOTES =
-            "· 修复 App 内壁纸被放大裁切、头顶和腿脚被切掉的问题\n"
-            + "· 视频壁纸改取首帧按封面裁切铺满，取景与系统锁屏一致，不再二次缩放\n"
-            + "· 静态/视频背景都走统一的居中裁切，不拉伸变形、不留边\n"
-            + "· 系统静态壁纸可直接取视频首帧写入桌面；动态壁纸仍由系统动态壁纸服务提供";
+            "· 恢复 App 内动态壁纸循环播放，不再是静态首帧\n"
+            + "· 播放器改用官方 PlayerView（texture_view + zoom 封面裁切），缩放裁切由内部完成\n"
+            + "· 取景与系统锁屏一致，不手写变换矩阵、不二次缩放、不放大裁切\n"
+            + "· 静态/视频背景统一居中铺满，不拉伸变形、不留边";
 
     private static Dialog active;
 
