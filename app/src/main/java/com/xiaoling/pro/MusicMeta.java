@@ -220,22 +220,26 @@ public class MusicMeta {
     private static Info localSidecar(String rid) {
         if (appCtx == null) return null;
         try {
-            Uri uri = Uri.parse(LocalMusic.localUri(rid));
-            ContentResolver cr = appCtx.getContentResolver();
-            String path = "";
-            Cursor c = cr.query(uri, new String[]{MediaStore.Audio.Media.DATA}, null, null, null);
-            if (c != null) {
-                if (c.moveToFirst()) {
-                    int pi = c.getColumnIndex(MediaStore.Audio.Media.DATA);
-                    if (pi >= 0) path = c.getString(pi);
+            String uriStr = LocalMusic.localUri(rid);
+            File lrc = null;
+            if (uriStr.startsWith("file://")) {
+                File f = new File(Uri.parse(uriStr).getPath());
+                lrc = siblingLrc(f);
+            } else {
+                ContentResolver cr = appCtx.getContentResolver();
+                String path = "";
+                Cursor c = cr.query(Uri.parse(uriStr),
+                        new String[]{MediaStore.MediaColumns.DATA}, null, null, null);
+                if (c != null) {
+                    if (c.moveToFirst()) {
+                        int pi = c.getColumnIndex(MediaStore.MediaColumns.DATA);
+                        if (pi >= 0) path = c.getString(pi);
+                    }
+                    c.close();
                 }
-                c.close();
+                if (path != null && !path.isEmpty()) lrc = siblingLrc(new File(path));
             }
-            if (path == null || path.isEmpty()) return null;
-            int dot = path.lastIndexOf('.');
-            String base = dot > 0 ? path.substring(0, dot) : path;
-            File lrc = new File(base + ".lrc");
-            if (!lrc.exists()) return null;
+            if (lrc == null || !lrc.exists()) return null;
 
             Info info = new Info();
             info.rid = rid;
@@ -248,6 +252,13 @@ public class MusicMeta {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static File siblingLrc(File audio) {
+        if (audio == null) return null;
+        int dot = audio.getName().lastIndexOf('.');
+        String base = dot > 0 ? audio.getName().substring(0, dot) : audio.getName();
+        return new File(audio.getParentFile(), base + ".lrc");
     }
 
     private static void parseLrc(String line, List<String[]> out) {

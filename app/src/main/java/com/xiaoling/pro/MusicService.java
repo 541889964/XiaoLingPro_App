@@ -32,6 +32,7 @@ import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
+import com.google.android.exoplayer2.upstream.DefaultDataSource;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 
 import java.util.ArrayList;
@@ -99,8 +100,10 @@ public class MusicService extends Service {
                 .setAllowCrossProtocolRedirects(true)
                 .setDefaultRequestProperties(
                         java.util.Collections.singletonMap("Referer", "https://www.kuwo.cn/"));
+        // 用 DefaultDataSource 包裹：http(s) 走上面的请求头，content:// / file:// 走默认本地通道
+        DefaultDataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
         player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSource))
                 .build();
         player.addListener(new Player.Listener() {
             @Override
@@ -114,6 +117,13 @@ public class MusicService extends Service {
                 if (state == Player.STATE_ENDED) {
                     handleEnded();
                 }
+            }
+
+            @Override
+            public void onPlayerError(com.google.android.exoplayer2.PlaybackException error) {
+                String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
+                broadcastError("《" + currentName + "》播放出错：" + msg);
+                if (queue.size() > 1) handler.postDelayed(MusicService.this::next, 800);
             }
         });
         createChannel();

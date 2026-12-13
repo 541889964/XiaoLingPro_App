@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 本地音乐独立窗口：扫描本机全部音频，单独列表展示，点按直接播放。
+ * 本地音乐独立窗口：只扫描本 App 下载目录「下载/XiaoLingPro」里的音频，单独列表展示，点按直接播放。
  * 与在线搜索列表分离，不再混进首页结果。
  */
 public class LocalMusicActivity extends AppCompatActivity {
@@ -76,7 +76,7 @@ public class LocalMusicActivity extends AppCompatActivity {
         else {
             loadingBox.setVisibility(View.GONE);
             emptyBox.setVisibility(View.VISIBLE);
-            emptyBox.setText("没有音频读取权限，无法扫描本机音乐。\n请到系统设置里允许后再打开本页。");
+            emptyBox.setText("没有音频读取权限，无法扫描下载目录。\n请到系统设置里允许后再打开本页。");
         }
     }
 
@@ -92,7 +92,7 @@ public class LocalMusicActivity extends AppCompatActivity {
                 loadingBox.setVisibility(View.GONE);
                 tvCount.setText(list.size() + " 首");
                 emptyBox.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
-                if (list.isEmpty()) emptyBox.setText("本机还没有音频文件");
+                if (list.isEmpty()) emptyBox.setText("下载目录还没有音频，先在解析页下载歌曲后回到这里。");
                 MusicMeta.prefetchList(list, 8);
             });
         }).start();
