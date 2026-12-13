@@ -42,22 +42,27 @@ public final class AiCommands {
         if (has(low, "上一首", "回到上一首", "刚才那首")) return PREV;
         if (has(low, "打开播放器", "播放界面", "去播放器", "打开播放页", "播放器页面")) return OPEN_PLAYER;
 
-        // 按歌名搜索播放：「播放晴天 / 帮我放最长的电影 / 来首周杰伦」
+        // 按歌名搜索播放：「播放晴天 / 帮我放最长的电影」
         String title = extractSongTitle(t);
         if (title != null) {
             pendingSong = title;
             return PLAY_SONG;
         }
 
-        // 无具体歌名的裸播放控制
-        if (has(low, "继续播放", "开始播放", "放歌", "播放", "来一首", "放一首", "唱歌",
-                "听听", "放点音乐", "来点音乐", "播一首", "帮我播", "放首歌", "放音乐")) return TOGGLE;
+        // 仅有明确的继续 / 接着放才落到播放开关；泛泛的「放歌 / 来点音乐」交给云端 AI 回应
+        if (has(low, "继续播放", "继续放", "接着放", "接着播放", "开始播放", "继续", "接着唱")) return TOGGLE;
         return null;
     }
 
     /** 从「帮我播放晴天」这类话里抠出歌名；抠不出返回 null */
     private static String extractSongTitle(String t) {
         String s = t.trim();
+
+        // 推荐 / 相似 / 比较 / 询问类句子交给云端 AI，不做搜歌
+        String[] ask = {"推荐", "相似", "相近", "类似", "风格", "排行", "新歌", "歌词",
+                "谁唱", "什么歌", "哪位", "歌手", "怎么唱", "下载", "像谁", "听什么", "有什么歌"};
+        for (String k : ask) if (s.contains(k)) return null;
+
         String[] prefixes = {
                 "能不能帮我", "可不可以帮我", "能不能", "可不可以", "帮我播放", "帮我放", "帮我播",
                 "帮你播放", "帮你放", "我要听", "我想听", "我想唱", "我要唱", "给我放", "给我播",
@@ -75,8 +80,15 @@ public final class AiCommands {
                 }
             }
         }
+
+        // 去掉书名号 / 引号 / 前后标点
+        s = s.replaceAll("[《》〈〉\"'“”‘’「」]", "");
+        s = s.replaceAll("^[，。、~～！!？?\\s]+", "");
         s = s.replaceAll("[？?！!，。、~～\\s]+$", "");
-        String[] tails = {"吗", "呢", "啊", "呀", "啦", "吧", "歌曲", "音乐", "一首", "歌"};
+
+        // 尾部动作 / 语气词
+        String[] tails = {"并收藏", "收藏", "下载", "推荐", "一起听", "好吗", "吗", "呢", "啊", "呀",
+                "啦", "吧", "歌曲", "音乐", "一首", "歌"};
         boolean tailChanged = true;
         while (tailChanged) {
             tailChanged = false;
@@ -87,11 +99,12 @@ public final class AiCommands {
                 }
             }
         }
-        s = s.trim();
+        s = s.replaceAll("^[，。、~～！!？?\\s]+", "").trim();
         if (s.isEmpty()) return null;
+
         String[] ctrl = {"暂停", "继续", "继续播放", "开始播放", "播放", "放歌", "放音乐",
-                "播放音乐", "下一首", "上一首", "播放器", "播放界面",
-                "随便", "随机", "收藏"};
+                "播放音乐", "下一首", "上一首", "播放器", "播放界面", "随便", "随机", "收藏",
+                "音乐", "歌曲", "歌"};
         for (String c : ctrl) if (s.equals(c)) return null;
         if (s.length() > 24) return null;
         return s;
