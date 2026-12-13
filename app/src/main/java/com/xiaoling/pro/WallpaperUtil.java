@@ -285,8 +285,8 @@ public class WallpaperUtil {
             try {
                 c.startActivity(i);
             } catch (Exception e) {
-                // 个别 ROM 不支持直达预览：退回系统壁纸选择器手动选
-                Intent picker = new Intent(WallpaperManager.ACTION_LIVE_WALLPAPER);
+                // 个别 ROM 不支持直达预览：退回系统壁纸设置手动选
+                Intent picker = new Intent(android.provider.Settings.ACTION_WALLPAPER_SETTINGS);
                 picker.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 c.startActivity(picker);
             }
