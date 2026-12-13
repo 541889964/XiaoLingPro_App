@@ -94,7 +94,7 @@ public class DouyinParser {
             final String base = peers.get(i);
             wave1.add(() -> fromGeneric(base, shareLink));
         }
-        Result r = race(wave1, 6000);
+        Result r = race(wave1, 10000);
         if (r != null) return r;
 
         // 第二波：剩余候选接口
@@ -103,7 +103,7 @@ public class DouyinParser {
             final String base = peers.get(i);
             wave2.add(() -> fromGeneric(base, shareLink));
         }
-        r = race(wave2, 6000);
+        r = race(wave2, 10000);
         if (r != null) return r;
         throw new Exception("解析失败：抖音没返回数据");
     }
@@ -345,9 +345,15 @@ public class DouyinParser {
                 + URLEncoder.encode(link, "UTF-8")));
         if (j.optInt("code") != 200) return null;
         JSONObject d = j.optJSONObject("data");
+        if (d == null) {
+            // 个别返回把 data 包成数组：取第一个对象
+            JSONArray arr = j.optJSONArray("data");
+            if (arr != null && arr.length() > 0) d = arr.optJSONObject(0);
+        }
         if (d == null) return null;
         Result r = new Result();
         r.title = d.optString("title", "抖音视频").trim();
+        if (r.title.isEmpty()) r.title = d.optString("desc", "");
         if (r.title.isEmpty()) r.title = "抖音视频";
         r.cover = d.optString("cover", "");
 
@@ -374,8 +380,11 @@ public class DouyinParser {
             }
         }
 
-        // 原画地址
-        String url = clean(d.optString("url"));
+        // 原画地址（兼容几种常见字段名）
+        String url = clean(d.optString("url", ""));
+        if (url.isEmpty()) url = clean(d.optString("video_url", ""));
+        if (url.isEmpty()) url = clean(d.optString("play_url", ""));
+        if (url.isEmpty()) url = clean(d.optString("play_addr", ""));
         if (!url.isEmpty() && !hasUrl(r.videos, url)) {
             r.videos.add(new Quality("第三方解析 · 原画", url));
         }

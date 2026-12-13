@@ -98,6 +98,7 @@ public class SettingsActivity extends AppCompatActivity {
                     getSharedPreferences("glass_prefs", MODE_PRIVATE).edit()
                             .putInt("alpha", which).apply();
                     GlassDrawable.load(this);
+                    GlassDrawable.invalidateTree(findViewById(android.R.id.content));
                     btnGlassAlpha.setText("液态玻璃浓淡 · " + gAlphaLabels[which]);
                     Toast.makeText(this, "已应用", Toast.LENGTH_SHORT).show();
                 }));
@@ -114,6 +115,7 @@ public class SettingsActivity extends AppCompatActivity {
                     getSharedPreferences("glass_prefs", MODE_PRIVATE).edit()
                             .putFloat("radius", gRadValues[which]).apply();
                     GlassDrawable.load(this);
+                    GlassDrawable.invalidateTree(findViewById(android.R.id.content));
                     btnGlassRadius.setText("液态玻璃圆角 · " + gRadLabels[which]);
                     Toast.makeText(this, "已应用", Toast.LENGTH_SHORT).show();
                 }));
@@ -208,7 +210,9 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();
             stopService(new Intent(this, LyricService.class));
-            Toast.makeText(this, "已重置，返回首页生效", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已重置，返回后生效", Toast.LENGTH_SHORT).show();
+            // 直接关闭设置页，回到主页时 onResume 会按默认背景重铺，无需退出 App
+            v.postDelayed(this::finish, 350);
         });
 
         final Switch sw = findViewById(R.id.swLyric);

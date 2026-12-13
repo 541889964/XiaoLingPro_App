@@ -1144,7 +1144,7 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    /** 云端推荐壁纸列表；点选直接下载并设为背景 */
+    /** 云端推荐壁纸列表；点选直接下载并设为背景；douyin 条目先解析再取片 */
     private void showRecommendWallpaper() {
         final List<RemoteConfig.Wallpaper> ws = RemoteConfig.wallpapers();
         if (ws.isEmpty()) {
@@ -1155,19 +1155,35 @@ public class MainActivity extends AppCompatActivity {
         String[] icons = new String[ws.size()];
         for (int i = 0; i < ws.size(); i++) {
             labels[i] = ws.get(i).title;
-            icons[i] = ws.get(i).type.equals("video") ? "video" : "album";
+            icons[i] = ws.get(i).type.equals("image") ? "album" : "video";
         }
         Sheet.show(this, "推荐壁纸", icons, labels, index -> {
             if (index < 0 || index >= ws.size()) return;
             final RemoteConfig.Wallpaper w = ws.get(index);
-            final boolean video = w.type.equals("video");
             toast("正在设置「" + w.title + "」…");
             new Thread(() -> {
                 try {
-                    WallpaperUtil.importRemote(this, w.url, video);
+                    String target = w.url;
+                    boolean video = !w.type.equals("image");
+                    // 抖音分享链接：先跑解析，取无水印视频或图集首图
+                    if (w.type.equals("douyin")) {
+                        DouyinParser.Result pr = DouyinParser.parse(w.url);
+                        if (pr == null || (pr.videos.isEmpty() && pr.images.isEmpty())) {
+                            throw new Exception("这条壁纸解析失败，换一条试试");
+                        }
+                        if (pr.isImageSet()) {
+                            target = pr.images.get(0);
+                            video = false;
+                        } else {
+                            target = pr.best();
+                            video = true;
+                        }
+                    }
+                    WallpaperUtil.importRemote(this, target, video);
+                    final boolean fVideo = video;
                     ui.post(() -> {
                         applyWallpaper();
-                        toast("已设为" + (video ? "动态" : "静态") + "背景");
+                        toast("已设为" + (fVideo ? "动态" : "静态") + "背景");
                     });
                 } catch (Exception e) {
                     ui.post(() -> toast("设置失败：" + (e.getMessage() == null ? "" : e.getMessage())));
@@ -1208,7 +1224,8 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
-            if (id.isEmpty()) {
+            // 只要有链接就交给解析器（服务端接口直接吃分享短链），不强制先解析出作品 id
+            if (link.isEmpty()) {
                 ui.post(() -> tvParseInfo.setText(
                         "解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来"));
                 return;
@@ -1661,6 +1678,8 @@ public class MainActivity extends AppCompatActivity {
             buildDouyin();
             fillFromClipboard();
         }
+        // 回到前台按最新壁纸/玻璃配置重铺；从设置页返回时即时生效
+        applyWallpaper();
     }
 
     @Override

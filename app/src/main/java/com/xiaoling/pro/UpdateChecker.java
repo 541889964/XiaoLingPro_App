@@ -48,14 +48,16 @@ public final class UpdateChecker {
 
     /** 本机当前版本更新摘要：远端 version.json 取不到时的兜底 */
     private static final String CURRENT_NOTES =
-            "· 剪贴板自动识别抖音分享口令/链接，进解析页即填好\n"
-            + "· 解析出的视频、图集可一键设为背景壁纸\n"
-            + "· 修复静态/动态壁纸被缩小、留边，改为按屏幕铺满裁切\n"
-            + "· 新增云端推荐壁纸，可随官网配置后台更新\n"
-            + "· 液态玻璃浓淡、圆角可调\n"
-            + "· 适配 Android 16（API 36），安装包瘦身到约 54MB";
+            "· 解析页自动识别分享口令，不再要求先解析出作品 id；接口竞速超时放宽到 10 秒\n"
+            + "· 修复液态玻璃浓淡/圆角切换后不即时生效，回到主页即按新参数重绘\n"
+            + "· 重置背景无需退出 App，返回主页即时恢复默认；无壁纸时旧图/旧视频不再残留\n"
+            + "· 修复更新日志弹窗叠两层、文字压在一起的问题\n"
+            + "· 推荐壁纸支持抖音分享链接，选中后自动解析取片设为背景\n"
+            + "· 适配 Android 16（API 36），安装包约 54MB";
 
-    /** 设置页「本次更新了什么」：先弹本机摘要，再尝试用官网 notes 覆盖 */
+    private static Dialog active;
+
+    /** 设置页「本次更新了什么」：先弹本机摘要，再尝试用官网 notes 覆盖（替换而不是叠两层） */
     public static void showChangelog(final Activity a) {
         showInfo(a, "小灵 Pro " + BuildConfig.VERSION_NAME, CURRENT_NOTES);
         new Thread(() -> {
@@ -74,7 +76,12 @@ public final class UpdateChecker {
 
     private static void showInfo(Activity a, String title, String body) {
         if (a == null || a.isFinishing()) return;
+        // 关掉上一张，防止本机摘要和远端笔记两个弹窗叠在一起、文字互相压着
+        if (active != null && active.isShowing()) {
+            active.dismiss();
+        }
         final Dialog d = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
+        active = d;
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         int pad = Icons.dp(a, 22);
         FrameLayout wrap = new FrameLayout(a);
@@ -107,6 +114,7 @@ public final class UpdateChecker {
         d.setContentView(wrap);
         if (d.getWindow() != null) {
             d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            d.getWindow().setDimAmount(0.55f);
             d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }
@@ -257,6 +265,7 @@ public final class UpdateChecker {
         d.setContentView(wrap);
         if (d.getWindow() != null) {
             d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            d.getWindow().setDimAmount(0.55f);
             d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }

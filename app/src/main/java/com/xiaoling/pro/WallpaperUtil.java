@@ -45,6 +45,10 @@ public class WallpaperUtil {
             bgPlayerView.setContain(false);
             bgPlayerView.setVideo(toUri(path));
             bgPlayerView.play();
+        } else {
+            // 无壁纸：两层都藏起来，避免重置后旧图/旧视频还留在屏上
+            bgPlayerView.setVisibility(View.GONE);
+            bgImage.setVisibility(View.GONE);
         }
     }
 

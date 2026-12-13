@@ -47,6 +47,21 @@ public class GlassDrawable extends Drawable {
         }
     }
 
+    /** 设置改完后，把可见整棵树重绘一遍，让新参数立刻生效 */
+    public static void invalidateTree(View root) {
+        if (root == null) return;
+        root.invalidate();
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) invalidateTree(g.getChildAt(i));
+        }
+    }
+
+    /** 浓淡倍率：底片透明度 */
+    private static float alphaFactor() {
+        return ALPHA_FACTOR[Math.max(0, Math.min(2, alphaLevel))];
+    }
+
     private final WeakReference<View> host;
     private final float radius;
 
@@ -96,9 +111,11 @@ public class GlassDrawable extends Drawable {
         boolean hasBackdrop = drawBackdrop(c, b);
 
         if (hasBackdrop) {
-            // 冷色玻璃底色，压住壁纸的杂色，保证文字对比
+            // 冷色玻璃底色，压住壁纸的杂色，保证文字对比；浓淡档位整体缩放
+            int dark = (int) (77 * alphaFactor());
+            int dark2 = (int) (46 * alphaFactor());
             fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
-                    0x4D060B14, 0x2E060B14, Shader.TileMode.CLAMP));
+                    (dark << 24) | 0x060B14, (dark2 << 24) | 0x060B14, Shader.TileMode.CLAMP));
             c.drawRect(rect, fill);
         } else {
             fill.setShader(new LinearGradient(b.left, b.top, b.left, b.bottom,
@@ -181,7 +198,7 @@ public class GlassDrawable extends Drawable {
         v.getLocationOnScreen(loc);
         float sx = (float) BACKDROP.getWidth() / SCREEN[0];
         float sy = (float) BACKDROP.getHeight() / SCREEN[1];
-        backdropPaint.setAlpha((int) (238 * ALPHA_FACTOR[alphaLevel]));
+        backdropPaint.setAlpha((int) (238 * alphaFactor()));
 
         // 折射：以控件中心为原点放大 1.06 倍
         float cx = b.centerX();
