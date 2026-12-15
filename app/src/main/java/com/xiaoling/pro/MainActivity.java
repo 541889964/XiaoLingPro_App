@@ -239,13 +239,14 @@ public class MainActivity extends AppCompatActivity {
     // ==================== 音乐主页 ====================
     /** 天气卡 + 每日推荐 + 独家算法 + 歌单 + 榜单 + 快捷入口 */
     private void bindHomeHero() {
-        TextView greet = findViewById(R.id.tvGreet);
-        TextView greetSub = findViewById(R.id.tvGreetSub);
-        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        String word = hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好"
-                : hour < 18 ? "下午好" : "晚上好";
-        greet.setText(word + "，主人");
-        greetSub.setText(DailyRecommend.todayLabel() + " · 收藏和常听都在这里");
+        // 时间感应：问候、副标题、强调色都跟着当前时段走
+        bindTimeSense();
+        TimeSense.watch(() -> {
+            if (isFinishing()) return;
+            bindTimeSense();
+            ExclusiveAlgo.clearCache(this);
+            refreshAlgoCard();
+        });
 
         View dailyCard = findViewById(R.id.dailyCard);
         View btnDailyPlay = findViewById(R.id.btnDailyPlay);
@@ -276,8 +277,20 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout concept = findViewById(R.id.conceptRow);
         concept.removeAllViews();
         addQuick(concept, "wave", "此刻电台", "此刻 + 天气", v -> startNowRadio());
-        addQuick(concept, "heart", "情绪卡", "这一句歌词", v -> makeMoodCard());
-        addQuick(concept, "clock", "时间轴", "24 小时听歌", v -> showTimeline());
+        addQuick(concept, "heart", "心情推荐", "先问你现在怎样", v -> showMoodPick());
+        addQuick(concept, "moon", "声音记忆", Echo.hint(this).isEmpty() ? "这个钟点常听什么" : "按钟点重放", v -> playEcho());
+
+        LinearLayout concept2 = findViewById(R.id.conceptRow2);
+        concept2.removeAllViews();
+        addQuick(concept2, "star", "情绪卡", "这一句歌词", v -> makeMoodCard());
+        addQuick(concept2, "clock", "时间轴", "24 小时听歌", v -> showTimeline());
+        addQuick(concept2, "loop", "换一批", "重算今日推荐", v -> {
+            ExclusiveAlgo.clearCache(this);
+            DailyRecommend.clearToday(this);
+            refreshAlgoCard();
+            refreshDailyCard();
+            toast("已按最新口味重算");
+        });
 
         buildPlaylists();
         buildCharts();
@@ -470,12 +483,129 @@ public class MainActivity extends AppCompatActivity {
             sb.append("\n独家算法会按这张画像挑歌；收藏会加权更多。");
         }
 
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("听歌画像")
-                .setMessage(sb.toString().trim())
-                .setPositiveButton("知道了", null)
-                .setNeutralButton("看推荐", (d, w) -> startActivity(new Intent(this, RecommendActivity.class)))
+        GlassDialog.make(this)
+                .icon("user")
+                .title("听歌画像")
+                .message(sb.toString().trim())
+                .tertiary("看推荐", d -> startActivity(new Intent(this, RecommendActivity.class)))
+                .primary("知道了", null)
                 .show();
+    }
+
+    /** 时间感应：问候 / 副标题 / 强调色随时段切换 */
+    private void bindTimeSense() {
+        TextView greet = findViewById(R.id.tvGreet);
+        TextView greetSub = findViewById(R.id.tvGreetSub);
+        if (greet != null) {
+            String who = new LocalAccount(this).name();
+            greet.setText(TimeSense.greet(who.isEmpty() ? null : who));
+            greet.setTextColor(0xFFF4F9FF);
+        }
+        if (greetSub != null) {
+            String echo = Echo.hint(this);
+            greetSub.setText(echo.isEmpty()
+                    ? TimeSense.line() + " · " + DailyRecommend.todayLabel()
+                    : echo + " · " + DailyRecommend.todayLabel());
+        }
+        View badge = findViewById(R.id.timeBadge);
+        if (badge != null) {
+            int c = TimeSense.accent();
+            android.graphics.drawable.GradientDrawable g =
+                    new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            g.setCornerRadius(Icons.dp(this, 20));
+            g.setColor((c & 0x00FFFFFF) | 0x2E000000);
+            g.setStroke(1, (c & 0x00FFFFFF) | 0x66000000);
+            badge.setBackground(g);
+            if (badge instanceof TextView) {
+                ((TextView) badge).setText(TimeSense.name());
+                ((TextView) badge).setTextColor(c);
+            }
+        }
+    }
+
+    /** 心情推荐：先问心情，再出歌 */
+    private void showMoodPick() {
+        final android.app.Dialog[] holder = new android.app.Dialog[1];
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < MoodPick.MOODS.length; i++) {
+            final String mood = MoodPick.MOODS[i];
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(Icons.dp(this, 14), 0, Icons.dp(this, 14), 0);
+
+            ImageView ic = new ImageView(this);
+            Icons.set(ic, MoodPick.ICONS[i], TimeSense.accent());
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    Icons.dp(this, 20), Icons.dp(this, 20));
+            ilp.rightMargin = Icons.dp(this, 12);
+            row.addView(ic, ilp);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(mood);
+            t.setTextSize(14);
+            t.setTextColor(0xFFEAF2FA);
+            col.addView(t);
+            TextView sub = new TextView(this);
+            sub.setText(MoodPick.SUBS[i]);
+            sub.setTextSize(10);
+            sub.setTextColor(0x8C8FD9BF);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(Icons.dp(this, 16));
+            g.setColor(0x0FFFFFFF);
+            row.setBackground(g);
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Icons.dp(this, 54));
+            rlp.bottomMargin = Icons.dp(this, 8);
+            box.addView(row, rlp);
+
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                toast("正在按「" + mood + "」挑歌…");
+                MoodPick.pick(this, mood, (n, m) -> {
+                    if (isFinishing()) return;
+                    if (n <= 0) {
+                        toast("没挑到合适的，换个心情试试");
+                        return;
+                    }
+                    toast(m + " · 排了 " + n + " 首");
+                    startActivity(new Intent(this, MusicPlayerActivity.class));
+                });
+            });
+            Icons.press(row);
+        }
+
+        holder[0] = GlassDialog.make(this)
+                .icon("heart")
+                .title("现在什么心情")
+                .message("选一个，直接给你排一条流")
+                .content(box)
+                .primary("算了", null)
+                .show();
+    }
+
+    /** 声音记忆：这个钟点你通常听什么 */
+    private void playEcho() {
+        String hint = Echo.hint(this);
+        toast(hint.isEmpty() ? "正在翻这个钟点的记忆…" : hint);
+        Echo.play(this, (n, line) -> {
+            if (isFinishing()) return;
+            if (n <= 0) {
+                toast(line);
+                return;
+            }
+            toast(line);
+            startActivity(new Intent(this, MusicPlayerActivity.class));
+        });
     }
 
     // ================= 5 个概念功能 =================
@@ -501,11 +631,11 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onDone(final Uri uri, String line) {
                 if (isFinishing()) return;
-                new android.app.AlertDialog.Builder(MainActivity.this)
-                        .setTitle("情绪卡已经好了")
-                        .setMessage("「" + line + "」\n\n已存到相册 · 图片/XiaoLingPro")
-                        .setPositiveButton("知道了", null)
-                        .setNeutralButton("分享这张卡", (d, w) -> {
+                GlassDialog.make(MainActivity.this)
+                        .icon("star")
+                        .title("情绪卡已经好了")
+                        .message("「" + line + "」\n\n已存到相册 · 图片/XiaoLingPro")
+                        .tertiary("分享这张卡", d -> {
                             Intent i = new Intent(Intent.ACTION_SEND);
                             i.setType("image/png");
                             i.putExtra(Intent.EXTRA_STREAM, uri);
@@ -516,6 +646,7 @@ public class MainActivity extends AppCompatActivity {
                                 toast("这台机器没有可分享的应用");
                             }
                         })
+                        .primary("知道了", null)
                         .show();
             }
 
@@ -589,10 +720,11 @@ public class MainActivity extends AppCompatActivity {
         chart.setLayoutParams(clp);
         box.addView(chart);
 
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("听歌时间轴")
-                .setView(box)
-                .setPositiveButton("知道了", null)
+        GlassDialog.make(this)
+                .icon("clock")
+                .title("听歌时间轴")
+                .content(box)
+                .primary("知道了", null)
                 .show();
     }
 
@@ -635,17 +767,24 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("双螺旋比例")
-                .setMessage("个人通道看你的收藏、常听歌手、时段和天气；大众通道看热歌 / 飙升 / 新歌榜。调高偏个人，调低跟大众。")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("应用", (d, w) -> {
+        GlassDialog.make(this)
+                .icon("shuffle")
+                .title("双螺旋比例")
+                .message("个人通道看收藏、常听歌手、跳过记录和天气；大众通道看热歌 / 飙升 / 新歌榜。偏个人更懂你，偏大众更多新歌。")
+                .content(box)
+                .secondary("取消", null)
+                .primary("应用", d -> {
                     ExclusiveAlgo.setRatio(this, (sb.getProgress() + 20) / 100f);
                     refreshAlgoCard();
                     toast("已按新比例重算");
                 })
                 .show();
+    }
+
+    private void applyRelay(int ms, String label) {
+        MusicService.setRelayMs(this, ms);
+        MusicService.setRelayOn(this, true);
+        toast("交叠已设为 " + label);
     }
 
     // ① 旋律接力开关
@@ -654,25 +793,29 @@ public class MainActivity extends AppCompatActivity {
         final int ms = MusicService.relayMs(this);
         String[] secs = {"3 秒", "4 秒", "6 秒", "8 秒"};
         int sel = ms <= 3000 ? 0 : ms <= 4000 ? 1 : ms <= 6000 ? 2 : 3;
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("旋律接力")
-                .setMessage("切歌时，上一首不会硬断——它的尾巴留 " + (ms / 1000)
-                        + " 秒继续响，新歌从零淡入压在上面，两段旋律短暂交叠。想听干净切口就关掉。")
-                .setPositiveButton(on ? "保持开启" : "开启", (d, w) -> {
-                    MusicService.setRelayOn(this, true);
-                    toast("旋律接力已开启");
+        GlassDialog.make(this)
+                .icon("wave")
+                .title("旋律接力")
+                .message("切歌时上一首不硬断——尾巴留 " + (ms / 1000)
+                        + " 秒继续响，新歌从零淡入压上去，两段旋律短暂交叠。想要干脆的切口就关掉。")
+                .tertiary("调时长", d -> {
+                    final int[] v = {3000, 4000, 6000, 8000};
+                    GlassDialog.make(this)
+                            .icon("timer")
+                            .title("交叠多久")
+                            .message("越长过渡越绵，越短越利落")
+                            .secondary(secs[0], dd -> applyRelay(v[0], secs[0]))
+                            .secondary(secs[1], dd -> applyRelay(v[1], secs[1]))
+                            .primary(secs[2], dd -> applyRelay(v[2], secs[2]))
+                            .show();
                 })
-                .setNeutralButton("调时长", (d, w) -> new android.app.AlertDialog.Builder(this)
-                        .setTitle("交叠多久")
-                        .setItems(secs, (dd, which) -> {
-                            int[] v = {3000, 4000, 6000, 8000};
-                            MusicService.setRelayMs(this, v[which]);
-                            toast("已设为 " + secs[which]);
-                        })
-                        .show())
-                .setNegativeButton("关闭", (d, w) -> {
+                .secondary("关闭", d -> {
                     MusicService.setRelayOn(this, false);
                     toast("旋律接力已关闭");
+                })
+                .primary(on ? "保持开启" : "开启", d -> {
+                    MusicService.setRelayOn(this, true);
+                    toast("旋律接力已开启");
                 })
                 .show();
     }
@@ -2858,6 +3001,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        TimeSense.stop();
         ui.removeCallbacksAndMessages(null);
         try {
             unregisterReceiver(rx);

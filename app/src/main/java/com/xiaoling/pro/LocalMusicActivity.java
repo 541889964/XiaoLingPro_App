@@ -138,11 +138,13 @@ public class LocalMusicActivity extends AppCompatActivity {
 
     private void confirmDelete(int position) {
         String[] s = list.get(position);
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("删除歌曲")
-                .setMessage("确定删除《" + s[1] + "》？文件会一并从本机删除。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> deleteSong(position))
+        GlassDialog.make(this)
+                .icon("trash")
+                .accent(0xFFFF8A8A)
+                .title("删除《" + s[1] + "》")
+                .message("文件会一并从本机删除，收藏和播放记录也会清掉，删了找不回。")
+                .secondary("取消", null)
+                .primary("删除", d -> deleteSong(position))
                 .show();
     }
 

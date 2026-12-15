@@ -139,6 +139,10 @@ public final class ExclusiveAlgo {
         HashSet<String> favRids = new HashSet<>();
         for (String[] s : favs) favRids.add(s[0]);
 
+        // 跳过 / 听完：比"听过"更硬的信号，直接决定这首该压还是该提
+        Map<String, Integer> skips = PlayLog.skips(ctx);
+        Map<String, Integer> fin = PlayLog.finishes(ctx);
+
         List<String> topArtists = new ArrayList<>();
         artistWeight.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
@@ -156,15 +160,29 @@ public final class ExclusiveAlgo {
         addChannel(merged, new String[]{"热歌榜", "飙升榜", "新歌榜"}, 18, false);
         addChannel(merged, new String[]{"抖音热歌", "流行"}, 14, false);
 
+        // 探索通道：你几乎不会主动搜的领域，按天轮换一个，占很小比例
+        String[] explore = {"爵士 女声", "城市 民谣", "电影 原声", "独立 摇滚", "粤语 老歌", "古典 轻音乐"};
+        String exploreKey = explore[(int) (Long.parseLong(DailyRecommend.today()) % explore.length)];
+        addChannel(merged, new String[]{exploreKey}, 10, true);
+
         long seed = Long.parseLong(DailyRecommend.today());
         Random rnd = new Random(seed);
 
         List<Candidate> all = new ArrayList<>(merged.values());
         for (Candidate c : all) {
             double personal = c.personal;
-            if (favRids.contains(c.song[0])) personal += 35;
-            if (aw(c.song, artistWeight) > 0) personal += Math.min(30, aw(c.song, artistWeight) * 6);
-            if (heard.contains(c.song[1])) personal -= 25;      // 听过的降权，保证新鲜
+            String rid = c.song[0];
+            if (favRids.contains(rid)) personal += 38;
+            int awv = aw(c.song, artistWeight);
+            if (awv > 0) personal += Math.min(28, awv * 6);
+
+            // 跳过惩罚 / 听完奖励：跳过两次基本就沉底
+            Integer sk = skips.get(rid);
+            if (sk != null) personal -= sk * 22;
+            Integer fi = fin.get(rid);
+            if (fi != null) personal += Math.min(24, fi * 9);
+
+            if (heard.contains(c.song[1])) personal -= 18;
             if (personal < 0) personal = 0;
             if (personal > 100) personal = 100;
 
@@ -172,22 +190,58 @@ public final class ExclusiveAlgo {
             if (pub < 0) pub = 0;
             if (pub > 100) pub = 100;
 
-            // 双螺旋：个人与大众按比例交织，各自归一后相加
             c.finalScore = personal * ratio + pub * (1 - ratio) + rnd.nextDouble() * 4.5;
         }
         all.sort((a, b) -> Double.compare(b.finalScore, a.finalScore));
 
-        for (Candidate c : all) {
-            if (out.songs.size() >= TOP) break;
-            out.songs.add(c.song);
+        // ---- 4. 重排：同歌手最多两首，且尽量不相邻 ----
+        List<String[]> picked = new ArrayList<>();
+        java.util.HashMap<String, Integer> perSinger = new java.util.HashMap<>();
+        HashSet<String> usedRid = new HashSet<>();
+        String prevSinger = "";
+
+        for (int pass = 0; pass < 2 && picked.size() < TOP; pass++) {
+            boolean strict = pass == 0;
+            for (Candidate c : all) {
+                if (picked.size() >= TOP) break;
+                if (!usedRid.add(c.song[0])) continue;
+                String who = c.song[2] == null ? "" : c.song[2];
+                int n = perSinger.getOrDefault(who, 0);
+                if (!who.isEmpty() && n >= 2) continue;
+                if (strict && !who.isEmpty() && who.equals(prevSinger)) continue;
+                perSinger.put(who, n + 1);
+                picked.add(c.song);
+                prevSinger = who;
+            }
         }
 
+        // ---- 5. 探索槽：保证里面至少有两首是你没碰过的歌手 ----
+        HashSet<String> knownSingers = new HashSet<>();
+        for (String[] s : favs) if (s[2] != null) knownSingers.add(s[2]);
+        for (String[] s : hist) if (s[2] != null) knownSingers.add(s[2]);
+        int fresh = 0;
+        for (String[] s : picked) if (!knownSingers.contains(s[2])) fresh++;
+        if (fresh < 2) {
+            for (Candidate c : all) {
+                if (fresh >= 2) break;
+                if (picked.contains(c.song)) continue;
+                if (knownSingers.contains(c.song[2])) continue;
+                if (picked.size() >= TOP + 2) break;
+                picked.add(c.song);
+                fresh++;
+            }
+        }
+
+        out.songs.addAll(picked);
+
         StringBuilder why = new StringBuilder();
-        why.append("双螺旋：个人口味 ").append(Math.round(ratio * 100)).append("% + 大众热度 ")
-                .append(100 - Math.round(ratio * 100)).append("%");
+        why.append("双螺旋 ").append(Math.round(ratio * 100)).append("% 个人 / ")
+                .append(100 - Math.round(ratio * 100)).append("% 大众");
         if (!topArtists.isEmpty()) why.append(" · 常听 ").append(join(topArtists));
         why.append(" · ").append(timeWhy);
-        why.append(" · 候选 ").append(merged.size()).append(" 首");
+        if (!skips.isEmpty()) why.append(" · 已避开你跳过的 ").append(skips.size()).append(" 首");
+        if (fresh > 0) why.append(" · 掺了 ").append(fresh).append(" 首新声");
+        why.append(" · 候选 ").append(merged.size());
         out.reason = why.toString();
         return out;
     }

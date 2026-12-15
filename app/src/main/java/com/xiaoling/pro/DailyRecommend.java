@@ -49,6 +49,12 @@ public final class DailyRecommend {
         return decode(sp.getString(K_LIST, ""));
     }
 
+    /** 清掉今天的缓存，「换一批」用 */
+    public static void clearToday(Context c) {
+        c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+                .remove(K_DATE).remove(K_LIST).apply();
+    }
+
     /** 异步确保当天列表已生成，回调在主线程 */
     public static void ensure(final Context ctx, final Callback cb) {
         final Handler main = new Handler(Looper.getMainLooper());

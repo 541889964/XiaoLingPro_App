@@ -72,6 +72,58 @@ public final class PlayLog {
         }
     }
 
+    /**
+     * 结算上一首：播到哪儿、是被跳过还是听完。
+     * 这是推荐算法最值钱的信号——跳过说明这首不合胃口，听完说明对了。
+     */
+    public static void settle(Context c, String rid, boolean skipped, boolean completed) {
+        if (c == null || rid == null || rid.isEmpty()) return;
+        try {
+            SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+            String old = sp.getString("verdict", "");
+            StringBuilder sb = new StringBuilder();
+            sb.append(rid).append('|').append(skipped ? 1 : 0).append('|')
+                    .append(completed ? 1 : 0).append('\n');
+            String[] arr = (sb.toString() + old).split("\n");
+            StringBuilder keep = new StringBuilder();
+            int n = 0;
+            for (String l : arr) {
+                if (l == null || l.trim().isEmpty()) continue;
+                if (n >= 400) break;
+                keep.append(l).append('\n');
+                n++;
+            }
+            sp.edit().putString("verdict", keep.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** rid -> 跳过次数 */
+    public static java.util.Map<String, Integer> skips(Context c) {
+        java.util.HashMap<String, Integer> out = new java.util.HashMap<>();
+        String s = c.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("verdict", "");
+        for (String l : s.split("\n")) {
+            String[] f = l.split("\\|");
+            if (f.length < 3) continue;
+            if (!"1".equals(f[1])) continue;
+            out.merge(f[0], 1, Integer::sum);
+        }
+        return out;
+    }
+
+    /** rid -> 完整听完次数 */
+    public static java.util.Map<String, Integer> finishes(Context c) {
+        java.util.HashMap<String, Integer> out = new java.util.HashMap<>();
+        String s = c.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("verdict", "");
+        for (String l : s.split("\n")) {
+            String[] f = l.split("\\|");
+            if (f.length < 3) continue;
+            if (!"1".equals(f[2])) continue;
+            out.merge(f[0], 1, Integer::sum);
+        }
+        return out;
+    }
+
     /** 24 个桶的播放计数 */
     public static int[] hours(Context c) {
         int[] out = new int[24];

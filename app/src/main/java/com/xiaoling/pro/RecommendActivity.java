@@ -44,8 +44,13 @@ public class RecommendActivity extends AppCompatActivity {
         adapter = new Adapter();
         rv.setAdapter(adapter);
 
-        tvSub.setText(DailyRecommend.todayLabel() + " · 每天 0 点更新");
+        tvSub.setText(DailyRecommend.todayLabel() + " · " + ratioLine());
         load();
+    }
+
+    private String ratioLine() {
+        int p = Math.round(ExclusiveAlgo.getRatio(this) * 100);
+        return "个人 " + p + "% / 大众 " + (100 - p) + "%";
     }
 
     private void load() {
@@ -65,7 +70,7 @@ public class RecommendActivity extends AppCompatActivity {
         boolean empty = list.isEmpty();
         emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) emptyBox.setText("今天没挑到歌，检查一下网络再进来看");
-        tvSub.setText(DailyRecommend.todayLabel() + " · 共 " + list.size() + " 首");
+        tvSub.setText(DailyRecommend.todayLabel() + " · " + list.size() + " 首 · " + ratioLine());
     }
 
     private void playAll() {

@@ -293,6 +293,21 @@
                         android:textColor="#8FD9BFAE"
                         android:textSize="12sp" />
 
+                    <TextView
+                        android:id="@+id/timeBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.1"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:text="此刻"
+                        android:textColor="#FFB387"
+                        android:textSize="10sp" />
+
                     <!-- 每日推荐卡 -->
                     <LinearLayout
                         android:id="@+id/dailyCard"
@@ -475,6 +490,13 @@
 
                     <LinearLayout
                         android:id="@+id/conceptRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal" />
+
+                    <LinearLayout
+                        android:id="@+id/conceptRow2"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"

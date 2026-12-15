@@ -493,14 +493,37 @@ public class MusicService extends Service {
         super.onTaskRemoved(rootIntent);
     }
 
+    /** 上一首进入播放的时间与时长，用于判断「跳过 / 听完」 */
+    private long lastStartAt = 0;
+    private String lastSettledRid = "";
+
+    private void settleLast() {
+        if (lastSettledRid.isEmpty() || lastStartAt <= 0) return;
+        try {
+            long pos = player == null ? 0 : Math.max(player.getCurrentPosition(), 0L);
+            long dur = player == null ? 0 : Math.max(player.getDuration(), 0L);
+            long elapsed = System.currentTimeMillis() - lastStartAt;
+            boolean completed = dur > 0 && pos >= dur - 2500;
+            // 40 秒内、或播不到三分之一就换走，算跳过
+            boolean skipped = !completed && (elapsed < 40000 || (dur > 0 && pos < dur / 3));
+            PlayLog.settle(this, lastSettledRid, skipped, completed);
+        } catch (Exception ignored) {
+        }
+        lastStartAt = 0;
+        lastSettledRid = "";
+    }
+
     private void playIndex(final int i) {
         if (i < 0 || i >= queue.size()) return;
+        settleLast();
         final String[] song = queue.get(i);
         currentName = song[1];
         currentRid = song[0];
         currentSinger = song[2];
         MusicStore.addHistory(this, song[0], song[1], song[2]);
         PlayLog.log(this, song[0], song[1], song[2]);
+        lastSettledRid = song[0];
+        lastStartAt = System.currentTimeMillis();
         loadCover(song[0]);
         // 当前这首和下一首的封面/歌词都先拉回来，切歌就不用等
         MusicMeta.prefetch(song[0], song[1], song[2]);
