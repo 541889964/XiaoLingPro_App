@@ -294,7 +294,7 @@ public class MainActivity extends AppCompatActivity {
         TextView s = new TextView(this);
         s.setText(sub);
         s.setTextSize(9);
-        s.setTextColor(0x8C8FD9BFAE);
+        s.setTextColor(0x8C8FD9BF);
         s.setPadding(0, Icons.dp(this, 3), 0, 0);
         box.addView(s);
 
