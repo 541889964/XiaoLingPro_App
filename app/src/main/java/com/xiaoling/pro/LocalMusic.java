@@ -62,30 +62,11 @@ public final class LocalMusic {
         if (ctx == null) return out;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContentResolver cr = ctx.getContentResolver();
-            Uri dl = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-            String[] proj = {MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME};
-            Cursor c = null;
-            try {
-                c = cr.query(dl, proj, MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
-                        new String[]{"%" + DIR_NAME + "%"},
-                        MediaStore.Downloads.DISPLAY_NAME + " ASC");
-                if (c == null) return out;
-                int idIdx = c.getColumnIndex(MediaStore.Downloads._ID);
-                int nameIdx = c.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME);
-                while (c.moveToNext()) {
-                    String id = idIdx >= 0 ? c.getString(idIdx) : "";
-                    String name = nameIdx >= 0 ? c.getString(nameIdx) : "";
-                    if (!isAudio(name)) continue;
-                    long rid;
-                    try { rid = Long.parseLong(id); } catch (Exception ignored) { continue; }
-                    Uri content = ContentUris.withAppendedId(dl, rid);
-                    out.add(parseEntry(PREFIX + content.toString(), name));
-                }
-            } catch (Exception ignored) {
-            } finally {
-                try { if (c != null) c.close(); } catch (Exception ignored) {}
-            }
+            // 主路径：按音频库查（有 READ_MEDIA_AUDIO 就能读到下载目录里的音频，
+            // 比直接查 Downloads 稳，重装后也还在）
+            queryAudio(ctx, out);
+            // 兜底：音频库里没索引到的（部分容器格式），再按下载目录查一遍
+            if (out.isEmpty()) queryDownloads(ctx, out);
         } else {
             File dir = new File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS), DIR_NAME);
@@ -93,16 +74,89 @@ public final class LocalMusic {
             if (files != null) {
                 for (File f : files) {
                     if (!f.isFile() || !isAudio(f.getName())) continue;
-                    out.add(parseEntry(PREFIX + Uri.fromFile(f).toString(), f.getName()));
+                    out.add(parseEntry(PREFIX + Uri.fromFile(f).toString(), f.getName(), null, null));
                 }
             }
+        }
+        return dedupe(out);
+    }
+
+    private static void queryAudio(Context ctx, List<String[]> out) {
+        String[] proj = {
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.RELATIVE_PATH
+        };
+        Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj,
+                    MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?",
+                    new String[]{"%" + DIR_NAME + "%"},
+                    MediaStore.Audio.Media.DISPLAY_NAME + " ASC");
+            if (c == null) return;
+            int idIdx = c.getColumnIndex(MediaStore.Audio.Media._ID);
+            int nameIdx = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+            int titleIdx = c.getColumnIndex(MediaStore.Audio.Media.TITLE);
+            int artistIdx = c.getColumnIndex(MediaStore.Audio.Media.ARTIST);
+            while (c.moveToNext()) {
+                String id = idIdx >= 0 ? c.getString(idIdx) : "";
+                String name = nameIdx >= 0 ? c.getString(nameIdx) : "";
+                if (name == null || name.isEmpty() || !isAudio(name)) continue;
+                long n;
+                try { n = Long.parseLong(id); } catch (Exception e) { continue; }
+                Uri content = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, n);
+                out.add(parseEntry(PREFIX + content.toString(), name,
+                        titleIdx >= 0 ? c.getString(titleIdx) : null,
+                        artistIdx >= 0 ? c.getString(artistIdx) : null));
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { if (c != null) c.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static void queryDownloads(Context ctx, List<String[]> out) {
+        Uri dl = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+        String[] proj = {MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME};
+        Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(dl, proj,
+                    MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+                    new String[]{"%" + DIR_NAME + "%"},
+                    MediaStore.Downloads.DISPLAY_NAME + " ASC");
+            if (c == null) return;
+            int idIdx = c.getColumnIndex(MediaStore.Downloads._ID);
+            int nameIdx = c.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME);
+            while (c.moveToNext()) {
+                String id = idIdx >= 0 ? c.getString(idIdx) : "";
+                String name = nameIdx >= 0 ? c.getString(nameIdx) : "";
+                if (!isAudio(name)) continue;
+                long n;
+                try { n = Long.parseLong(id); } catch (Exception e) { continue; }
+                Uri content = ContentUris.withAppendedId(dl, n);
+                out.add(parseEntry(PREFIX + content.toString(), name, null, null));
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { if (c != null) c.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static List<String[]> dedupe(List<String[]> in) {
+        List<String[]> out = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (String[] s : in) {
+            String key = (s[1] + "|" + s[2]).toLowerCase(Locale.ROOT);
+            if (seen.add(key)) out.add(s);
         }
         return out;
     }
 
-    /** 从文件名拆出标题/歌手：含「 - 」时按歌手分隔，否则标题为去扩展名 */
-    private static String[] parseEntry(String rid, String name) {
-        String base = name;
+    /** 组装列表条目：元数据里的标题/歌手优先，缺了再从文件名拆 */
+    private static String[] parseEntry(String rid, String name, String metaTitle, String metaArtist) {
+        String base = name == null ? "" : name;
         int dot = base.lastIndexOf('.');
         if (dot > 0) base = base.substring(0, dot);
         String title = base.trim();
@@ -111,6 +165,12 @@ public final class LocalMusic {
         if (dash > 0) {
             title = base.substring(0, dash).trim();
             singer = base.substring(dash + 3).trim();
+        }
+        if (metaTitle != null && !metaTitle.trim().isEmpty() && !"<unknown>".equalsIgnoreCase(metaTitle)) {
+            title = metaTitle.trim();
+        }
+        if (metaArtist != null && !metaArtist.trim().isEmpty() && !"<unknown>".equalsIgnoreCase(metaArtist)) {
+            singer = metaArtist.trim();
         }
         return new String[]{rid, title, singer};
     }

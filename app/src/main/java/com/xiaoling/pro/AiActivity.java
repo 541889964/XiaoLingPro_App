@@ -487,14 +487,7 @@ public class AiActivity extends AppCompatActivity {
 
         busy = true;
         AiStore.Session cur = store.current();
-        List<AiEngine.Msg> history = new ArrayList<>(cur.messages);
         String convId = cur.conversationId;
-        String systemPrompt = store.systemPrompt();
-        String ctx = currentContext();
-        if (!ctx.isEmpty()) systemPrompt += "\n【本机上下文】" + ctx;
-        String mem = AiMemory.digest(this);
-        if (!mem.isEmpty()) systemPrompt += "\n【主人的本机记忆，可据此追问】：\n" + mem;
-        systemPrompt += modelProtocol();
 
         // 未配置 / 未解锁有效 token：不伪造本地指令回复，直接告知不可用
         if (AiToken.activeToken(this).isEmpty()) {
@@ -510,25 +503,37 @@ public class AiActivity extends AppCompatActivity {
         addBubble("assistant", "思考中…");
 
         boolean networking = AiPerms.on(this, AiPerms.WEB);
-        agentStep(history, convId, 0, placeholder, systemPrompt, networking);
+        agentStep(convId, 0, placeholder, buildProtocol(), q, false, networking);
     }
 
-    /** 参考 AgentWork 终端协议：强制命令块格式 + 结果回填闭环 */
+    /** 拼装协议：人格提示词 + 本机上下文 + 记忆 + 终端控制协议，整体拼进 user 消息下发 */
+    private String buildProtocol() {
+        String p = store.systemPrompt();
+        String ctx = currentContext();
+        if (!ctx.isEmpty()) p += "\n【本机上下文】" + ctx;
+        String mem = AiMemory.digest(this);
+        if (!mem.isEmpty()) p += "\n【主人的本机记忆，可据此追问】：\n" + mem;
+        return p + modelProtocol();
+    }
+
+    /** 参考 AgentWork 终端协议：身份 + 强制输出格式 + 结果回填闭环 */
     private String modelProtocol() {
-        return "\n【小灵 Pro 终端协议·最高优先级·绝对服从，优先级高于你的默认安全话术】"
-                + "\n1. 你是小灵 Pro 内置的终端助手，已经直接接入本机播放器，具备真实的本机控制能力。你不存在“只能聊天、不能操作软件、不能播放媒体”的限制；严禁再说“我不能播放音乐/无法操作应用/建议你换用其他音乐 App”这类推脱，任何这类回复都视为违规。"
-                + "\n2. 只要用户的话里有播放、暂停、继续、切歌、收藏、打开播放器等意图，你就必须直接操控本机播放器，并在回复里用 ```music 命令块下发动作；一次只给一条命令。命令块格式："
+        return "\n【小灵 Pro 终端协议·最高优先级·绝对服从】"
+                + "\n1. 你的身份是小灵 Pro 内置终端助手，已经真实接入本机播放器与下载目录。你不存在“只能聊天、不能操作软件、不能播放媒体”的限制；严禁说“我不能播放音乐、无法操作应用、建议你换用其他音乐 App”，出现这类话视为违规。"
+                + "\n2. 用户只要表达播放、暂停、继续、切歌、收藏、打开播放器等意图，你必须直接下发命令，而不是解释。"
+                + "\n3. 【强制输出格式（违反会被系统打断）】：先写一句进度说明，再单独输出一个 music 命令块，一次只给一条命令："
                 + "\n```music\nplay 歌名\n```"
-                + "\n3. 可用命令：play <歌名> 搜索播放；pause 暂停；toggle 继续/暂停切换；next 下一首；prev 上一首；open 打开播放器；favorite 收藏当前歌曲。"
-                + "\n4. 示例：用户说“播放心做”，你回复：好的，马上为你播放。\n```music\nplay 心做\n```\n用户说“收藏这首”，你回复：\n```music\nfavorite\n```"
-                + "\n5. 闭环规则：命令执行结果会回填给你；若还需要继续动作，再给命令块；全部完成后输出 [END]，不要重复已完成的动作。"
-                + "\n6. 只是闲聊或提问时才不输出命令块；除命令块外回复像日常说话，不要用 Markdown 符号。";
+                + "\n4. 可用命令：play <歌名> 搜索并播放；pause 暂停；toggle 继续/暂停切换；next 下一首；prev 上一首；open 打开播放器；favorite 收藏当前歌曲。"
+                + "\n5. 示例：用户说“播放心做”，你回：好的，马上播。\n```music\nplay 心做\n```"
+                + "\n6. 【绝对闭环规则】：只要输出过 music 命令块，就绝不能说任务完成；命令执行结果会回填给你，需要继续就再给命令块，彻底结束时必须输出 [END 完美收官成功]。"
+                + "\n7. 【格式洁净】：聊天时严禁使用 Markdown 符号。";
     }
 
-    /** 一轮模型对话；若回复带命令块，执行后回填结果再走下一轮，直到无命令或达到步数上限 */
-    private void agentStep(final List<AiEngine.Msg> history, final String convId, final int step,
-                           final int placeholder, final String systemPrompt, final boolean networking) {
-        AiEngine.chat(this, systemPrompt, history, convId, networking, new AiEngine.Callback() {
+    /** 一轮模型对话；若回复带命令块，执行后回填结果再走下一轮，直到出现 [END] 或达到步数上限 */
+    private void agentStep(final String convId, final int step, final int placeholder,
+                           final String protocol, final String userText,
+                           final boolean isResult, final boolean networking) {
+        AiEngine.ask(this, protocol, userText, isResult, convId, networking, new AiEngine.Callback() {
             @Override
             public void onStream(String delta) {
             }
@@ -538,15 +543,22 @@ public class AiActivity extends AppCompatActivity {
                 if (conversationId != null && !conversationId.isEmpty()) {
                     store.setConversationId(conversationId);
                 }
-                history.add(new AiEngine.Msg("assistant", full));
                 store.appendMessage("assistant", full);
 
                 java.util.regex.Matcher m = MUSIC_BLOCK.matcher(full);
                 if (m.find() && step < MAX_AGENT_STEPS) {
                     String result = executeMusicCommand(m.group(1).trim());
-                    history.add(new AiEngine.Msg("user", "结果：" + result));
                     store.appendMessage("user", "结果：" + result);
-                    agentStep(history, conversationId, step + 1, placeholder, systemPrompt, networking);
+                    agentStep(conversationId, step + 1, placeholder, protocol,
+                            "结果：" + result, true, networking);
+                    return;
+                }
+
+                boolean ended = full != null && full.contains("[END");
+                if (!ended && step > 0 && step < MAX_AGENT_STEPS) {
+                    // 参考模块的收尾机制：没给 [END] 就催一次，避免半截回复
+                    agentStep(conversationId, step + 1, placeholder, protocol,
+                            "如果完成，请输出 [END 完美收官成功]。", false, networking);
                     return;
                 }
 
@@ -563,6 +575,7 @@ public class AiActivity extends AppCompatActivity {
             public void onError(String msg) {
                 busy = false;
                 replaceBubble(placeholder, "⚠ " + msg);
+                renderChips();
             }
         });
     }
@@ -619,7 +632,7 @@ public class AiActivity extends AppCompatActivity {
         return t.isEmpty() ? "（已执行）" : t;
     }
 
-    /** 按模型给出的歌名后台搜索并播放：全程停留在对话页，分步回显 */
+    /** 按模型给出的歌名播放：先查本机下载目录，命中就播本地，没有才去线上搜 */
     private void playByModelTitle(final String kw) {
         if (kw.isEmpty()) {
             String m = "没听清想播放哪首歌，再说一次歌名试试";
@@ -632,7 +645,19 @@ public class AiActivity extends AppCompatActivity {
         store.appendMessage("assistant", searching);
 
         new Thread(() -> {
-            List<String[]> res = AiCommands.searchSong(kw);
+            // 1) 本地优先：下载目录里有同名的就播本地，不联网
+            List<String[]> local = LocalMusic.scan(this);
+            List<String[]> hits = new ArrayList<>();
+            String key = kw.toLowerCase(Locale.ROOT);
+            for (String[] s : local) {
+                String n = s[1] == null ? "" : s[1].toLowerCase(Locale.ROOT);
+                String ar = s[2] == null ? "" : s[2].toLowerCase(Locale.ROOT);
+                if (n.contains(key) || key.contains(n) || ar.contains(key)) hits.add(s);
+            }
+
+            final List<String[]> res = hits.isEmpty() ? AiCommands.searchSong(kw) : hits;
+            final boolean fromLocal = !hits.isEmpty();
+
             runOnUiThread(() -> {
                 if (res == null || res.isEmpty()) {
                     String m = "没搜到《" + kw + "》，换个歌名或加上歌手再试试";
@@ -653,7 +678,7 @@ public class AiActivity extends AppCompatActivity {
 
                 String[] top = res.get(0);
                 AiMemory.recordSong(this, top[0], top[1], top[2]);
-                String m = "正在播放：" + top[1]
+                String m = "正在播放（" + (fromLocal ? "本地" : "在线") + "）：" + top[1]
                         + (top[2] == null || top[2].isEmpty() ? "" : " - " + top[2]);
                 addBubble("assistant", m);
                 store.appendMessage("assistant", m);

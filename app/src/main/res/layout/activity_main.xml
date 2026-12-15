@@ -191,30 +191,141 @@
                 android:overScrollMode="never"
                 android:paddingBottom="6dp" />
 
-            <LinearLayout
+            <!-- 开屏页：问候 + 每日推荐 + 快捷入口，列表为空时展示 -->
+            <ScrollView
                 android:id="@+id/emptyBox"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center"
-                android:orientation="vertical"
+                android:fillViewport="true"
+                android:scrollbars="none"
                 android:visibility="gone">
 
-                <ImageView
-                    android:id="@+id/emptyIcon"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:alpha="0.45" />
-
-                <TextView
-                    android:id="@+id/emptyText"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:letterSpacing="0.08"
-                    android:text="输入歌名，开始扫描"
-                    android:textColor="#7A9BB0C4"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                    android:orientation="vertical"
+                    android:paddingBottom="8dp">
+
+                    <TextView
+                        android:id="@+id/tvGreet"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:includeFontPadding="false"
+                        android:text="晚上好"
+                        android:textColor="#EAF2FA"
+                        android:textSize="26sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvGreetSub"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.04"
+                        android:text="今天想听点什么"
+                        android:textColor="#8FD9BFAE"
+                        android:textSize="12sp" />
+
+                    <!-- 每日推荐卡 -->
+                    <LinearLayout
+                        android:id="@+id/dailyCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="20dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:includeFontPadding="false"
+                                    android:text="每日推荐"
+                                    android:textColor="#EAF2FA"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvDailySub"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="5dp"
+                                    android:includeFontPadding="false"
+                                    android:text="今天为你挑了 30 首"
+                                    android:textColor="#8FD9BFAE"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/btnDailyPlay"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_glass_pill"
+                                android:gravity="center"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:text="播放"
+                                android:textColor="#3FE3F2"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/dailyCovers"
+                            android:layout_width="match_parent"
+                            android:layout_height="84dp"
+                            android:layout_marginTop="14dp"
+                            android:orientation="horizontal" />
+                    </LinearLayout>
+
+                    <!-- 快捷入口 -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.08"
+                        android:text="快捷入口"
+                        android:textColor="#7A9BB0C4"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/quickRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal" />
+
+                    <TextView
+                        android:id="@+id/tvEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:gravity="center"
+                        android:text="输入歌名，开始扫描"
+                        android:textColor="#5C86A0B4"
+                        android:textSize="11sp" />
+
+                    <ImageView
+                        android:id="@+id/emptyIcon"
+                        android:layout_width="1dp"
+                        android:layout_height="1dp"
+                        android:visibility="invisible" />
+                </LinearLayout>
+            </ScrollView>
 
             <ProgressBar
                 android:id="@+id/loading"

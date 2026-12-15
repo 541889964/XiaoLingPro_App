@@ -147,7 +147,7 @@ public class MainActivity extends AppCompatActivity {
     private void bindViews() {
         rv = findViewById(R.id.rvList);
         etSearch = findViewById(R.id.etSearch);
-        tvEmpty = findViewById(R.id.emptyText);
+        tvEmpty = findViewById(R.id.tvEmpty);
         emptyBox = findViewById(R.id.emptyBox);
         loading = findViewById(R.id.loading);
         playerBar = findViewById(R.id.playerBar);
@@ -236,6 +236,109 @@ public class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.btnAuthorTop).setOnClickListener(v ->
                 startActivity(new Intent(this, AuthorActivity.class)));
+
+        bindHomeHero();
+    }
+
+    // ==================== 开屏页 ====================
+    /** 问候语 + 每日推荐卡 + 快捷入口 */
+    private void bindHomeHero() {
+        TextView greet = findViewById(R.id.tvGreet);
+        TextView greetSub = findViewById(R.id.tvGreetSub);
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        String word = hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好"
+                : hour < 18 ? "下午好" : "晚上好";
+        greet.setText(word + "，主人");
+        greetSub.setText(DailyRecommend.todayLabel() + "，今天想听点什么");
+
+        View dailyCard = findViewById(R.id.dailyCard);
+        View btnDailyPlay = findViewById(R.id.btnDailyPlay);
+        dailyCard.setOnClickListener(v -> startActivity(new Intent(this, RecommendActivity.class)));
+        btnDailyPlay.setOnClickListener(v -> DailyRecommend.playAll(this,
+                () -> toast("今天的歌还没挑好，检查网络后再试")));
+
+        LinearLayout quick = findViewById(R.id.quickRow);
+        quick.removeAllViews();
+        addQuick(quick, "spark", "AI 助手", "下达指令", v ->
+                startActivity(new Intent(this, AiActivity.class)));
+        addQuick(quick, "download", "本地音乐", "下载目录", v -> openLocalMusic());
+        addQuick(quick, "video", "抖音解析", "去水印", v -> setTab(TAB_DOU));
+
+        refreshDailyCard();
+    }
+
+    private void addQuick(LinearLayout row, String icon, String title, String sub,
+                          View.OnClickListener click) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMarginEnd(Icons.dp(this, 10));
+        box.setLayoutParams(lp);
+        box.setPadding(0, Icons.dp(this, 14), 0, Icons.dp(this, 14));
+        Glass.apply(box, 20);
+
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(Icons.dp(this, 22), Icons.dp(this, 22)));
+        Icons.set(iv, icon, Icons.CYAN);
+        box.addView(iv);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(12);
+        t.setTextColor(0xFFEAF2FA);
+        t.setPadding(0, Icons.dp(this, 8), 0, 0);
+        box.addView(t);
+
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(9);
+        s.setTextColor(0x8C8FD9BFAE);
+        s.setPadding(0, Icons.dp(this, 3), 0, 0);
+        box.addView(s);
+
+        box.setOnClickListener(click);
+        Icons.press(box);
+        row.addView(box);
+    }
+
+    /** 刷新每日推荐卡：数量 + 前三张封面 */
+    private void refreshDailyCard() {
+        TextView sub = findViewById(R.id.tvDailySub);
+        LinearLayout covers = findViewById(R.id.dailyCovers);
+        List<String[]> cached = DailyRecommend.cached(this);
+        if (!cached.isEmpty()) {
+            sub.setText("今天为你挑了 " + cached.size() + " 首");
+            bindDailyCovers(covers, cached);
+        } else {
+            sub.setText("正在挑歌…");
+            DailyRecommend.ensure(this, list -> {
+                if (isFinishing()) return;
+                sub.setText(list.isEmpty() ? "今天没挑到歌，检查网络后再进来看"
+                        : "今天为你挑了 " + list.size() + " 首");
+                bindDailyCovers(covers, list);
+            });
+        }
+    }
+
+    private void bindDailyCovers(LinearLayout row, List<String[]> songs) {
+        row.removeAllViews();
+        if (songs == null || songs.isEmpty()) return;
+        int n = Math.min(3, songs.size());
+        for (int i = 0; i < n; i++) {
+            final String rid = songs.get(i)[0];
+            ImageView iv = new ImageView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+            lp.setMarginEnd(Icons.dp(this, 8));
+            iv.setLayoutParams(lp);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            Glass.apply(iv, 16);
+            Icons.set(iv, "music", 0x66FFB387);
+            CoverLoader.into(iv, rid);
+            row.addView(iv);
+        }
     }
 
     private void initLaunchers() {
@@ -392,6 +495,27 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    private TextView makeChip(String text, int color, Runnable click) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextSize(11);
+        chip.setTextColor(color);
+        chip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
+                Icons.dp(this, 14), Icons.dp(this, 8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Icons.dp(this, 14));
+        bg.setColor(0x14FFFFFF);
+        bg.setStroke(Icons.dp(this, 0.8f), 0x66FFB387);
+        chip.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Icons.dp(this, 8);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> click.run());
+        Icons.press(chip);
+        return chip;
+    }
+
     private void buildChips() {
         chipRow.removeAllViews();
         List<String> words = new ArrayList<>(MusicStore.keywords(this));
@@ -402,6 +526,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         chipScroll.setVisibility(View.VISIBLE);
+        TextView dailyChip = makeChip("每日推荐", 0xCC7CE7FF, () ->
+                startActivity(new Intent(this, RecommendActivity.class)));
+        chipRow.addView(dailyChip);
         TextView localChip = new TextView(this);
         localChip.setText("本地音乐");
         localChip.setTextSize(11);
@@ -2314,6 +2441,8 @@ public class MainActivity extends AppCompatActivity {
         }
         // 回到前台按最新壁纸/玻璃配置重铺；从设置页返回时即时生效
         applyWallpaper();
+        // 跨天后每日推荐要换一批，回到前台就对一次日期
+        if (findViewById(R.id.dailyCard) != null) refreshDailyCard();
     }
 
     @Override

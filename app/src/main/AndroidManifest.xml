@@ -81,6 +81,10 @@
             android:name=".LocalMusicActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize" />
+        <activity
+            android:name=".RecommendActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize" />
 
         <service
             android:name=".MusicService"

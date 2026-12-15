@@ -53,14 +53,21 @@ public final class AiEngine {
         void onError(String msg);
     }
 
-    public static void chat(Context ctx, String systemPrompt, List<Msg> history,
-                            String convId, boolean networking, Callback cb) {
-        new Thread(() -> doChat(ctx.getApplicationContext(), systemPrompt, history,
+    /**
+     * 与参考模块完全一致的发送方式：协议不是 system 角色，而是拼进 user 正文，
+     * 形如「协议 + --- + 用户请求：xxx」。每轮都重发协议，保证模型一定收到；
+     * 带 conversation_id 时只发这一条，避免与云端历史重复。
+     *
+     * @param userText 用户原话；isResult=true 时是「结果：…」回填，不带协议
+     */
+    public static void ask(Context ctx, String protocol, String userText, boolean isResult,
+                           String convId, boolean networking, Callback cb) {
+        new Thread(() -> doAsk(ctx.getApplicationContext(), protocol, userText, isResult,
                 convId, networking, cb), "ai-engine").start();
     }
 
-    private static void doChat(Context ctx, String systemPrompt, List<Msg> history,
-                               String convId, boolean networking, Callback cb) {
+    private static void doAsk(Context ctx, String protocol, String userText, boolean isResult,
+                              String convId, boolean networking, Callback cb) {
         try {
             String token = AiToken.activeToken(ctx);
             long expire = RemoteConfig.aiExpire();
@@ -78,11 +85,11 @@ public final class AiEngine {
                 }
             }
 
+            // 参考模块的做法：协议拼进 user 正文，单条发送；结果回填时只发结果本身
+            String text = isResult ? userText
+                    : (protocol == null ? "" : protocol) + "\n---\n用户请求：" + userText;
             List<Msg> send = new ArrayList<>();
-            if (systemPrompt != null && !systemPrompt.isEmpty()) {
-                send.add(new Msg("user", systemPrompt));
-            }
-            if (history != null) send.addAll(history);
+            send.add(new Msg("user", text));
 
             String[] result = requestOnce(token, send, convId, networking);
             int status = Integer.parseInt(result[0]);
