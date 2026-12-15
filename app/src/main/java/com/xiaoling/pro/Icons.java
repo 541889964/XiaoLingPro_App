@@ -31,21 +31,47 @@ public final class Icons {
         v.setImageDrawable(new IconDrawable(name, color).stroke(stroke));
     }
 
-    /** 统一按压缩放 + 震动触感 */
+    /**
+     * 统一按压反馈：按下缩到 0.945 并给一次脆触感，抬起用带过冲的弹簧回位。
+     * 手指滑出控件范围就松开回弹，避免"按着不放拖出去"还保持按下态。
+     */
     public static void press(final View v) {
         if (v == null) return;
         v.setOnTouchListener(new View.OnTouchListener() {
+            private boolean down = false;
+            private float downX, downY;
+
             @Override
             public boolean onTouch(View view, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        view.animate().scaleX(0.94f).scaleY(0.94f)
-                                .setDuration(90).setInterpolator(new DecelerateInterpolator()).start();
+                        down = true;
+                        downX = e.getX();
+                        downY = e.getY();
+                        Haptics.tap(view.getContext());
+                        view.animate().cancel();
+                        view.animate().scaleX(0.945f).scaleY(0.945f)
+                                .setDuration(80)
+                                .setInterpolator(new DecelerateInterpolator(2f))
+                                .start();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (down) {
+                            // 手指移出边界 12dp 就当作松手，回弹但不算点击
+                            float slop = dp(view.getContext(), 12);
+                            boolean out = e.getX() < -slop || e.getY() < -slop
+                                    || e.getX() > view.getWidth() + slop
+                                    || e.getY() > view.getHeight() + slop;
+                            if (out) {
+                                down = false;
+                                spring(view);
+                            }
+                        }
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        view.animate().scaleX(1f).scaleY(1f)
-                                .setDuration(160).setInterpolator(new DecelerateInterpolator()).start();
+                        if (down) down = false;
+                        spring(view);
                         break;
                     default:
                         break;
@@ -54,9 +80,22 @@ public final class Icons {
             }
         });
         v.setOnLongClickListener(vv -> {
-            vv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            Haptics.hold(vv.getContext());
             return false;
         });
+    }
+
+    /** 回弹：1.02 过一点再落回 1，玻璃才有弹性 */
+    private static void spring(final View view) {
+        view.animate().cancel();
+        view.animate().scaleX(1.015f).scaleY(1.015f)
+                .setDuration(90)
+                .setInterpolator(new DecelerateInterpolator(1.4f))
+                .withEndAction(() -> view.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(120)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start())
+                .start();
     }
 
     public static void tap(View v) {

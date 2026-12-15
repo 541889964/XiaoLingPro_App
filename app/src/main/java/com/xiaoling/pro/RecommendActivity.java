@@ -41,6 +41,7 @@ public class RecommendActivity extends AppCompatActivity {
         findViewById(R.id.btnPlayAll).setOnClickListener(v -> playAll());
 
         rv.setLayoutManager(new LinearLayoutManager(this));
+        Touches.polish(rv);
         adapter = new Adapter();
         rv.setAdapter(adapter);
 

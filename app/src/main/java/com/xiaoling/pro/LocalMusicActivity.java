@@ -47,6 +47,7 @@ public class LocalMusicActivity extends AppCompatActivity {
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         rv.setLayoutManager(new LinearLayoutManager(this));
+        Touches.polish(rv);
         adapter = new Adapter();
         rv.setAdapter(adapter);
 

@@ -143,6 +143,29 @@ public final class ExclusiveAlgo {
         Map<String, Integer> skips = PlayLog.skips(ctx);
         Map<String, Integer> fin = PlayLog.finishes(ctx);
 
+        // 冷启动：一次都没听过的人，硬按个人口味会推不出东西，先把比例压向大众
+        boolean coldStart = favs.isEmpty() && hist.isEmpty();
+        if (coldStart) {
+            ratio = Math.min(ratio, 0.25f);
+        }
+
+        // 最近连着听的歌手先冷却，避免"刚听完又推同一批"
+        HashSet<String> coolDown = new HashSet<>();
+        for (int i = 0; i < Math.min(8, hist.size()); i++) {
+            String who = hist.get(i)[2];
+            if (who != null && !who.isEmpty()) coolDown.add(who);
+        }
+
+        // 这个钟点常听的歌手：作息本身就是最准的口味
+        String hourArtist = PlayLog.topArtist(ctx,
+                Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
+
+        // 跳过三次以上直接不进候选，不用再靠分数去压
+        HashSet<String> banned = new HashSet<>();
+        for (Map.Entry<String, Integer> e : skips.entrySet()) {
+            if (e.getValue() >= 3) banned.add(e.getKey());
+        }
+
         List<String> topArtists = new ArrayList<>();
         artistWeight.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
@@ -168,7 +191,11 @@ public final class ExclusiveAlgo {
         long seed = Long.parseLong(DailyRecommend.today());
         Random rnd = new Random(seed);
 
-        List<Candidate> all = new ArrayList<>(merged.values());
+        List<Candidate> all = new ArrayList<>();
+        for (Candidate c : merged.values()) {
+            if (banned.contains(c.song[0])) continue;   // 你反复跳过的，直接不进池
+            all.add(c);
+        }
         for (Candidate c : all) {
             double personal = c.personal;
             String rid = c.song[0];
@@ -181,6 +208,13 @@ public final class ExclusiveAlgo {
             if (sk != null) personal -= sk * 22;
             Integer fi = fin.get(rid);
             if (fi != null) personal += Math.min(24, fi * 9);
+
+            // 刚听过的歌手冷却，收藏的除外
+            if (!favRids.contains(rid) && coolDown.contains(c.song[2])) personal -= 12;
+
+            // 这个钟点常听的歌手，是这个人在这个时间的固定偏好
+            if (hourArtist != null && !hourArtist.isEmpty()
+                    && hourArtist.equals(c.song[2])) personal += 16;
 
             if (heard.contains(c.song[1])) personal -= 18;
             if (personal < 0) personal = 0;
@@ -198,6 +232,7 @@ public final class ExclusiveAlgo {
         List<String[]> picked = new ArrayList<>();
         java.util.HashMap<String, Integer> perSinger = new java.util.HashMap<>();
         HashSet<String> usedRid = new HashSet<>();
+        HashSet<String> usedName = new HashSet<>();
         String prevSinger = "";
 
         for (int pass = 0; pass < 2 && picked.size() < TOP; pass++) {
@@ -205,6 +240,9 @@ public final class ExclusiveAlgo {
             for (Candidate c : all) {
                 if (picked.size() >= TOP) break;
                 if (!usedRid.add(c.song[0])) continue;
+                // 同名不同 rid 的翻唱 / 伴奏太常见，一首只留一个版本
+                String nm = c.song[1] == null ? "" : c.song[1].trim();
+                if (!nm.isEmpty() && !usedName.add(nm)) continue;
                 String who = c.song[2] == null ? "" : c.song[2];
                 int n = perSinger.getOrDefault(who, 0);
                 if (!who.isEmpty() && n >= 2) continue;
@@ -239,7 +277,9 @@ public final class ExclusiveAlgo {
                 .append(100 - Math.round(ratio * 100)).append("% 大众");
         if (!topArtists.isEmpty()) why.append(" · 常听 ").append(join(topArtists));
         why.append(" · ").append(timeWhy);
+        if (coldStart) why.append(" · 冷启动先跟大众");
         if (!skips.isEmpty()) why.append(" · 已避开你跳过的 ").append(skips.size()).append(" 首");
+        if (!coolDown.isEmpty()) why.append(" · 刚听过的歌手先让开");
         if (fresh > 0) why.append(" · 掺了 ").append(fresh).append(" 首新声");
         why.append(" · 候选 ").append(merged.size());
         out.reason = why.toString();

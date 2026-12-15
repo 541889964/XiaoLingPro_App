@@ -159,22 +159,6 @@
                 android:padding="9dp" />
         </LinearLayout>
 
-        <!-- 热词芯片 -->
-        <HorizontalScrollView
-            android:id="@+id/chipScroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:clipToPadding="false"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:id="@+id/chipRow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
-
         <!-- 列表区 -->
         <FrameLayout
             android:id="@+id/listArea"
@@ -205,6 +189,13 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingBottom="8dp">
+
+                <!-- 主页专属内容：只在主页且无搜索结果时出现 -->
+                <LinearLayout
+                    android:id="@+id/homeHero"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
                     <!-- 天气 + 穿衣卡 -->
                     <LinearLayout
@@ -260,6 +251,12 @@
                             </LinearLayout>
                         </LinearLayout>
 
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="0.6dp"
+                            android:layout_marginTop="13dp"
+                            android:background="#1AFFFFFF" />
+
                         <TextView
                             android:id="@+id/tvWeatherAdvice"
                             android:layout_width="match_parent"
@@ -267,8 +264,19 @@
                             android:layout_marginTop="12dp"
                             android:lineSpacingExtra="4dp"
                             android:text="穿什么：等一下，正在看天气"
-                            android:textColor="#C8DCE9F5"
-                            android:textSize="12sp" />
+                            android:textColor="#D6E4F0FA"
+                            android:textSize="12.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvWeatherTag"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="9dp"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.06"
+                            android:text=""
+                            android:textColor="#8FD9BFAE"
+                            android:textSize="10sp" />
                     </LinearLayout>
 
                     <TextView
@@ -435,72 +443,7 @@
                     </LinearLayout>
 
                     <!-- 主题歌单 -->
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
-                        android:includeFontPadding="false"
-                        android:letterSpacing="0.08"
-                        android:text="主题歌单"
-                        android:textColor="#7A9BB0C4"
-                        android:textSize="11sp" />
-
-                    <LinearLayout
-                        android:id="@+id/playlistGrid"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="vertical" />
-
-                    <!-- 榜单 -->
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
-                        android:includeFontPadding="false"
-                        android:letterSpacing="0.08"
-                        android:text="榜单速听"
-                        android:textColor="#7A9BB0C4"
-                        android:textSize="11sp" />
-
-                    <LinearLayout
-                        android:id="@+id/chartRow"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal" />
-
-                    <!-- 快捷入口 -->
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
-                        android:includeFontPadding="false"
-                        android:letterSpacing="0.08"
-                        android:text="快捷入口"
-                        android:textColor="#7A9BB0C4"
-                        android:textSize="11sp" />
-
-                    <LinearLayout
-                        android:id="@+id/quickRow"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal" />
-
-                    <LinearLayout
-                        android:id="@+id/conceptRow"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal" />
-
-                    <LinearLayout
-                        android:id="@+id/conceptRow2"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal" />
+                </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvEmpty"

@@ -69,9 +69,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
     private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
-    private View emptyBox, loading, playerBar, meArea, douArea, listArea, chipScroll, avatarBox, searchBox, navBar;
+    private View emptyBox, loading, playerBar, meArea, douArea, listArea, avatarBox, searchBox, navBar;
     private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
-    private LinearLayout chipRow, meList, douList;
+    private LinearLayout meList, douList;
 
     private EditText etLink;
     private TextView tvParseInfo;
@@ -115,7 +115,6 @@ public class MainActivity extends AppCompatActivity {
         askNotify();
         warnIfNotifyOff();
 
-        buildChips();
         buildMe();
         buildDouyin();
         setTab(TAB_HOME);
@@ -153,8 +152,6 @@ public class MainActivity extends AppCompatActivity {
         meArea = findViewById(R.id.meArea);
         douArea = findViewById(R.id.douArea);
         listArea = findViewById(R.id.listArea);
-        chipScroll = findViewById(R.id.chipScroll);
-        chipRow = findViewById(R.id.chipRow);
         meList = findViewById(R.id.meList);
         douList = findViewById(R.id.douList);
         tvSongName = findViewById(R.id.tvSongName);
@@ -267,33 +264,7 @@ public class MainActivity extends AppCompatActivity {
         });
         btnAlgoPlay.setOnClickListener(v -> algoCard.performClick());
 
-        LinearLayout quick = findViewById(R.id.quickRow);
-        quick.removeAllViews();
-        addQuick(quick, "spark", "每日推荐", "30 首日更", v ->
-                startActivity(new Intent(this, RecommendActivity.class)));
-        addQuick(quick, "download", "本地音乐", "下载目录", v -> openLocalMusic());
-        addQuick(quick, "shuffle", "随便听听", "收藏 + 常听", v -> playRandom());
-
-        LinearLayout concept = findViewById(R.id.conceptRow);
-        concept.removeAllViews();
-        addQuick(concept, "wave", "此刻电台", "此刻 + 天气", v -> startNowRadio());
-        addQuick(concept, "heart", "心情推荐", "先问你现在怎样", v -> showMoodPick());
-        addQuick(concept, "moon", "声音记忆", Echo.hint(this).isEmpty() ? "这个钟点常听什么" : "按钟点重放", v -> playEcho());
-
-        LinearLayout concept2 = findViewById(R.id.conceptRow2);
-        concept2.removeAllViews();
-        addQuick(concept2, "star", "情绪卡", "这一句歌词", v -> makeMoodCard());
-        addQuick(concept2, "clock", "时间轴", "24 小时听歌", v -> showTimeline());
-        addQuick(concept2, "loop", "换一批", "重算今日推荐", v -> {
-            ExclusiveAlgo.clearCache(this);
-            DailyRecommend.clearToday(this);
-            refreshAlgoCard();
-            refreshDailyCard();
-            toast("已按最新口味重算");
-        });
-
-        buildPlaylists();
-        buildCharts();
+        Touches.polishTree(findViewById(android.R.id.content));
         refreshWeather();
         refreshDailyCard();
         refreshAlgoCard();
@@ -328,10 +299,35 @@ public class MainActivity extends AppCompatActivity {
                              WeatherService.Info w) {
         temp.setText(Math.round(w.temp) + "°");
         desc.setText(w.text + " · 体感 " + Math.round(w.feels) + "°");
-        String range = (int) Math.round(w.tempMin) + "° ~ " + (int) Math.round(w.tempMax) + "°";
-        city.setText(w.city + " · " + range
-                + (w.rainProb > 0 ? " · 降雨 " + w.rainProb + "%" : ""));
-        advice.setText("穿什么：" + w.clothing());
+
+        StringBuilder sub = new StringBuilder(w.city);
+        if (w.tempMax > w.tempMin) {
+            sub.append(" · ").append(Math.round(w.tempMin)).append("°~")
+                    .append(Math.round(w.tempMax)).append("°");
+        }
+        city.setText(sub.toString());
+
+        advice.setText("穿什么 · " + w.clothing());
+
+        TextView tag = findViewById(R.id.tvWeatherTag);
+        if (tag != null) {
+            StringBuilder t = new StringBuilder();
+            if (w.humidity > 0) t.append("湿度 ").append(w.humidity).append("%");
+            if (w.rainProb > 0) {
+                if (t.length() > 0) t.append("　·　");
+                t.append("降水 ").append(w.rainProb).append("%");
+            }
+            if (w.wind > 0) {
+                if (t.length() > 0) t.append("　·　");
+                t.append("风速 ").append(Math.round(w.wind)).append(" km/h");
+            }
+            if (t.length() > 0) {
+                t.append("　·　").append(w.scene());
+                t.append("　·　").append(TimeSense.name());
+            }
+            tag.setText(t.toString());
+            tag.setVisibility(t.length() == 0 ? View.GONE : View.VISIBLE);
+        }
     }
 
     /** 独家算法推荐卡 */
@@ -364,37 +360,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 主题歌单：两列网格，点进去就是搜这个词 */
-    private void buildPlaylists() {
-        LinearLayout grid = findViewById(R.id.playlistGrid);
-        grid.removeAllViews();
-        String[][] lists = {
-                {"华语流行", "当下最热"}, {"轻音乐", "安静写作业"},
-                {"国风", "古风戏腔"}, {"粤语", "港乐经典"},
-                {"民谣", "吉他叙事"}, {"日语", "动画与日剧"},
-                {"摇滚", "开大音量"}, {"助眠", "深夜白噪音"}
-        };
-        for (int r = 0; r < lists.length; r += 2) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = Icons.dp(this, 10);
-            row.setLayoutParams(rlp);
-
-            for (int i = r; i < Math.min(r + 2, lists.length); i++) {
-                row.addView(playlistCard(lists[i][0], lists[i][1]));
-            }
-            if ((lists.length - r) == 1) {
-                View space = new View(this);
-                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
-                slp.setMarginEnd(Icons.dp(this, 10));
-                space.setLayoutParams(slp);
-                row.addView(space);
-            }
-            grid.addView(row);
-        }
-    }
-
     private View playlistCard(final String name, String sub) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -428,33 +393,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 榜单速听：飙升 / 热歌 / 新歌 */
-    private void buildCharts() {
-        LinearLayout row = findViewById(R.id.chartRow);
-        row.removeAllViews();
-        String[][] charts = {
-                {"飙升榜", "飙升"}, {"热歌榜", "热歌"}, {"新歌榜", "新歌"}
-        };
-        for (String[] ch : charts) {
-            final String kw = ch[1];
-            TextView btn = new TextView(this);
-            btn.setText(ch[0]);
-            btn.setTextSize(12);
-            btn.setTextColor(0xFF3FE3F2);
-            btn.setGravity(android.view.Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    Icons.dp(this, 40), 1f);
-            lp.setMarginEnd(Icons.dp(this, 8));
-            btn.setLayoutParams(lp);
-            Glass.apply(btn, 18);
-            btn.setOnClickListener(v -> {
-                etSearch.setText(kw);
-                doSearch(kw);
-            });
-            Icons.press(btn);
-            row.addView(btn);
-        }
-    }
-
     /** 听歌画像：把本机收藏 + 播放历史算成一张口味卡片 */
     private void showTaste() {
         List<String[]> favs = MusicStore.favorites(this);
@@ -978,7 +916,6 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         MusicStore.addKeyword(this, key);
-        buildChips();
         setTab(TAB_HOME);
         curKey = key;
         page = 0;
@@ -1069,65 +1006,6 @@ public class MainActivity extends AppCompatActivity {
         return chip;
     }
 
-    private void buildChips() {
-        chipRow.removeAllViews();
-        List<String> words = new ArrayList<>(MusicStore.keywords(this));
-        String[] hot = {"周杰伦", "林俊杰", "薛之谦", "陈奕迅", "邓紫棋", "毛不易"};
-        for (String h : hot) if (!words.contains(h)) words.add(h);
-        if (words.isEmpty()) {
-            chipScroll.setVisibility(View.GONE);
-            return;
-        }
-        chipScroll.setVisibility(View.VISIBLE);
-        TextView dailyChip = makeChip("每日推荐", 0xCC7CE7FF, () ->
-                startActivity(new Intent(this, RecommendActivity.class)));
-        chipRow.addView(dailyChip);
-        TextView localChip = new TextView(this);
-        localChip.setText("本地音乐");
-        localChip.setTextSize(11);
-        localChip.setTextColor(Icons.CYAN);
-        localChip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
-                Icons.dp(this, 14), Icons.dp(this, 8));
-        GradientDrawable localBg = new GradientDrawable();
-        localBg.setCornerRadius(Icons.dp(this, 14));
-        localBg.setColor(0x14FFFFFF);
-        localBg.setStroke(Icons.dp(this, 0.8f), 0x66FFB387);
-        localChip.setBackground(localBg);
-        LinearLayout.LayoutParams localLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        localLp.rightMargin = Icons.dp(this, 8);
-        localChip.setLayoutParams(localLp);
-        localChip.setOnClickListener(v -> openLocalMusic());
-        Icons.press(localChip);
-        chipRow.addView(localChip);
-        int max = Math.min(words.size(), 12);
-        for (int i = 0; i < max; i++) {
-            final String w = words.get(i);
-            if (w == null || w.trim().isEmpty()) continue;
-            TextView chip = new TextView(this);
-            chip.setText(w);
-            chip.setTextSize(11);
-            chip.setTextColor(i < MusicStore.keywords(this).size() ? Icons.CYAN : 0x99F0D6C6);
-            chip.setPadding(Icons.dp(this, 14), Icons.dp(this, 8),
-                    Icons.dp(this, 14), Icons.dp(this, 8));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(Icons.dp(this, 14));
-            bg.setColor(0x14FFFFFF);
-            bg.setStroke(Icons.dp(this, 0.8f), i == 0 ? 0x66FFB387 : 0x22FFFFFF);
-            chip.setBackground(bg);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Icons.dp(this, 8);
-            chip.setLayoutParams(lp);
-            chip.setOnClickListener(v -> {
-                etSearch.setText(w);
-                doSearch(w);
-            });
-            Icons.press(chip);
-            chipRow.addView(chip);
-        }
-    }
-
     // ==================== 导航 ====================
     private void initNav() {
         findViewById(R.id.navHome).setOnClickListener(v -> setTab(TAB_HOME));
@@ -1161,17 +1039,6 @@ public class MainActivity extends AppCompatActivity {
         switchArea(in);
 
         boolean people = t == TAB_ME || t == TAB_DOU;
-        chipScroll.animate().cancel();
-        if (people) {
-            chipScroll.animate().alpha(0f).translationY(-Icons.dp(this, 8)).setDuration(120)
-                    .withEndAction(() -> chipScroll.setVisibility(View.GONE)).start();
-        } else {
-            chipScroll.setVisibility(View.VISIBLE);
-            chipScroll.setAlpha(0f);
-            chipScroll.setTranslationY(-Icons.dp(this, 8));
-            chipScroll.animate().alpha(1f).translationY(0f).setDuration(260)
-                    .setInterpolator(new DecelerateInterpolator(2f)).start();
-        }
         searchBox.setEnabled(!people);
 
         if (t == TAB_DOU) {
@@ -1234,13 +1101,22 @@ public class MainActivity extends AppCompatActivity {
         boolean empty = data.isEmpty();
         emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         rv.setVisibility(empty ? View.GONE : View.VISIBLE);
+
+        // 主页那套卡片只在「主页 + 没有搜索结果」时出现；
+        // 收藏 / 解析页空的时候只留一句提示，不能把主页内容搬过去。
+        boolean showHero = empty && tab == TAB_HOME && curKey.isEmpty();
+        View hero = findViewById(R.id.homeHero);
+        if (hero != null) {
+            hero.setVisibility(showHero ? View.VISIBLE : View.GONE);
+        }
+        if (tvEmpty != null) tvEmpty.setVisibility(showHero ? View.GONE : View.VISIBLE);
         if (empty) {
             if (tab == TAB_FAV) {
                 Icons.set(findViewById(R.id.emptyIcon), "heart", 0x66FFC1A3);
-                tvEmpty.setText("还没有收藏，长按歌曲试试");
-            } else {
-                Icons.set(findViewById(R.id.emptyIcon), "wave", 0x66FFC1A3);
-                tvEmpty.setText("输入歌名，开始扫描");
+                tvEmpty.setText("还没有收藏 · 在歌曲上长按就能收藏");
+            } else if (!curKey.isEmpty()) {
+                Icons.set(findViewById(R.id.emptyIcon), "search", 0x66FFC1A3);
+                tvEmpty.setText("没有找到「" + curKey + "」，换个关键词试试");
             }
         }
     }
@@ -2046,7 +1922,6 @@ public class MainActivity extends AppCompatActivity {
         rows.addView(featureRow("link", "复制官网链接", "复制到剪贴板，可粘贴到任何地方", v -> copyWebsite()));
         rows.addView(featureRow("trash", "清空搜索记录", "只清历史关键词", v -> {
             MusicStore.clearKeywords(this);
-            buildChips();
             toast("已清空搜索记录");
         }));
 

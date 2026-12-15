@@ -244,12 +244,16 @@ public class FoliaStageView extends View {
         deco.setShader(null);
     }
 
+    /**
+     * 远景行：越远越虚。
+     * 原版的上下句是带景深的——上一句虚到只剩轮廓，下一句半清晰，
+     * 所以这里按 alpha 反推模糊半径，而不是简单地改透明度。
+     */
     private void drawNeighbor(Canvas c, String text, float cx, float y, float size, int alpha, float scale) {
         if (text == null || text.trim().isEmpty()) return;
         paint.setShader(null);
         paint.setShadowLayer(0, 0, 0, 0);
-        paint.setColor(0xFFFFFFFF);
-        paint.setAlpha(alpha);
+        paint.setFakeBoldText(false);
         float s = size * Math.max(0.7f, scale);
         paint.setTextSize(s);
         float tw = paint.measureText(text);
@@ -258,6 +262,18 @@ public class FoliaStageView extends View {
             s *= maxW / tw;
             paint.setTextSize(s);
         }
+
+        paint.setColor(0xFFFFFFFF);
+        // 模糊跟着"远"走：alpha 越低越糊，最远约 2.6dp
+        float blur = (1f - alpha / 255f) * Icons.dp(getContext(), 4.0f) + Icons.dp(getContext(), 0.6f);
+        paint.setMaskFilter(new android.graphics.BlurMaskFilter(
+                blur, android.graphics.BlurMaskFilter.Blur.NORMAL));
+        paint.setAlpha(alpha);
+        c.drawText(text, cx - paint.measureText(text) / 2f, y, paint);
+
+        // 再补一遍不糊的芯，远处也还有点形
+        paint.setMaskFilter(null);
+        paint.setAlpha((int) (alpha * 0.45f));
         c.drawText(text, cx - paint.measureText(text) / 2f, y, paint);
         paint.setAlpha(255);
     }
@@ -267,18 +283,17 @@ public class FoliaStageView extends View {
     private void drawLine(Canvas c, Layout lay, long t, long start, long end, float base, boolean enter) {
         int n = lay.glyphs.size();
         long span = Math.max(600, end - start);
-        long d = Math.max(90, Math.min(620, span / Math.max(1, n)));
-        float enterT = enter ? clamp((t - start) / 320f, 0f, 1f) : 1f;
+        long d = Math.max(84, Math.min(560, span / Math.max(1, n)));
 
         for (int row = 0; row < lay.rows.size(); row++) {
             Row r = lay.rows.get(row);
-            float tilt = r.tilt * (float) Math.sin(t / 2600.0 + row);
+            // 整行极轻的摆动，像被气托着，不是机械平移
+            float tilt = r.tilt * (float) Math.sin(t / 2900.0 + row * 1.7);
             camera.save();
             camera.rotateX(tilt);
-            camera.rotateY(r.tilt * 0.6f);
+            camera.rotateY(r.tilt * 0.45f);
             camera.getMatrix(matrix);
             camera.restore();
-            // 透视绕「视觉中心」转，绕基线转会让整行往下沉
             float pivotY = r.y - base * 0.34f;
             matrix.preTranslate(-r.centerX, -pivotY);
             matrix.postTranslate(r.centerX, pivotY);
@@ -290,54 +305,103 @@ public class FoliaStageView extends View {
                 long cs = start + (long) (d * g.index);
                 long ce = cs + d;
                 float f = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
-                drawGlyph(c, g, f, enterT);
+
+                // 入场：每字往后错 26ms，从下方 10dp 浮上来并淡入
+                float in = 1f;
+                if (enter) {
+                    long delay = (long) (g.index * 26);
+                    in = clamp((t - start - delay) / 380f, 0f, 1f);
+                    if (in <= 0f) continue;
+                }
+                drawGlyph(c, g, f, in, t, base);
             }
             c.restoreToCount(save);
         }
     }
 
-    private void drawGlyph(Canvas c, Glyph g, float f, float enterT) {
+    /**
+     * 单字绘制，对齐浮名的三层质感：
+     *   1) 未唱层：压暗的白字，仍在呼吸
+     *   2) 外发光层：模糊半径随唱到进度收窄，唱满后变锐
+     *   3) 芯层：暖金实心 + 一线白芯，字才"亮得起来"而不是"糊一片"
+     */
+    private void drawGlyph(Canvas c, Glyph g, float f, float in, long t, float base) {
         float s = g.size;
-        float alphaIn = 0.35f + 0.65f * enterT;
         float x = g.x;
         float y = g.y;
 
-        // 未唱：白字压暗，保留位置感
+        // 每个字有自己的呼吸相位，浮名之所以"浮"就是靠这个
+        float phase = rnd(g.index, 3, 11) * 6.283f;
+        float bob = (float) Math.sin(t / 1150.0 + phase) * s * (f > 0f ? 0.032f : 0.018f);
+        // 唱到的那一下往上顶一点，再落回去
+        float lift = f > 0f && f < 1f ? -s * 0.06f * (float) Math.sin(Math.PI * f) : 0f;
+        y += bob + lift;
+
+        float alphaIn = in;
+
+        // --- 未唱层 ---
         paint.setShader(null);
         paint.setShadowLayer(0, 0, 0, 0);
         paint.setTextSize(s);
+        paint.setFakeBoldText(true);
         paint.setColor(0xFFFFFFFF);
-        paint.setAlpha((int) (255 * 0.30f * alphaIn));
+        paint.setAlpha((int) (255 * 0.24f * alphaIn));
         c.drawText(g.text, x, y, paint);
 
         if (f <= 0f) return;
 
+        float width = g.width;
         boolean live = f < 1f;
-        int lit = live ? mix(accent, 0xFFFFFFFF, 0.12f) : accent;
-        int litAlpha = (int) (255 * (0.86f + 0.14f * f) * alphaIn);
 
+        // --- 外发光：先糊一片暖光，宽度跟着进度长 ---
         int save = c.save();
-        // 逐字：亮色从左往右长出来
-        c.clipRect(x - 2, y - s * 1.35f, x + g.width * f + 2, y + s * 0.75f);
+        c.clipRect(x - s * 0.35f, y - s * 1.4f, x + width * f + s * 0.25f, y + s * 0.8f);
         glowPaint.setShader(null);
         glowPaint.setTextSize(s);
-        glowPaint.setColor(lit);
-        glowPaint.setAlpha(litAlpha);
-        float blur = live ? s * 0.50f : s * 0.26f;
-        glowPaint.setShadowLayer(blur, 0, s * 0.045f, (accent & 0x00FFFFFF) | (live ? 0x88000000 : 0x55000000));
-        if (live) {
-            float pop = 1f + 0.05f * (float) Math.sin(Math.PI * f);
-            c.scale(pop, pop, x + g.width / 2f, y - s * 0.3f);
-        }
+        glowPaint.setFakeBoldText(true);
+        glowPaint.setColor(live ? mix(accent, 0xFFFFFFFF, 0.10f) : accent);
+        glowPaint.setAlpha((int) (255 * (0.55f + 0.45f * f) * alphaIn));
+        float blur = s * (live ? 0.62f : 0.40f);
+        glowPaint.setMaskFilter(new android.graphics.BlurMaskFilter(
+                blur, android.graphics.BlurMaskFilter.Blur.NORMAL));
         c.drawText(g.text, x, y, glowPaint);
+        glowPaint.setMaskFilter(null);
+
+        // --- 实心暖金 ---
+        glowPaint.setColor(live ? mix(accent, 0xFFFFFFFF, 0.18f) : accent);
+        glowPaint.setAlpha((int) (255 * alphaIn));
+        c.drawText(g.text, x, y, glowPaint);
+
+        // --- 白芯：只占字的上半截，做出金属高光 ---
+        int core = c.save();
+        c.clipRect(x, y - s * 1.15f, x + width * f, y - s * 0.22f);
+        glowPaint.setColor(0xFFFFFFFF);
+        glowPaint.setAlpha((int) (255 * 0.42f * alphaIn));
+        c.drawText(g.text, x, y, glowPaint);
+        c.restoreToCount(core);
+
         c.restoreToCount(save);
 
-        if (live) {
-            float gx = x + g.width / 2f;
+        // 唱到那一瞬有一圈柔光扩散
+        if (live && f < 0.55f) {
+            float k = f / 0.55f;
+            float gx = x + width / 2f;
             float gy = y - s * 0.32f;
-            deco.setShader(new RadialGradient(gx, gy, s * 1.15f,
-                    (accent & 0x00FFFFFF) | 0x4A000000, 0x00000000, Shader.TileMode.CLAMP));
-            c.drawCircle(gx, gy, s * 1.15f, deco);
+            float rad = s * (1.05f + 0.55f * k);
+            deco.setShader(new RadialGradient(gx, gy, rad,
+                    (accent & 0x00FFFFFF) | (int) (0x52000000 * (1f - k)), 0x00000000,
+                    Shader.TileMode.CLAMP));
+            c.drawCircle(gx, gy, rad, deco);
+            deco.setShader(null);
+        }
+
+        // 完全唱过：字下留一层很淡的余温
+        if (!live) {
+            float gx = x + width / 2f;
+            float gy = y - s * 0.30f;
+            deco.setShader(new RadialGradient(gx, gy, s * 1.6f,
+                    (accent & 0x00FFFFFF) | 0x1C000000, 0x00000000, Shader.TileMode.CLAMP));
+            c.drawCircle(gx, gy, s * 1.6f, deco);
             deco.setShader(null);
         }
     }
