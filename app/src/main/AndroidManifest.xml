@@ -58,14 +58,6 @@
             android:name=".AuthorActivity"
             android:exported="false" />
         <activity
-            android:name=".CreativityActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize" />
-        <activity
-            android:name=".AiActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize" />
-        <activity
             android:name=".AccountActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize" />
@@ -91,7 +83,6 @@
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
         <service android:name=".LyricService" />
-        <service android:name=".AiOverlayService" />
         <service
             android:name=".VideoWallpaperService"
             android:label="小灵动态壁纸"

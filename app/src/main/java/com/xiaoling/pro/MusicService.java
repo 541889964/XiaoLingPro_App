@@ -53,6 +53,8 @@ public class MusicService extends Service {
     public static final int LOOP_SHUFFLE = 2;
 
     private ExoPlayer player;
+    /** 备用播放器：旋律接力时新曲从它起播，旧曲在 player 上淡出 */
+    private ExoPlayer spare;
     private final List<String[]> queue = new ArrayList<>();
     private int index = 0;
     private int loopMode = LOOP_SEQUENCE;
@@ -102,34 +104,53 @@ public class MusicService extends Service {
                         java.util.Collections.singletonMap("Referer", "https://www.kuwo.cn/"));
         // 用 DefaultDataSource 包裹：http(s) 走上面的请求头，content:// / file:// 走默认本地通道
         DefaultDataSource.Factory dataSource = new DefaultDataSource.Factory(this, http);
-        player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSource))
-                .build();
-        player.addListener(new Player.Listener() {
+        playerFactory = new PlayerFactory() {
             @Override
-            public void onIsPlayingChanged(boolean isPlaying) {
-                broadcastState();
-                updateNotification();
+            public ExoPlayer create() {
+                return new ExoPlayer.Builder(MusicService.this)
+                        .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSource))
+                        .build();
             }
-
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_ENDED) {
-                    handleEnded();
-                }
-            }
-
-            @Override
-            public void onPlayerError(com.google.android.exoplayer2.PlaybackException error) {
-                String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
-                broadcastError("《" + currentName + "》播放出错：" + msg);
-                if (queue.size() > 1) handler.postDelayed(MusicService.this::next, 800);
-            }
-        });
+        };
+        player = playerFactory.create();
+        spare = playerFactory.create();
+        player.addListener(listener);
+        spare.addListener(listener);
         createChannel();
         initSession();
         initAudioFocus();
     }
+
+    private PlayerFactory playerFactory;
+
+    private interface PlayerFactory {
+        ExoPlayer create();
+    }
+
+    /** 两个播放器共用一套监听：非当前播放器的事件一律忽略，避免淡出时 UI 抖 */
+    private final Player.Listener listener = new Player.Listener() {
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+            broadcastState();
+            updateNotification();
+        }
+
+        @Override
+        public void onPlaybackStateChanged(int state) {
+            // 只认当前播放器播完：接力时旧曲淡出结束也会发 ENDED，不能当成切歌信号
+            if (state == Player.STATE_ENDED && player != null
+                    && player.getPlaybackState() == Player.STATE_ENDED) {
+                handleEnded();
+            }
+        }
+
+        @Override
+        public void onPlayerError(com.google.android.exoplayer2.PlaybackException error) {
+            String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
+            broadcastError("《" + currentName + "》播放出错：" + msg);
+            if (queue.size() > 1) handler.postDelayed(MusicService.this::next, 800);
+        }
+    };
 
     private boolean smartPause() {
         return getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("smart_pause", true);
@@ -479,6 +500,7 @@ public class MusicService extends Service {
         currentRid = song[0];
         currentSinger = song[2];
         MusicStore.addHistory(this, song[0], song[1], song[2]);
+        PlayLog.log(this, song[0], song[1], song[2]);
         loadCover(song[0]);
         // 当前这首和下一首的封面/歌词都先拉回来，切歌就不用等
         MusicMeta.prefetch(song[0], song[1], song[2]);
@@ -494,12 +516,7 @@ public class MusicService extends Service {
             final String localUri = LocalMusic.localUri(song[0]);
             handler.post(() -> {
                 if (player == null) return;
-                player.setPlaybackParameters(new PlaybackParameters(speed));
-                player.setMediaItem(MediaItem.fromUri(localUri));
-                player.prepare();
-                requestFocus();
-                player.play();
-                restoreVolume();
+                playMedia(MediaItem.fromUri(localUri));
                 updateNotification();
                 broadcastState();
             });
@@ -511,12 +528,7 @@ public class MusicService extends Service {
                 final String url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
                 handler.post(() -> {
                     if (player == null) return;
-                    player.setPlaybackParameters(new PlaybackParameters(speed));
-                    player.setMediaItem(MediaItem.fromUri(url));
-                    player.prepare();
-                    requestFocus();
-                    player.play();
-                    restoreVolume();
+                    playMedia(MediaItem.fromUri(url));
                     updateNotification();
                     broadcastState();
                 });
@@ -527,6 +539,97 @@ public class MusicService extends Service {
                 });
             }
         }).start();
+    }
+
+    // ==================== 旋律接力 ====================
+
+    public static boolean relayOn(Context c) {
+        return c.getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("relay_on", true);
+    }
+
+    public static int relayMs(Context c) {
+        return c.getSharedPreferences("app_prefs", MODE_PRIVATE).getInt("relay_ms", 4000);
+    }
+
+    public static void setRelayOn(Context c, boolean on) {
+        c.getSharedPreferences("app_prefs", MODE_PRIVATE).edit().putBoolean("relay_on", on).apply();
+    }
+
+    public static void setRelayMs(Context c, int ms) {
+        c.getSharedPreferences("app_prefs", MODE_PRIVATE).edit()
+                .putInt("relay_ms", Math.max(2000, Math.min(10000, ms))).apply();
+    }
+
+    /**
+     * 旋律接力：换歌不硬切。
+     * 旧曲跳到尾部最后几秒继续放，音量逐渐压低；新曲在备用播放器上从 0 淡入。
+     * 听感上就是上一首的尾句旋律托着下一首进来，而不是「啪」一下切断。
+     */
+    private void playMedia(MediaItem item) {
+        boolean relay = relayOn(this) && spare != null && player.isPlaying()
+                && player.getPlaybackState() == Player.STATE_READY
+                && queue.size() > 1;
+
+        if (!relay) {
+            player.setPlaybackParameters(new PlaybackParameters(speed));
+            player.setMediaItem(item);
+            player.prepare();
+            requestFocus();
+            player.play();
+            restoreVolume();
+            return;
+        }
+
+        final ExoPlayer old = player;
+        final ExoPlayer next = spare;
+        spare = old;
+        player = next;
+
+        // 旧曲留最后一段做垫音：有进度就跳到最后 6 秒，没有就继续放着
+        try {
+            long dur = old.getDuration();
+            if (dur > 80_000) old.seekTo(dur - 6000);
+        } catch (Exception ignored) {
+        }
+        old.setVolume(0.5f);
+        if (!old.isPlaying()) old.play();
+
+        // 新曲淡入
+        player.setVolume(0f);
+        player.setPlaybackParameters(new PlaybackParameters(speed));
+        player.setMediaItem(item);
+        player.prepare();
+        requestFocus();
+        player.play();
+
+        final int ms = Math.max(1500, relayMs(this));
+        fadeVolume(next, 0f, 1f, Math.min(1200, ms));
+        fadeVolume(old, 0.5f, 0f, ms);
+        handler.postDelayed(() -> {
+            if (old != player) {
+                try {
+                    old.stop();
+                    old.clearMediaItems();
+                    old.setVolume(1f);
+                } catch (Exception ignored) {
+                }
+            }
+        }, ms + 120);
+    }
+
+    private void fadeVolume(final ExoPlayer p, float from, float to, int ms) {
+        if (p == null) return;
+        final int steps = 20;
+        final long stepMs = Math.max(16, ms / steps);
+        for (int i = 0; i <= steps; i++) {
+            final float v = from + (to - from) * i / (float) steps;
+            handler.postDelayed(() -> {
+                try {
+                    p.setVolume(Math.max(0f, Math.min(1f, v)));
+                } catch (Exception ignored) {
+                }
+            }, stepMs * i);
+        }
     }
 
     private void restoreVolume() {
@@ -778,6 +881,10 @@ public class MusicService extends Service {
         if (player != null) {
             player.release();
             player = null;
+        }
+        if (spare != null) {
+            spare.release();
+            spare = null;
         }
     }
 

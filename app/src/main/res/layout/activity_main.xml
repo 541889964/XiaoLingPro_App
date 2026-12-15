@@ -191,7 +191,7 @@
                 android:overScrollMode="never"
                 android:paddingBottom="6dp" />
 
-            <!-- 开屏页：问候 + 每日推荐 + 快捷入口，列表为空时展示 -->
+            <!-- 开屏页：天气 + 每日推荐 + 独家算法 + 歌单 + 榜单 -->
             <ScrollView
                 android:id="@+id/emptyBox"
                 android:layout_width="match_parent"
@@ -206,22 +206,87 @@
                     android:orientation="vertical"
                     android:paddingBottom="8dp">
 
+                    <!-- 天气 + 穿衣卡 -->
+                    <LinearLayout
+                        android:id="@+id/weatherCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvWeatherTemp"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="—°"
+                                android:textColor="#EAF2FA"
+                                android:textSize="34sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvWeatherDesc"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:includeFontPadding="false"
+                                    android:text="正在获取天气…"
+                                    android:textColor="#EAF2FA"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/tvWeatherCity"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="5dp"
+                                    android:includeFontPadding="false"
+                                    android:text="定位中"
+                                    android:textColor="#8FD9BFAE"
+                                    android:textSize="10sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvWeatherAdvice"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:lineSpacingExtra="4dp"
+                            android:text="穿什么：等一下，正在看天气"
+                            android:textColor="#C8DCE9F5"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
                     <TextView
                         android:id="@+id/tvGreet"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
+                        android:layout_marginTop="20dp"
                         android:includeFontPadding="false"
                         android:text="晚上好"
                         android:textColor="#EAF2FA"
-                        android:textSize="26sp"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvGreetSub"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="7dp"
                         android:includeFontPadding="false"
                         android:letterSpacing="0.04"
                         android:text="今天想听点什么"
@@ -291,6 +356,105 @@
                             android:orientation="horizontal" />
                     </LinearLayout>
 
+                    <!-- 独家算法卡 -->
+                    <LinearLayout
+                        android:id="@+id/algoCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:includeFontPadding="false"
+                                    android:text="小灵独家算法"
+                                    android:textColor="#EAF2FA"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvAlgoWhy"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="5dp"
+                                    android:lineSpacingExtra="3dp"
+                                    android:text="按你的口味 + 时段 + 天气算的"
+                                    android:textColor="#8FD9BFAE"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/btnAlgoPlay"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_glass_pill"
+                                android:gravity="center"
+                                android:paddingStart="14dp"
+                                android:paddingEnd="14dp"
+                                android:text="播放"
+                                android:textColor="#3FE3F2"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/algoCovers"
+                            android:layout_width="match_parent"
+                            android:layout_height="84dp"
+                            android:layout_marginTop="14dp"
+                            android:orientation="horizontal" />
+                    </LinearLayout>
+
+                    <!-- 主题歌单 -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.08"
+                        android:text="主题歌单"
+                        android:textColor="#7A9BB0C4"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/playlistGrid"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical" />
+
+                    <!-- 榜单 -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.08"
+                        android:text="榜单速听"
+                        android:textColor="#7A9BB0C4"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/chartRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal" />
+
                     <!-- 快捷入口 -->
                     <TextView
                         android:layout_width="wrap_content"
@@ -304,6 +468,13 @@
 
                     <LinearLayout
                         android:id="@+id/quickRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal" />
+
+                    <LinearLayout
+                        android:id="@+id/conceptRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
@@ -472,7 +643,7 @@
                     android:layout_marginTop="5dp"
                     android:includeFontPadding="false"
                     android:letterSpacing="0.12"
-                    android:text="搜索"
+                    android:text="主页"
                     android:textColor="#8CA9BDD1"
                     android:textSize="9sp" />
             </LinearLayout>
@@ -523,31 +694,6 @@
                     android:includeFontPadding="false"
                     android:letterSpacing="0.12"
                     android:text="解析"
-                    android:textColor="#8CA9BDD1"
-                    android:textSize="9sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/navAi"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical">
-
-                <ImageView
-                    android:id="@+id/iconNavAi"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp" />
-
-                <TextView
-                    android:id="@+id/tvNavAi"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:includeFontPadding="false"
-                    android:letterSpacing="0.12"
-                    android:text="助手"
                     android:textColor="#8CA9BDD1"
                     android:textSize="9sp" />
             </LinearLayout>

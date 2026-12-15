@@ -58,7 +58,6 @@ public class MainActivity extends AppCompatActivity {
     private static final int TAB_FAV = 1;
     private static final int TAB_DOU = 2;
     private static final int TAB_ME = 3;
-    private static final int TAB_AI = 4;
 
     private int tab = TAB_HOME;
 
@@ -68,10 +67,10 @@ public class MainActivity extends AppCompatActivity {
 
     private EditText etSearch;
     private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
-    private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe, tvNavAi;
+    private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
     private View emptyBox, loading, playerBar, meArea, douArea, listArea, chipScroll, avatarBox, searchBox, navBar;
-    private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe, iconNavAi;
+    private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
     private LinearLayout chipRow, meList, douList;
 
     private EditText etLink;
@@ -171,12 +170,10 @@ public class MainActivity extends AppCompatActivity {
         iconNavFav = findViewById(R.id.iconNavFav);
         iconNavDou = findViewById(R.id.iconNavDou);
         iconNavMe = findViewById(R.id.iconNavMe);
-        iconNavAi = findViewById(R.id.iconNavAi);
         tvNavHome = findViewById(R.id.tvNavHome);
         tvNavFav = findViewById(R.id.tvNavFav);
         tvNavDou = findViewById(R.id.tvNavDou);
         tvNavMe = findViewById(R.id.tvNavMe);
-        tvNavAi = findViewById(R.id.tvNavAi);
     }
 
     private void initStyle() {
@@ -205,7 +202,6 @@ public class MainActivity extends AppCompatActivity {
         Icons.set(iconNavFav, "heart", Icons.DIM);
         Icons.set(iconNavDou, "video", Icons.DIM);
         Icons.set(iconNavMe, "user", Icons.DIM);
-        Icons.set(iconNavAi, "spark", Icons.DIM);
 
         Icons.press(btnPlayMini);
         Icons.press(findViewById(R.id.btnNextMini));
@@ -240,8 +236,8 @@ public class MainActivity extends AppCompatActivity {
         bindHomeHero();
     }
 
-    // ==================== 开屏页 ====================
-    /** 问候语 + 每日推荐卡 + 快捷入口 */
+    // ==================== 音乐主页 ====================
+    /** 天气卡 + 每日推荐 + 独家算法 + 歌单 + 榜单 + 快捷入口 */
     private void bindHomeHero() {
         TextView greet = findViewById(R.id.tvGreet);
         TextView greetSub = findViewById(R.id.tvGreetSub);
@@ -249,7 +245,7 @@ public class MainActivity extends AppCompatActivity {
         String word = hour < 6 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好"
                 : hour < 18 ? "下午好" : "晚上好";
         greet.setText(word + "，主人");
-        greetSub.setText(DailyRecommend.todayLabel() + "，今天想听点什么");
+        greetSub.setText(DailyRecommend.todayLabel() + " · 收藏和常听都在这里");
 
         View dailyCard = findViewById(R.id.dailyCard);
         View btnDailyPlay = findViewById(R.id.btnDailyPlay);
@@ -257,14 +253,428 @@ public class MainActivity extends AppCompatActivity {
         btnDailyPlay.setOnClickListener(v -> DailyRecommend.playAll(this,
                 () -> toast("今天的歌还没挑好，检查网络后再试")));
 
+        View algoCard = findViewById(R.id.algoCard);
+        View btnAlgoPlay = findViewById(R.id.btnAlgoPlay);
+        algoCard.setOnClickListener(v -> {
+            List<String[]> a = lastAlgoSongs;
+            if (a == null || a.isEmpty()) {
+                toast("算法还在算，等一下");
+                return;
+            }
+            DailyRecommend.play(this, a);
+            startActivity(new Intent(this, MusicPlayerActivity.class));
+        });
+        btnAlgoPlay.setOnClickListener(v -> algoCard.performClick());
+
         LinearLayout quick = findViewById(R.id.quickRow);
         quick.removeAllViews();
-        addQuick(quick, "spark", "AI 助手", "下达指令", v ->
-                startActivity(new Intent(this, AiActivity.class)));
+        addQuick(quick, "spark", "每日推荐", "30 首日更", v ->
+                startActivity(new Intent(this, RecommendActivity.class)));
         addQuick(quick, "download", "本地音乐", "下载目录", v -> openLocalMusic());
-        addQuick(quick, "video", "抖音解析", "去水印", v -> setTab(TAB_DOU));
+        addQuick(quick, "shuffle", "随便听听", "收藏 + 常听", v -> playRandom());
 
+        LinearLayout concept = findViewById(R.id.conceptRow);
+        concept.removeAllViews();
+        addQuick(concept, "wave", "此刻电台", "此刻 + 天气", v -> startNowRadio());
+        addQuick(concept, "heart", "情绪卡", "这一句歌词", v -> makeMoodCard());
+        addQuick(concept, "clock", "时间轴", "24 小时听歌", v -> showTimeline());
+
+        buildPlaylists();
+        buildCharts();
+        refreshWeather();
         refreshDailyCard();
+        refreshAlgoCard();
+    }
+
+    /** 天气 + 穿衣建议 */
+    private void refreshWeather() {
+        TextView temp = findViewById(R.id.tvWeatherTemp);
+        TextView desc = findViewById(R.id.tvWeatherDesc);
+        TextView city = findViewById(R.id.tvWeatherCity);
+        TextView advice = findViewById(R.id.tvWeatherAdvice);
+
+        WeatherService.Info c = WeatherService.cached(this);
+        if (c != null) bindWeather(temp, desc, city, advice, c);
+
+        WeatherService.load(this, info -> {
+            if (isFinishing() || info == null) {
+                if (info == null && c == null) {
+                    desc.setText("天气获取失败");
+                    advice.setText("穿什么：按体感增减就行，出门前再看一眼窗外");
+                }
+                return;
+            }
+            bindWeather(temp, desc, city, advice, info);
+            lastWeather = info;
+            // 天气一变，算法推荐的理由也该跟着变
+            refreshAlgoCard();
+        });
+    }
+
+    private void bindWeather(TextView temp, TextView desc, TextView city, TextView advice,
+                             WeatherService.Info w) {
+        temp.setText(Math.round(w.temp) + "°");
+        desc.setText(w.text + " · 体感 " + Math.round(w.feels) + "°");
+        String range = (int) Math.round(w.tempMin) + "° ~ " + (int) Math.round(w.tempMax) + "°";
+        city.setText(w.city + " · " + range
+                + (w.rainProb > 0 ? " · 降雨 " + w.rainProb + "%" : ""));
+        advice.setText("穿什么：" + w.clothing());
+    }
+
+    /** 独家算法推荐卡 */
+    private List<String[]> lastAlgoSongs;
+
+    private void refreshAlgoCard() {
+        TextView why = findViewById(R.id.tvAlgoWhy);
+        LinearLayout covers = findViewById(R.id.algoCovers);
+        ExclusiveAlgo.Result c = ExclusiveAlgo.cached(this);
+        if (c != null) {
+            lastAlgoSongs = c.songs;
+            why.setText(c.reason);
+            bindDailyCovers(covers, c.songs);
+            return;
+        }
+        why.setText(feelLine() + "，正在按你的口味算…");
+        ExclusiveAlgo.ensure(this, lastWeather, r -> {
+            if (isFinishing()) return;
+            lastAlgoSongs = r.songs;
+            why.setText(r.songs.isEmpty() ? "还没攒够口味数据，多听几首再来看" : r.reason);
+            bindDailyCovers(covers, r.songs);
+        });
+    }
+
+    private WeatherService.Info lastWeather;
+
+    private String feelLine() {
+        if (lastWeather == null) return "按你的口味";
+        return "按你的口味 + " + lastWeather.scene();
+    }
+
+    /** 主题歌单：两列网格，点进去就是搜这个词 */
+    private void buildPlaylists() {
+        LinearLayout grid = findViewById(R.id.playlistGrid);
+        grid.removeAllViews();
+        String[][] lists = {
+                {"华语流行", "当下最热"}, {"轻音乐", "安静写作业"},
+                {"国风", "古风戏腔"}, {"粤语", "港乐经典"},
+                {"民谣", "吉他叙事"}, {"日语", "动画与日剧"},
+                {"摇滚", "开大音量"}, {"助眠", "深夜白噪音"}
+        };
+        for (int r = 0; r < lists.length; r += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = Icons.dp(this, 10);
+            row.setLayoutParams(rlp);
+
+            for (int i = r; i < Math.min(r + 2, lists.length); i++) {
+                row.addView(playlistCard(lists[i][0], lists[i][1]));
+            }
+            if ((lists.length - r) == 1) {
+                View space = new View(this);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
+                slp.setMarginEnd(Icons.dp(this, 10));
+                space.setLayoutParams(slp);
+                row.addView(space);
+            }
+            grid.addView(row);
+        }
+    }
+
+    private View playlistCard(final String name, String sub) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMarginEnd(Icons.dp(this, 10));
+        box.setLayoutParams(lp);
+        box.setPadding(Icons.dp(this, 14), Icons.dp(this, 14),
+                Icons.dp(this, 14), Icons.dp(this, 14));
+        Glass.apply(box, 18);
+
+        TextView t = new TextView(this);
+        t.setText(name);
+        t.setTextSize(13);
+        t.setTextColor(0xFFEAF2FA);
+        box.addView(t);
+
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(9);
+        s.setTextColor(0x8C8FD9BF);
+        s.setPadding(0, Icons.dp(this, 4), 0, 0);
+        box.addView(s);
+
+        box.setOnClickListener(v -> {
+            etSearch.setText(name);
+            doSearch(name);
+        });
+        Icons.press(box);
+        return box;
+    }
+
+    /** 榜单速听：飙升 / 热歌 / 新歌 */
+    private void buildCharts() {
+        LinearLayout row = findViewById(R.id.chartRow);
+        row.removeAllViews();
+        String[][] charts = {
+                {"飙升榜", "飙升"}, {"热歌榜", "热歌"}, {"新歌榜", "新歌"}
+        };
+        for (String[] ch : charts) {
+            final String kw = ch[1];
+            TextView btn = new TextView(this);
+            btn.setText(ch[0]);
+            btn.setTextSize(12);
+            btn.setTextColor(0xFF3FE3F2);
+            btn.setGravity(android.view.Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    Icons.dp(this, 40), 1f);
+            lp.setMarginEnd(Icons.dp(this, 8));
+            btn.setLayoutParams(lp);
+            Glass.apply(btn, 18);
+            btn.setOnClickListener(v -> {
+                etSearch.setText(kw);
+                doSearch(kw);
+            });
+            Icons.press(btn);
+            row.addView(btn);
+        }
+    }
+
+    /** 听歌画像：把本机收藏 + 播放历史算成一张口味卡片 */
+    private void showTaste() {
+        List<String[]> favs = MusicStore.favorites(this);
+        List<String[]> hist = MusicStore.history(this);
+
+        java.util.Map<String, Integer> artists = new java.util.HashMap<>();
+        for (String[] s : favs) {
+            if (s[2] != null && !s[2].isEmpty()) artists.merge(s[2], 3, Integer::sum);
+        }
+        for (String[] s : hist) {
+            if (s[2] != null && !s[2].isEmpty()) artists.merge(s[2], 1, Integer::sum);
+        }
+        List<java.util.Map.Entry<String, Integer>> top = new ArrayList<>(artists.entrySet());
+        top.sort((a, b) -> b.getValue() - a.getValue());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("收藏 ").append(favs.size()).append(" 首，最近播放 ").append(hist.size()).append(" 首\n\n");
+        if (top.isEmpty()) {
+            sb.append("还没攒够数据，多听几首就有画像了。");
+        } else {
+            sb.append("最常听：\n");
+            for (int i = 0; i < Math.min(5, top.size()); i++) {
+                sb.append(i + 1).append(". ").append(top.get(i).getKey())
+                        .append("（").append(top.get(i).getValue()).append(" 次）\n");
+            }
+            sb.append("\n独家算法会按这张画像挑歌；收藏会加权更多。");
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("听歌画像")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("看推荐", (d, w) -> startActivity(new Intent(this, RecommendActivity.class)))
+                .show();
+    }
+
+    // ================= 5 个概念功能 =================
+
+    /** ③ 此刻电台：这个小时 + 这份天气，临时排一条电台流 */
+    private void startNowRadio() {
+        toast("此刻电台 · 正在按这个点钟 + 天气排歌…");
+        NowRadio.start(this, lastWeather, (n, why) -> {
+            if (isFinishing()) return;
+            if (n <= 0) {
+                toast(why);
+                return;
+            }
+            toast(why);
+            startActivity(new Intent(this, MusicPlayerActivity.class));
+        });
+    }
+
+    /** ⑤ 情绪卡：把此刻这一句歌词，配天气做成一张卡 */
+    private void makeMoodCard() {
+        toast("正在从这首歌里抽一句…");
+        MoodCard.make(this, lastWeather, new MoodCard.Cb() {
+            @Override
+            public void onDone(final Uri uri, String line) {
+                if (isFinishing()) return;
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("情绪卡已经好了")
+                        .setMessage("「" + line + "」\n\n已存到相册 · 图片/XiaoLingPro")
+                        .setPositiveButton("知道了", null)
+                        .setNeutralButton("分享这张卡", (d, w) -> {
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType("image/png");
+                            i.putExtra(Intent.EXTRA_STREAM, uri);
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try {
+                                startActivity(Intent.createChooser(i, "分享情绪卡"));
+                            } catch (Exception e) {
+                                toast("这台机器没有可分享的应用");
+                            }
+                        })
+                        .show();
+            }
+
+            @Override
+            public void onFail(String msg) {
+                toast(msg);
+            }
+        });
+    }
+
+    /** ④ 听歌时间轴：24 小时柱状分布 + 最活跃时段 + 那个点的歌手 */
+    private void showTimeline() {
+        final int[] hours = PlayLog.hours(this);
+        int total = PlayLog.total(this);
+        if (total <= 0) {
+            toast("还没有记录，先听几首再来看");
+            return;
+        }
+        int peak = PlayLog.peakHour(this);
+        String who = peak >= 0 ? PlayLog.topArtist(this, peak) : "";
+        String head = "一共记下 " + total + " 次播放";
+        if (peak >= 0) {
+            head += "\n最活跃：" + peak + ":00 · " + PlayLog.label(peak);
+            if (!who.isEmpty()) head += " · 常听 " + who;
+        }
+        head += "\n\n颜色越亮，那个小时听得越多。";
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Icons.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView tv = new TextView(this);
+        tv.setText(head);
+        tv.setTextSize(13);
+        tv.setTextColor(0xFFEAF2FA);
+        tv.setLineSpacing(Icons.dp(this, 4), 1f);
+        box.addView(tv);
+
+        View chart = new View(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                int w = getWidth();
+                int h = getHeight();
+                int bw = w / 28;
+                int gap = (w - bw * 24) / 25;
+                int max = 1;
+                for (int v : hours) max = Math.max(max, v);
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                android.graphics.Paint label = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                label.setColor(0x66EAF2FA);
+                label.setTextSize(Icons.dp(MainActivity.this, 8));
+                for (int i = 0; i < 24; i++) {
+                    int bh = (int) ((h - Icons.dp(MainActivity.this, 26)) * (hours[i] / (float) max));
+                    bh = Math.max(bh, hours[i] > 0 ? Icons.dp(MainActivity.this, 3) : Icons.dp(MainActivity.this, 1));
+                    int left = gap + i * (bw + gap);
+                    p.setColor(hours[i] == 0 ? 0x1FFFFFFF : (i == peak ? 0xFFFFB387 : 0x8C8FD9BF));
+                    canvas.drawRoundRect(left, h - Icons.dp(MainActivity.this, 18) - bh,
+                            left + bw, h - Icons.dp(MainActivity.this, 18), bw / 2f, bw / 2f, p);
+                }
+                for (int i = 0; i < 24; i += 6) {
+                    int left = gap + i * (bw + gap);
+                    canvas.drawText(i + "点", left, h - Icons.dp(MainActivity.this, 3), label);
+                }
+            }
+        };
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Icons.dp(this, 180));
+        clp.topMargin = Icons.dp(this, 14);
+        chart.setLayoutParams(clp);
+        box.addView(chart);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("听歌时间轴")
+                .setView(box)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    // ② 双螺旋比例：个人 vs 大众
+    private void showRatioDialog() {
+        int cur = Math.round(ExclusiveAlgo.getRatio(this) * 100);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Icons.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+        final TextView tip = new TextView(this);
+        tip.setText("个人 " + cur + "% · 大众 " + (100 - cur) + "%");
+        tip.setTextColor(0xFFEAF2FA);
+        tip.setTextSize(14);
+        box.addView(tip);
+
+        final android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(70);
+        sb.setProgress(Math.max(0, cur - 20));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Icons.dp(this, 12);
+        sb.setLayoutParams(lp);
+        box.addView(sb);
+
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                int v = p + 20;
+                tip.setText("个人 " + v + "% · 大众 " + (100 - v) + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar s) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar s) {
+            }
+        });
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("双螺旋比例")
+                .setMessage("个人通道看你的收藏、常听歌手、时段和天气；大众通道看热歌 / 飙升 / 新歌榜。调高偏个人，调低跟大众。")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("应用", (d, w) -> {
+                    ExclusiveAlgo.setRatio(this, (sb.getProgress() + 20) / 100f);
+                    refreshAlgoCard();
+                    toast("已按新比例重算");
+                })
+                .show();
+    }
+
+    // ① 旋律接力开关
+    private void showRelayDialog() {
+        final boolean on = MusicService.relayOn(this);
+        final int ms = MusicService.relayMs(this);
+        String[] secs = {"3 秒", "4 秒", "6 秒", "8 秒"};
+        int sel = ms <= 3000 ? 0 : ms <= 4000 ? 1 : ms <= 6000 ? 2 : 3;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("旋律接力")
+                .setMessage("切歌时，上一首不会硬断——它的尾巴留 " + (ms / 1000)
+                        + " 秒继续响，新歌从零淡入压在上面，两段旋律短暂交叠。想听干净切口就关掉。")
+                .setPositiveButton(on ? "保持开启" : "开启", (d, w) -> {
+                    MusicService.setRelayOn(this, true);
+                    toast("旋律接力已开启");
+                })
+                .setNeutralButton("调时长", (d, w) -> new android.app.AlertDialog.Builder(this)
+                        .setTitle("交叠多久")
+                        .setItems(secs, (dd, which) -> {
+                            int[] v = {3000, 4000, 6000, 8000};
+                            MusicService.setRelayMs(this, v[which]);
+                            toast("已设为 " + secs[which]);
+                        })
+                        .show())
+                .setNegativeButton("关闭", (d, w) -> {
+                    MusicService.setRelayOn(this, false);
+                    toast("旋律接力已关闭");
+                })
+                .show();
     }
 
     private void addQuick(LinearLayout row, String icon, String title, String sub,
@@ -581,8 +991,6 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
         findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));
         findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
-        findViewById(R.id.navAi).setOnClickListener(v ->
-                startActivity(new Intent(this, AiActivity.class)));
     }
 
     private void setTab(int t) {
@@ -1479,10 +1887,12 @@ public class MainActivity extends AppCompatActivity {
         rows.addView(featureRow("shuffle", "随机来一首", "从收藏和最近播放里抽", v -> playRandom()));
         rows.addView(featureRow("camera", "背景壁纸", "图片 / 视频 / 恢复默认", v -> pickWallpaper()));
         rows.addView(featureRow("speed", "音质", qualityName(), v -> pickQuality()));
-        rows.addView(featureRow("spark", "创意实验室", "歌词海报 · 听歌报告 · 电台", v -> {
-            startActivity(new Intent(this, CreativityActivity.class));
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
-        }));
+        rows.addView(featureRow("wave", "旋律接力", MusicService.relayOn(this)
+                ? "开 · 上一首尾巴 " + (MusicService.relayMs(this) / 1000) + " 秒垫进下一首" : "关 · 硬切",
+                v -> showRelayDialog()));
+        rows.addView(featureRow("shuffle", "双螺旋比例", "个人 " + Math.round(ExclusiveAlgo.getRatio(this) * 100)
+                + "% · 大众 " + (100 - Math.round(ExclusiveAlgo.getRatio(this) * 100)) + "%", v -> showRatioDialog()));
+        rows.addView(featureRow("spark", "听歌画像", "常听歌手 · 口味统计", v -> showTaste()));
         rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v -> openPlayer()));
         rows.addView(featureRow("mic", "桌面歌词", "悬浮歌词开关", v -> toggleLyric()));
         rows.addView(featureRow("settings", "更多设置", "缓存 / 关于 / 清理", v ->

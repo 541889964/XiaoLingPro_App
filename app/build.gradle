@@ -10,8 +10,8 @@ android {
         applicationId "com.xiaoling.pro"
         minSdk 27
         targetSdk 36
-        versionCode 70
-        versionName "12.9.16"
+        versionCode 71
+        versionName "12.9.17"
         // 只保留 arm64：2018 年后的手机基本都是 64 位，省掉 32 位那套 native 库
         ndk {
             abiFilters 'arm64-v8a'
