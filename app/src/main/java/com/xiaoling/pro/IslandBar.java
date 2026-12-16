@@ -69,6 +69,9 @@ public class IslandBar extends LinearLayout {
     private boolean expanded = false;
 
     private String lyric = "";
+    private long lyricBase = Long.MIN_VALUE;
+    private long[] lyricSt = null;
+    private long[] lyricEn = null;
     private long lineStart, lineEnd, posAt, setAt;
     private boolean timing = false;
     private long totalDur = 0;
@@ -309,8 +312,34 @@ public class IslandBar extends LinearLayout {
     }
 
     public void setLyric(String line) {
-        lyric = line == null ? "" : line;
+        setLyric(line, 0, null);
+    }
+
+    /** 与 Folia / 悬浮歌词卡片同源：用真实逐字时间点亮，而不是按整句均分冒估 */
+    public void setLyric(String line, long base, String words) {
+        String s = line == null ? "" : line;
+        long[] st = null;
+        long[] en = null;
+        if (words != null && !words.isEmpty() && !s.isEmpty()) {
+            long[][] w = LyricTiming.decodeWords(words, s.length());
+            if (w != null) {
+                st = w[0];
+                en = w[1];
+            }
+        }
+        boolean changed = !s.equals(lyric);
+        lyric = s;
+        lyricBase = st == null ? Long.MIN_VALUE : base;
+        lyricSt = st;
+        lyricEn = en;
         refresh();
+        if (changed) {
+            // 换句轻推一下
+            tvMain.setAlpha(0.45f);
+            tvMain.setTranslationY(Icons.dp(getContext(), 3));
+            tvMain.animate().alpha(1f).translationY(0).setDuration(160)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+        }
     }
 
     public void setTiming(long start, long end, long pos, boolean isPlaying) {
@@ -367,6 +396,14 @@ public class IslandBar extends LinearLayout {
         }, 1700);
     }
 
+    private static int mixAccent(int a, int b, float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        return 0xFF000000 | ((int) (ar + (br - ar) * t) << 16)
+                | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
+    }
+
     private float progress() {
         if (!timing) return 0f;
         long n = posAt + (playing ? SystemClock.uptimeMillis() - setAt : 0);
@@ -380,12 +417,23 @@ public class IslandBar extends LinearLayout {
         if (!volumeTip.isEmpty()) return;
 
         if (lyricMode && !lyric.isEmpty()) {
-            float p = progress();
-            int lit = (int) Math.floor(p * lyric.length());
+            long n = posAt + (playing ? SystemClock.uptimeMillis() - setAt : 0);
+            int lit;
+            if (lyricSt != null && lyricBase != Long.MIN_VALUE) {
+                lit = 0;
+                int lim = Math.min(lyricSt.length, lyric.length());
+                for (int i = 0; i < lim; i++) {
+                    if (n >= lyricBase + lyricSt[i]) lit = i + 1;
+                    else break;
+                }
+            } else {
+                lit = (int) Math.floor(progress() * lyric.length());
+            }
             SpannableStringBuilder sb = new SpannableStringBuilder(lyric);
+            int bright = mixAccent(accent, 0xFFFFFFFF, 0.35f);
             for (int i = 0; i < lyric.length(); i++) {
-                sb.setSpan(new ForegroundColorSpan(i < lit ? accent : 0xCCFFFFFF),
-                        i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int col = i < lit ? bright : 0x99FFFFFF;
+                sb.setSpan(new ForegroundColorSpan(col), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             tvMain.setText(sb);
             tvSub.setVisibility(expanded && !singer.isEmpty() ? VISIBLE : GONE);

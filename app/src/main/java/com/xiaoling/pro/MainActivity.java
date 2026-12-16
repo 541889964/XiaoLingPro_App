@@ -4302,8 +4302,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toggleLyric() {
-        if (LyricService.canOverlay(this)) {
-            startService(new Intent(this, LyricService.class));
+        if (LyricService.isEnabled(this)) {
+            LyricService.disable(this);
+            toast("桌面歌词已关闭");
+        } else if (LyricService.canOverlay(this)) {
+            LyricService.enable(this);
             toast("桌面歌词已开启");
         } else {
             toast("请先授予悬浮窗权限");

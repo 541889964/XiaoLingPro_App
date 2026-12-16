@@ -554,7 +554,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:gravity="center"
-            android:text="小灵 Pro v12.26.5\n解码内核 libVLC · 音乐引擎 ExoPlayer"
+            android:text="小灵 Pro v12.26.6\n解码内核 libVLC · 音乐引擎 ExoPlayer"
             android:textColor="#66FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

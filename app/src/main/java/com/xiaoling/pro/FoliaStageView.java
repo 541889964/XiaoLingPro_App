@@ -137,6 +137,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         float size;
         int rows;
         float[] chX;       // 每个字中心相对画面中线 x 的偏移
+        float[] chW;       // 每个字宽度（逐字扫光/跳字高亮要用）
         int[] rowOf;
         float maxRowW;
         float rowH;
@@ -455,6 +456,7 @@ public class FoliaStageView extends View implements SensorEventListener {
                 L.rows = rows;
                 L.rowOf = rowOf;
                 L.chX = xs;
+                L.chW = charsW;
                 L.maxRowW = maxRw;
                 L.rowH = size * 1.34f;
                 L.blockH = L.rowH * rows;
@@ -913,11 +915,12 @@ public class FoliaStageView extends View implements SensorEventListener {
         // 12.26.5 高级感重做：换句不再缩放、俯仰、托举（字会抖、会歪，看久了很廉价）。
         // 行首同一帧整句就在正中、完整排版，只用 140ms 的极轻淡入（0.84→1）收尾；
         // 逐字也不再上下弹跳/忽大忽小，只做「字到点 → 70ms 柔亮 + 光晕余韵」。
-        lineIn = clamp((sys - lineAt) / 140f, 0f, 1f);
+        lineIn = clamp((sys - lineAt) / 170f, 0f, 1f);
         float ease = 1f - (float) Math.pow(1f - lineIn, 3f);
-        float inAlpha = 0.84f + 0.16f * ease;
+        float inAlpha = 0.78f + 0.22f * ease;
         float inScale = 1f;
         float inTilt = 0f;
+        float inLift = (1f - ease) * 5f * density;   // 新句轻托 5dp 归位，位置仍当帧就正确
 
         // 整句进度只用于底部柔和底光的跟随，不再拿一块模糊光带横着盖在字面上（会发糊、显乱）
         float lineStart = time(idx);
@@ -997,16 +1000,17 @@ public class FoliaStageView extends View implements SensorEventListener {
         drawNeighbor(c, nbr[2], cx, cy, yDn1, 1, yawDeg, pitchDeg, shiftX, shiftY);
         drawNeighbor(c, nbr[3], cx, cy, yDn2, 2, yawDeg, pitchDeg, shiftX, shiftY);
 
-        // ── 4. 前景主句：稳定清晰的 3D 立体字（4 层暗部挤出）+ 逐字柔亮 ──
+        // ── 4. 前景主句：稳定清晰的 3D 立体字（4 层暗部挤出）+ 逐字扫光/跳字灯珠 ──
+        float stageCy = cy + scrollDy + breathe + inLift;
         c.save();
-        apply3d(c, cx, cy + scrollDy + breathe, yawDeg, pitchDeg + inTilt, shiftX, shiftY);
+        apply3d(c, cx, stageCy, yawDeg, pitchDeg + inTilt, shiftX, shiftY);
 
         float step = 0.95f * density;
         for (int k = EXTRUDE_LAYERS; k >= 1; k--) {
-            drawDepth(c, cx + step * k * 0.80f, cy + scrollDy + breathe + step * k * 1.12f,
+            drawDepth(c, cx + step * k * 0.80f, stageCy + step * k * 1.12f,
                     inAlpha * (0.42f - 0.065f * k), inScale);
         }
-        float peakGlow = drawCurrent(c, cx, cy + scrollDy + breathe, t, inAlpha, inScale);
+        float peakGlow = drawCurrent(c, cx, stageCy, t, inAlpha, inScale);
         c.restore();
 
         // ── 底部细声波：补足歌词与播控之间的空白，随播放位置轻微起伏 ──
@@ -1082,17 +1086,23 @@ public class FoliaStageView extends View implements SensorEventListener {
         }
     }
 
-    /** 画当前句，返回这一帧里最大的余光强度（用来决定暂停后还要不要继续刷新） */
+    /**
+     * 画当前句：12.26.6 动态逐字高亮。
+     *  - 每个字按自己的起止时间做从左到右的扫光填充（clip 当前字宽度 * 进度）；
+     *  - 到字瞬间该字轻跳一下（放大 1.13 + 上浮 2.4dp，75ms 内回落）并亮起主色光晕；
+     *  - 一颗发光灯珠沿着字心平滑滑到下一个字（按下一个字的起唱时间插值），
+     *    能在视觉上明确看到高亮「从这一个字跳到下一个字」；
+     *  - 句底一条细光束跟着整句演唱进度推进，末端带亮点。
+     */
     private float drawCurrent(Canvas c, float cx, float cy, long t, float alpha,
                               float inScale) {
         Lyr L = cur;
         int n = L.s.length();
         float size = L.size;
         float rowH = L.rowH;
-        float y0 = cy - (L.rows - 1) * rowH / 2f + size * 0.34f;   // 第一行的基线
+        float y0 = cy - (L.rows - 1) * rowH / 2f + size * 0.34f;
 
-        boolean scaled = Math.abs(inScale - 1f) > 0.0005f;
-        if (scaled) {
+        if (Math.abs(inScale - 1f) > 0.0005f) {
             c.save();
             c.translate(cx, cy);
             c.scale(inScale, inScale);
@@ -1102,53 +1112,178 @@ public class FoliaStageView extends View implements SensorEventListener {
         text.setShader(null);
         text.setFakeBoldText(true);
         text.setTextSize(size);
-
-        int accentBright = mix(accent, 0xFFFFFFFF, 0.58f);
         String[] glyph = L.glyph;
         boolean[] space = L.space;
+        int accentBright = mix(accent, 0xFFFFFFFF, 0.52f);
+        int accentSoft = mix(accent, 0xFFF7EFEA, 0.38f);
+        float fadeA = clamp(alpha, 0f, 1f);
         float peak = 0f;
-        float glowDstSize = size * 1.20f;
-        int srcW = charGlowBmp.getWidth(), srcH = charGlowBmp.getHeight();
-        tmpSrc.set(0, 0, srcW, srcH);
 
+        // 1) 所有字先画一层未唱底色（白 46%），保证未唱字也清晰可读
+        text.setColor(0xFFFFFFFF);
+        text.setAlpha((int) (255 * 0.44f * fadeA));
+        for (int k = 0; k < n; k++) {
+            if (space[k]) continue;
+            c.drawText(glyph[k], cx + L.chX[k], y0 + L.rowOf[k] * rowH, text);
+        }
+
+        // 2) 发光灯珠：在当前字与下一个字之间按起唱时间平滑滑行
+        int first = -1, last = -1;
+        for (int k = 0; k < n; k++) {
+            if (space[k]) continue;
+            if (first < 0) first = k;
+            last = k;
+        }
+        if (first >= 0) {
+            int active = -1, next = -1;
+            for (int k = 0; k < n; k++) {
+                if (space[k]) continue;
+                if (t >= L.cs[k]) active = k;
+            }
+            if (active >= 0) {
+                for (int k = active + 1; k < n; k++) {
+                    if (space[k]) continue;
+                    next = k;
+                    break;
+                }
+                float ox = cx + L.chX[active];
+                float baseActive = y0 + L.rowOf[active] * rowH;
+                float oy = baseActive - size * 0.34f;
+                if (next >= 0) {
+                    long span = Math.max(1L, (long) (L.cs[next] - L.cs[active]));
+                    float g = clamp((t - L.cs[active]) / (float) span, 0f, 1f);
+                    g = g * g * (3f - 2f * g);       // easeInOut：到字时稳稳停住再滑走
+                    float nx = cx + L.chX[next];
+                    float ny = y0 + L.rowOf[next] * rowH - size * 0.34f;
+                    ox += (nx - ox) * g;
+                    oy += (ny - oy) * g;
+                }
+                float env = 1f;
+                float sinceStart = t - L.cs[first];
+                if (sinceStart < 120f) env = clamp(sinceStart / 120f, 0f, 1f);
+                float afterLast = t - L.ce[last];
+                if (afterLast > 0f) env *= clamp(1f - afterLast / 320f, 0f, 1f);
+                if (env > 0.01f) {
+                    // 柔和光团（用预渲染径向图，零分配）
+                    float orbR = size * 1.18f;
+                    tmpSrc.set(0, 0, charGlowBmp.getWidth(), charGlowBmp.getHeight());
+                    tmpRect.set(ox - orbR, oy - orbR, ox + orbR, oy + orbR);
+                    bmpPaint.setAlpha((int) (58 * env * fadeA));
+                    c.drawBitmap(charGlowBmp, tmpSrc, tmpRect, bmpPaint);
+
+                    // 灯珠上沿的一粒小亮点（跟着滑行）
+                    if (dotBmp != null) {
+                        float dr = Math.max(2.0f * density, size * 0.075f);
+                        tmpSrc.set(0, 0, dotBmp.getWidth(), dotBmp.getHeight());
+                        float sx = ox, sy = oy - size * 0.60f;
+                        tmpRect.set(sx - dr, sy - dr, sx + dr, sy + dr);
+                        bmpPaint.setAlpha((int) (185 * env * fadeA));
+                        c.drawBitmap(dotBmp, tmpSrc, tmpRect, bmpPaint);
+                    }
+                }
+                peak = Math.max(peak, env);
+            }
+        }
+        tmpSrc.set(0, 0, charGlowBmp.getWidth(), charGlowBmp.getHeight());
+
+        // 3) 逐字：到字时轻跳 + 主色光晕 + 从左到右扫光（clip 到当前字的填充宽度）
+        float glowDstSize = size * 1.16f;
         for (int k = 0; k < n; k++) {
             if (space[k]) continue;
             float cs = L.cs[k], ce = L.ce[k];
-            // 字到起唱时刻（cs）同一帧启动，70ms 内柔亮到位：够快（不会觉得慢半拍），
-            // 又不是生硬的开关闪烁；全程不做上下弹跳/忽大忽小，字体稳住才高级。
-            float p = t < cs ? 0f : clamp((t - cs) / 70f, 0f, 1f);
-            float lit = 1f - (float) Math.pow(1f - p, 3f);   // easeOutCubic
-
-            float glow = 0f;
-            if (t >= cs) {
-                float age = t - ce;
-                if (age < 0f) glow = 0.74f;                  // 正在唱：柔和主色光
-                else if (age < 420f) glow = 0.74f * (1f - age / 420f);
-            }
-            glow *= lit;
+            if (t < cs) continue;
+            float dur = Math.max(1f, ce - cs);
+            float q = ce <= cs ? 1f : clamp((t - cs) / dur, 0f, 1f);
+            float age = t - cs;
+            float pulse = (float) Math.exp(-age / 78f);        // 到字瞬态：约 160ms 内消失
+            float after = t - ce;
+            float glow;
+            if (after <= 0f) glow = 0.72f + 0.28f * pulse;
+            else if (after < 420f) glow = 0.72f * (1f - after / 420f);
+            else glow = 0f;
             if (glow > peak) peak = glow;
 
             float x = cx + L.chX[k];
-            float y = y0 + L.rowOf[k] * rowH;
+            float baseY = y0 + L.rowOf[k] * rowH;
+            float pivotY = baseY - size * 0.34f;
 
-            // 字底光晕：预渲染径向贴图，随柔亮进度与余韵衰减
+            // 字底柔光
             if (glow > 0.015f) {
-                float gr = glowDstSize * 0.5f;
-                float gy = y - size * 0.36f;
-                tmpRect.set(x - gr, gy - gr, x + gr, gy + gr);
-                bmpPaint.setAlpha((int) (104 * glow * clamp(alpha, 0f, 1f)));
+                float gr = glowDstSize * (0.50f + 0.08f * pulse);
+                tmpRect.set(x - gr, pivotY - gr, x + gr, pivotY + gr);
+                bmpPaint.setAlpha((int) (122 * glow * fadeA));
                 c.drawBitmap(charGlowBmp, tmpSrc, tmpRect, bmpPaint);
             }
 
-            // 未唱 52% 白，到点 70ms 内过渡到主色高亮；唱完光晕退去回到纯白
-            int col = mix(0xFFFFFFFF, accentBright, glow * 0.86f);
-            float a = (0.52f + 0.48f * lit) * alpha;
-            text.setColor(col);
-            text.setAlpha((int) (255 * clamp(a, 0f, 1f)));
-            c.drawText(glyph[k], x, y, text);
+            // 跳字：绕字心轻放大 + 轻微上浮，75ms 回落，干净利落
+            float sc = 1f + 0.13f * pulse;
+            float rise = 2.4f * density * pulse;
+            c.save();
+            c.translate(x, pivotY);
+            c.scale(sc, sc);
+            c.translate(-x, -pivotY - rise);
+
+            // 已唱部分：渐变主色（用纯主色亮部，文字更锐利）
+            text.setShader(null);
+            text.setColor(accentBright);
+            text.setAlpha((int) (255 * fadeA));
+            float w = k < L.chW.length ? L.chW[k] : size * 0.9f;
+            if (q > 0.001f) {
+                c.save();
+                c.clipRect(x - w * 0.5f - 1f, baseY - size * 1.08f,
+                        x - w * 0.5f + w * q + 1f, baseY + size * 0.38f);
+                c.drawText(glyph[k], x, baseY, text);
+                c.restore();
+            }
+            // 正在唱的最后一个字：未扫到的右半截保持一个暖白过渡，避免硬边
+            if (q < 0.999f) {
+                text.setColor(accentSoft);
+                text.setAlpha((int) (255 * 0.85f * fadeA));
+                c.save();
+                c.clipRect(x - w * 0.5f + w * q, baseY - size * 1.08f,
+                        x + w * 0.5f + 1f, baseY + size * 0.38f);
+                c.drawText(glyph[k], x, baseY, text);
+                c.restore();
+            }
+            c.restore();
         }
-        if (scaled) c.restore();
         text.setAlpha(255);
+
+        // 4) 句底细光束：整句演唱进度（从第一个字到最后一个字），末端带小亮点
+        if (first >= 0) {
+            float totalStart = L.cs[first];
+            float totalEnd = L.ce[last];
+            if (totalEnd > totalStart) {
+                float prog = clamp((t - totalStart) / (totalEnd - totalStart), 0f, 1f);
+                if (prog > 0.001f) {
+                    float bw = Math.min(L.maxRowW * 0.78f, size * 8.2f);
+                    float bx0 = cx - bw * 0.5f;
+                    float by = y0 + (L.rows - 1) * rowH + size * 0.44f;
+                    float bh = 1.8f * density;
+                    text.setShader(null);
+                    // 轨道
+                    strokePaint.setStyle(Paint.Style.STROKE);
+                    strokePaint.setStrokeCap(Paint.Cap.ROUND);
+                    strokePaint.setStrokeWidth(bh);
+                    strokePaint.setColor(0x22FFFFFF);
+                    c.drawLine(bx0, by, bx0 + bw, by, strokePaint);
+                    // 填充
+                    strokePaint.setColor((accent & 0x00FFFFFF) | 0xCC000000);
+                    c.drawLine(bx0, by, bx0 + bw * prog, by, strokePaint);
+                    // 末端亮点
+                    if (dotBmp != null) {
+                        float dr = 3.4f * density;
+                        float hx = bx0 + bw * prog;
+                        tmpSrc.set(0, 0, dotBmp.getWidth(), dotBmp.getHeight());
+                        tmpRect.set(hx - dr, by - dr, hx + dr, by + dr);
+                        bmpPaint.setAlpha((int) (210 * fadeA));
+                        c.drawBitmap(dotBmp, tmpSrc, tmpRect, bmpPaint);
+                    }
+                    strokePaint.setStrokeCap(Paint.Cap.BUTT);
+                }
+            }
+        }
+        if (Math.abs(inScale - 1f) > 0.0005f) c.restore();
         return peak;
     }
 

@@ -245,11 +245,11 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         final Switch sw = findViewById(R.id.swLyric);
-        sw.setChecked(LyricService.canOverlay(this));
+        sw.setChecked(LyricService.isEnabled(this));
         sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked) {
                 if (LyricService.canOverlay(this)) {
-                    startService(new Intent(this, LyricService.class));
+                    LyricService.enable(this);
                     Toast.makeText(this, "悬浮歌词已开启", Toast.LENGTH_SHORT).show();
                 } else {
                     Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show();
@@ -258,7 +258,7 @@ public class SettingsActivity extends AppCompatActivity {
                                     Uri.parse("package:" + getPackageName())), REQ_OVERLAY);
                 }
             } else {
-                stopService(new Intent(this, LyricService.class));
+                LyricService.disable(this);
                 Toast.makeText(this, "已关闭悬浮歌词", Toast.LENGTH_SHORT).show();
             }
         });
@@ -282,7 +282,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void restartLyric() {
         if (LyricService.canOverlay(this)) {
             stopService(new Intent(this, LyricService.class));
-            startService(new Intent(this, LyricService.class));
+            LyricService.enable(this);
             Toast.makeText(this, "已应用，悬浮歌词马上更新", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, "先打开桌面悬浮歌词", Toast.LENGTH_SHORT).show();
