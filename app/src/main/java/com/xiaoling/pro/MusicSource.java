@@ -56,7 +56,7 @@ public final class MusicSource {
             }
         }
         List<String[]> raw = QQ.equals(source) ? qq(kw) : netease(kw);
-        return matchKuwo(raw);
+        return matchKuwo(raw, kw);
     }
 
     // ==================== 网易云 ====================
@@ -124,27 +124,53 @@ public final class MusicSource {
         return out;
     }
 
-    /** 把 [_, 歌名, 歌手] 逐首回酷我匹配 rid，最多 14 首，四路并发 */
-    private static List<String[]> matchKuwo(List<String[]> raw) {
+    /**
+     * 把 [_, 歌名, 歌手] 逐首回酷我匹配 rid。
+     * 先一轮「歌名 + 歌手」并发，没命中的再补一轮纯歌名；都失败就整列表回退酷我，
+     * 保证切了源也一定有歌、点了就能出声。
+     */
+    private static List<String[]> matchKuwo(List<String[]> raw, String kw) {
         List<String[]> out = new ArrayList<>();
         if (raw.isEmpty()) return out;
-        int n = Math.min(raw.size(), 14);
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        List<Future<String[]>> futures = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
+        String[] hit = new String[raw.size()];
+        round(raw, hit, true, 7);
+        List<Integer> miss = new ArrayList<>();
+        for (int i = 0; i < raw.size(); i++) if (hit[i] == null) miss.add(i);
+        if (!miss.isEmpty()) round(raw, hit, false, 4);
+        for (int i = 0; i < raw.size(); i++) {
+            if (hit[i] == null) continue;
+            String[] s = raw.get(i);
+            out.add(new String[]{hit[i], s[1], s[2]});
+        }
+        if (out.isEmpty()) {
+            try {
+                return MusicApi.search(kw);
+            } catch (Throwable t) {
+                return out;
+            }
+        }
+        return out;
+    }
+
+    /** 一轮并发匹配；withArtist=true 用「歌名 歌手」，false 只用品歌名 */
+    private static void round(final List<String[]> raw, final String[] hit,
+                              final boolean withArtist, int secs) {
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        List<Future<int[]>> fs = new ArrayList<>();
+        for (int i = 0; i < raw.size(); i++) {
+            final int idx = i;
+            if (hit[i] != null) continue;
             final String[] s = raw.get(i);
-            futures.add(pool.submit(new Callable<String[]>() {
+            fs.add(pool.submit(new Callable<int[]>() {
                 @Override
-                public String[] call() {
+                public int[] call() {
                     try {
-                        List<String[]> hit = MusicApi.search(s[1] + " " + s[2]);
-                        if (hit == null || hit.isEmpty()) {
-                            // 带歌手搜不到就退回纯歌名，命中率高很多
-                            hit = MusicApi.search(s[1]);
-                        }
-                        if (hit != null && !hit.isEmpty()) {
-                            String[] f = hit.get(0);
-                            return new String[]{f[0], s[1], s[2]};
+                        String q = withArtist && !s[2].isEmpty() ? s[1] + " " + s[2] : s[1];
+                        List<String[]> r = MusicApi.search(q);
+                        if (r != null && !r.isEmpty() && r.get(0)[0] != null
+                                && !r.get(0)[0].isEmpty()) {
+                            hit[idx] = r.get(0)[0];
+                            return new int[]{idx};
                         }
                     } catch (Throwable ignore) {
                     }
@@ -154,17 +180,15 @@ public final class MusicSource {
         }
         pool.shutdown();
         try {
-            pool.awaitTermination(12, TimeUnit.SECONDS);
+            pool.awaitTermination(secs, TimeUnit.SECONDS);
         } catch (Throwable ignore) {
         }
-        for (Future<String[]> f : futures) {
+        for (Future<int[]> f : fs) {
             try {
-                String[] r = f.get(2, TimeUnit.SECONDS);
-                if (r != null && r[0] != null && !r[0].isEmpty()) out.add(r);
+                f.get(200, TimeUnit.MILLISECONDS);
             } catch (Throwable ignore) {
             }
         }
-        return out;
     }
 
     private static String get(String u, String referer) throws Exception {

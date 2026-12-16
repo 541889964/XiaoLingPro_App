@@ -92,27 +92,30 @@ public class AvatarActivity extends Activity {
         back.setOnClickListener(v -> finish());
         head.addView(back, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
 
-        TextView title = Icons.label(this, "头像大全", 24f, TEXT);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Icons.label(this, "头像大全", 21f, TEXT);
         Icons.bold(title);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = Icons.dp(this, 6);
-        head.addView(title, tlp);
-        root.addView(head);
-
-        TextView sub = Icons.label(this, "多种分类优质头像", 12f, SUB);
+        title.setIncludeFontPadding(false);
+        titles.addView(title);
+        TextView sub = Icons.label(this, "多种分类优质头像", 11.5f, SUB);
+        sub.setIncludeFontPadding(false);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.leftMargin = Icons.dp(this, 58);
-        slp.topMargin = Icons.dp(this, 2);
-        root.addView(sub, slp);
+        slp.topMargin = Icons.dp(this, 4);
+        titles.addView(sub, slp);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Icons.dp(this, 8);
+        head.addView(titles, tlp);
+        root.addView(head);
 
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setClipToPadding(false);
         tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(Icons.dp(this, 10), Icons.dp(this, 6), Icons.dp(this, 10), 0);
+        tabRow.setPadding(Icons.dp(this, 16), Icons.dp(this, 10), Icons.dp(this, 8), Icons.dp(this, 4));
         hs.addView(tabRow);
         root.addView(hs);
 
@@ -194,24 +197,25 @@ public class AvatarActivity extends Activity {
             final String id = c[0];
             boolean on = id.equals(cid);
             LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(Icons.dp(this, 10), Icons.dp(this, 8), Icons.dp(this, 10), Icons.dp(this, 6));
+            cell.setOrientation(LinearLayout.HORIZONTAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(Icons.dp(this, 14), Icons.dp(this, 7),
+                    Icons.dp(this, 14), Icons.dp(this, 7));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setCornerRadius(Icons.dp(this, 16));
+            cbg.setColor(on ? GREEN : 0x14FFFFFF);
+            if (!on) cbg.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x1AFFFFFF);
+            cell.setBackground(cbg);
 
-            TextView tv = Icons.label(this, c[1], 15f, on ? GREEN : SUB);
+            TextView tv = Icons.label(this, c[1], 13f, on ? 0xFFFFFFFF : 0xCCEDF2F7);
             if (on) Icons.bold(tv);
+            tv.setIncludeFontPadding(false);
             cell.addView(tv);
 
-            View line = new View(this);
-            GradientDrawable lg = new GradientDrawable();
-            lg.setColor(GREEN);
-            lg.setCornerRadius(Icons.dp(this, 2));
-            line.setBackground(lg);
-            line.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    Icons.dp(this, 18), Icons.dp(this, 3));
-            lp.topMargin = Icons.dp(this, 5);
-            cell.addView(line, lp);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = Icons.dp(this, 8);
+            cell.setLayoutParams(lp);
 
             Icons.press(cell);
             cell.setOnClickListener(v -> {

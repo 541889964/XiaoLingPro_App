@@ -35,6 +35,7 @@
         android:theme="@style/Theme.XiaoLing"
         android:usesCleartextTraffic="true">
 
+        <activity android:name=".DownloadsActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

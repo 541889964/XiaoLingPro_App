@@ -1681,23 +1681,14 @@ public class MainActivity extends AppCompatActivity {
     /** 底栏两套皮肤：软件/工具 是原版那种浅色页面 → 白底 + 实心绿胶囊；其余是暗色玻璃页面 → 暖黑玻璃 + 半透明绿胶囊 */
     private void applyNavSkin(int t) {
         if (navBar == null) return;
-        boolean lightNav = t == TAB_APPS || t == TAB_TOOLS;
-        navBar.setLight(lightNav);
-        GradientDrawable nav;
-        if (lightNav) {
-            nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xFFFFFFFF, 0xFFFFFFFF});
-            nav.setCornerRadius(Icons.dp(this, 28));
-            nav.setStroke(Math.max(1, Icons.dp(this, 1f)), 0xFFE4E4E4);
-            navBar.setElevation(Icons.dp(this, 6));
-        } else {
-            nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xF2352D27, 0xF2181512});
-            nav.setCornerRadius(Icons.dp(this, 28));
-            nav.setStroke(Math.max(1, Icons.dp(this, 0.9f)), 0x38FFFFFF);
-            navBar.setElevation(Icons.dp(this, 10));
-        }
+        // 全部 tab 统一用 App 自己的暗色玻璃底栏，不再为软件/工具页切白底（会跟页面脱节）
+        navBar.setLight(false);
+        GradientDrawable nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF2352D27, 0xF2181512});
+        nav.setCornerRadius(Icons.dp(this, 28));
+        nav.setStroke(Math.max(1, Icons.dp(this, 0.9f)), 0x38FFFFFF);
         navBar.setBackground(nav);
+        navBar.setElevation(Icons.dp(this, 10));
     }
 
     private void initNav() {
@@ -1793,12 +1784,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void setTab(int t) {
         tab = t;
-        boolean lightNav = t == TAB_APPS || t == TAB_TOOLS;
         applyNavSkin(t);
         for (int i = 0; i < TAB_COUNT; i++) {
             if (navIcons[i] == null) continue;
             boolean on = i == t;
-            int offColor = lightNav ? 0xFF8E8E8E : 0xB3FFFFFF;
+            int offColor = 0xB3FFFFFF;
             Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFFFFFFFF : offColor);
             navLabels[i].setTextColor(on ? 0xFFFFFFFF : offColor);
         }
@@ -2929,7 +2919,7 @@ public class MainActivity extends AppCompatActivity {
                 Icons.dp(this, 6), Icons.dp(this, 4));
         int running = DownloadCenter.runningCount();
         dlCard.addView(miniRow("下载任务", running > 0 ? running + " 个进行中" : "查看全部记录",
-                "download", v -> showDownloads()));
+                "download", v -> startActivity(new Intent(this, DownloadsActivity.class))));
         meList.addView(dlCard, blockLp(8));
 
         meList.addView(sectionTitle("这一周", "spark"));

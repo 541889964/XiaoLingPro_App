@@ -46,8 +46,10 @@ public final class Lanzou {
     private static final Pattern P_FID = Pattern.compile("'fid'\\s*:\\s*'?(\\d+)'?");
     private static final Pattern P_UID = Pattern.compile("'uid'\\s*:\\s*'([^']*)'");
     private static final Pattern P_PUID = Pattern.compile("'puid'\\s*:\\s*'([^']*)'");
-    private static final Pattern P_T = Pattern.compile("var\\s+iay4o5\\s*=\\s*'([^']*)'");
-    private static final Pattern P_K = Pattern.compile("var\\s+_gwgpy\\s*=\\s*'([^']*)'");
+    // 蓝奏每张分享页的变量名都是随机生成的（var ib09tx / var _gylvq），写死名字必然抓不到，
+    // 抓不到 t/k 服务端就回 {"zt":4,"info":"请刷新，重试"}，列表永远空 —— 只能按值的形态认。
+    private static final Pattern P_T = Pattern.compile("var\\s+[A-Za-z0-9_]{4,14}\\s*=\\s*'(\\d{9,11})'");
+    private static final Pattern P_K = Pattern.compile("var\\s+_[A-Za-z0-9_]{4,14}\\s*=\\s*'([0-9a-fA-F]{16,64})'");
     private static final Pattern P_PGS = Pattern.compile("pgs\\s*=\\s*(\\d+)");
     private static final Pattern P_TITLE = Pattern.compile("<div class=\"user-title\">([^<]*)<");
 
@@ -110,11 +112,20 @@ public final class Lanzou {
                 .build();
         String json = exec(req);
         List<Item> out = new ArrayList<>();
+        JSONObject o;
         try {
-            JSONObject o = new JSONObject(json);
-            if (o.optInt("zt", 0) != 1) return out;
-            JSONArray arr = o.optJSONArray("text");
-            if (arr == null) return out;
+            o = new JSONObject(json);
+        } catch (Exception e) {
+            throw new IOException("列表接口回了不是 JSON 的东西");
+        }
+        int zt = o.optInt("zt", 0);
+        if (zt != 1) {
+            // 不假装「文件夹是空的」：把服务端给的原因原样抛出去
+            String info = o.optString("info");
+            throw new IOException(info.isEmpty() ? ("文件列表接口返回 zt=" + zt) : info);
+        }
+        JSONArray arr = o.optJSONArray("text");
+        if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject f = arr.optJSONObject(i);
                 if (f == null) continue;
@@ -128,7 +139,6 @@ public final class Lanzou {
                 it.folder = f.optInt("t", 0) == 1;
                 if (!it.id.isEmpty()) out.add(it);
             }
-        } catch (Exception ignored) {
         }
         return out;
     }

@@ -23,9 +23,13 @@ public final class DailyRecommend {
     private static final String SP = "daily_rec";
     private static final String K_DATE = "date";
     private static final String K_LIST = "list";
+    private static final String K_SALT = "salt";
     private static final int TARGET = 30;
 
-    /** 热词池：按天轮换取 4 组，保证每天推荐不一样 */
+    /** 原版酷我榜单（EnumC0412 f835 / kbangserver.kuwo.cn）：热歌榜 / 新歌榜 / 百度新歌 / 百度热歌 */
+    private static final int[] BANGS = {16, 17, 20, 21};
+
+    /** 热词池：榜单拉不到时兜底，按天轮换 */
     private static final String[] POOL = {
             "热歌榜", "华语流行", "轻音乐", "国风", "经典老歌",
             "民谣", "日语", "纯音乐", "粤语", "治愈系", "摇滚", "R&B"
@@ -55,8 +59,9 @@ public final class DailyRecommend {
 
     /** 清掉今天的缓存，「换一批」用 */
     public static void clearToday(Context c) {
-        c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
-                .remove(K_DATE).remove(K_LIST).apply();
+        android.content.SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        sp.edit().remove(K_DATE).remove(K_LIST)
+                .putInt(K_SALT, sp.getInt(K_SALT, 0) + 1).apply();
     }
 
     /** 异步确保当天列表已生成，回调在主线程 */
@@ -128,9 +133,16 @@ public final class DailyRecommend {
             }
         }
 
-        // 3) 热词池按天轮换，凑够 30 首
+        // 3) 酷我官方榜单：接口每天给的就是当天的真实榜单，推荐 30 首随它变
         int day = Integer.parseInt(today());
-        Random rnd = new Random(day);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        int salt = sp.getInt(K_SALT, 0);
+        Random rnd = new Random(day * 131L + salt * 17L);
+        if (out.size() < TARGET) {
+            for (String[] b : fromBang(day, salt, seen, TARGET - out.size())) out.add(b);
+        }
+
+        // 3b) 榜单也拉不到：退回热词池搜索
         List<String> pool = new ArrayList<>();
         for (String p : POOL) pool.add(p);
         java.util.Collections.shuffle(pool, rnd);
@@ -151,6 +163,41 @@ public final class DailyRecommend {
             for (String[] s : LocalMusic.scan(ctx)) {
                 if (seen.add(s[0])) out.add(s);
                 if (out.size() >= TARGET) break;
+            }
+        }
+        return out;
+    }
+
+    /** 从酷我榜单取歌：一条就是 rid/名/歌手，跟搜索出来的结构一致，直接能播 */
+    private static List<String[]> fromBang(int day, int salt, java.util.Set<String> seen, int need) {
+        List<String[]> out = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>();
+        for (int b : BANGS) ids.add(b);
+        Random r = new Random(day * 977L + salt * 53L);
+        java.util.Collections.shuffle(ids, r);
+        int per = Math.max(6, need / Math.max(1, ids.size()) + 1);
+        for (int id : ids) {
+            if (out.size() >= need) break;
+            try {
+                String u = "http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=100"
+                        + "&type=bang&data=content&id=" + id + "&pcmp4=1&isbang=1";
+                org.json.JSONObject j = new org.json.JSONObject(Src.getSync(u));
+                org.json.JSONArray arr = j.optJSONArray("musiclist");
+                if (arr == null || arr.length() == 0) continue;
+                int start = arr.length() > per ? r.nextInt(arr.length() - per) : 0;
+                int got = 0;
+                for (int i = start; i < arr.length() && got < per && out.size() < need; i++) {
+                    org.json.JSONObject m = arr.optJSONObject(i);
+                    if (m == null) continue;
+                    String rid = m.optString("id");
+                    String nm = m.optString("name");
+                    String ar = m.optString("artist");
+                    if (rid.isEmpty() || nm.isEmpty()) continue;
+                    if (!seen.add(rid)) continue;
+                    out.add(new String[]{rid, nm, ar.isEmpty() ? "未知歌手" : ar});
+                    got++;
+                }
+            } catch (Exception ignored) {
             }
         }
         return out;

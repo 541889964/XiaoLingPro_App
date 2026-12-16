@@ -35,11 +35,8 @@ import java.net.URL;
  */
 public class BuyerActivity extends Activity {
 
-    private static final String[] SOURCES = {
-            "https://t.alcy.cc/moe",
-            "https://t.alcy.cc/pc",
-            "https://www.loliapi.com/acg/",
-    };
+    /** 原版 EnumC0412.f844：suyanw 的买家秀接口，回 {"code":"200","imgurl":"..."} */
+    private static final String API = "https://api.suyanw.cn/api/tbmjx.php?return=json";
 
     private static final int BG = 0xFFF3F4F6;
     private static final int TEXT = 0xFF111111;
@@ -162,30 +159,51 @@ public class BuyerActivity extends Activity {
         final int n = seq++;
         tip.setText("正在取一张图…");
         tip.setVisibility(View.VISIBLE);
-        String api = SOURCES[n % SOURCES.length] + "?t=" + System.currentTimeMillis() + "&n=" + n;
-        current = api;
-        Glide.with(this)
-                .load(api)
-                .apply(new RequestOptions().transform(new CenterCrop(),
-                        new RoundedCorners(Icons.dp(this, 10))))
-                .into(new com.bumptech.glide.request.target.CustomTarget<android.graphics.drawable.Drawable>() {
-                    @Override
-                    public void onResourceReady(@androidx.annotation.NonNull android.graphics.drawable.Drawable d,
-                                                com.bumptech.glide.request.transition.Transition<? super android.graphics.drawable.Drawable> o) {
-                        img.setImageDrawable(d);
-                        tip.setVisibility(View.GONE);
-                    }
+        new Thread(() -> {
+            String pic = null;
+            String why = null;
+            try {
+                String json = Src.getSync(API + "&_=" + System.currentTimeMillis() + "&n=" + n);
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                pic = o.optString("imgurl");
+                if (pic == null || pic.isEmpty()) why = o.optString("msg", "接口没给图片地址");
+            } catch (Exception e) {
+                why = e.getMessage();
+            }
+            final String u = pic;
+            final String err = why;
+            Src.UI.post(() -> {
+                if (isFinishing()) return;
+                if (u == null || u.isEmpty()) {
+                    tip.setText("这张没拉下来：" + err + "\n点「换一张」重试");
+                    tip.setVisibility(View.VISIBLE);
+                    return;
+                }
+                current = u;
+                Glide.with(this)
+                        .load(u)
+                        .apply(new RequestOptions().transform(new CenterCrop(),
+                                new RoundedCorners(Icons.dp(this, 10))))
+                        .into(new com.bumptech.glide.request.target.CustomTarget<android.graphics.drawable.Drawable>() {
+                            @Override
+                            public void onResourceReady(@androidx.annotation.NonNull android.graphics.drawable.Drawable d,
+                                                        com.bumptech.glide.request.transition.Transition<? super android.graphics.drawable.Drawable> o) {
+                                img.setImageDrawable(d);
+                                tip.setVisibility(View.GONE);
+                            }
 
-                    @Override
-                    public void onLoadCleared(android.graphics.drawable.Drawable d) {
-                    }
+                            @Override
+                            public void onLoadCleared(android.graphics.drawable.Drawable d) {
+                            }
 
-                    @Override
-                    public void onLoadFailed(android.graphics.drawable.Drawable d) {
-                        tip.setText("这张没拉下来，点「换一张」");
-                        tip.setVisibility(View.VISIBLE);
-                    }
-                });
+                            @Override
+                            public void onLoadFailed(android.graphics.drawable.Drawable d) {
+                                tip.setText("图加载失败，点「换一张」");
+                                tip.setVisibility(View.VISIBLE);
+                            }
+                        });
+            });
+        }).start();
     }
 
     private void saveImage() {

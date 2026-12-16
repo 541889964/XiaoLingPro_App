@@ -50,11 +50,12 @@ public final class StorePanel {
     static final String BASE = "http://app.dfxkk.com";
 
     private static final int GREEN = 0xFF4CAF50;
-    private static final int BG = 0xFFF3F4F6;
-    private static final int SURFACE = 0xFFFFFFFF;
-    private static final int TEXT1 = 0xFF1A1A1A;
-    private static final int TEXT2 = 0xFF616161;
-    private static final int TEXT3 = 0xFF9E9E9E;
+    /** 页面本身透明，露主页的暖黑底；卡片是半透明玻璃，不再用原版的浅灰白 */
+    private static final int BG = 0x00000000;
+    private static final int SURFACE = 0x1FFFFFFF;
+    private static final int TEXT1 = 0xFFF2F5F8;
+    private static final int TEXT2 = 0xB3E7ECF2;
+    private static final int TEXT3 = 0x80FFFFFF;
     private static final int RED = 0xFFF44336;
 
     private static JSONArray cacheSort;
@@ -107,7 +108,7 @@ public final class StorePanel {
 
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(act);
         hs.setHorizontalScrollBarEnabled(false);
-        hs.setBackgroundColor(SURFACE);
+        hs.setBackgroundColor(0x00000000);
         chipRow = new LinearLayout(act);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -150,7 +151,7 @@ public final class StorePanel {
     private View head() {
         LinearLayout head = new LinearLayout(act);
         head.setOrientation(LinearLayout.VERTICAL);
-        head.setBackgroundColor(SURFACE);
+        head.setBackgroundColor(0x00000000);
         head.setPadding(dp(20), dp(14), dp(16), dp(10));
 
         LinearLayout r1 = new LinearLayout(act);
@@ -168,7 +169,7 @@ public final class StorePanel {
         rank.setGravity(Gravity.CENTER);
         rank.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable rbg = new GradientDrawable();
-        rbg.setColor(0xFFF1F8E9);
+        rbg.setColor(0x1F4CAF50);
         rbg.setCornerRadius(dp(10));
         rank.setBackground(rbg);
         rank.setPadding(dp(9), dp(4), dp(9), dp(4));
@@ -178,7 +179,7 @@ public final class StorePanel {
         TextView rankTv = new TextView(act);
         rankTv.setText("游戏榜");
         rankTv.setTextSize(9f);
-        rankTv.setTextColor(0xFF558B2F);
+        rankTv.setTextColor(0xFF9BE3A2);
         rank.addView(rankTv);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -191,12 +192,12 @@ public final class StorePanel {
         LinearLayout search = new LinearLayout(act);
         search.setGravity(Gravity.CENTER);
         GradientDrawable sbg = new GradientDrawable();
-        sbg.setColor(BG);
+        sbg.setColor(0x1FFFFFFF);
         sbg.setCornerRadius(dp(18));
         search.setBackground(sbg);
         ImageView si = new ImageView(act);
         si.setImageResource(R.drawable.ic_twotone_search_24);
-        si.setImageTintList(ColorStateList.valueOf(0xFF616161));
+        si.setImageTintList(ColorStateList.valueOf(0xCCFFFFFF));
         search.addView(si, new LinearLayout.LayoutParams(dp(18), dp(18)));
         search.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
         search.setOnClickListener(v -> askKeyword());
@@ -451,9 +452,10 @@ public final class StorePanel {
         card.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(SURFACE);
-        bg.setCornerRadius(dp(4));
-        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x14000000), bg, null));
-        card.setElevation(dp(0.5f));
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(Math.max(1, dp(0.8f)), 0x1AFFFFFF);
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1AFFFFFF), bg, null));
+        card.setElevation(0f);
         RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         int m = dp(5);
@@ -463,8 +465,8 @@ public final class StorePanel {
         ImageView ic = new ImageView(act);
         ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
         GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(0xFFF3F4F6);
-        ibg.setCornerRadius(dp(4));
+        ibg.setColor(0x1FFFFFFF);
+        ibg.setCornerRadius(dp(10));
         ic.setBackground(ibg);
         ic.setClipToOutline(true);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(48), dp(48));
@@ -482,7 +484,7 @@ public final class StorePanel {
 
         TextView name = new TextView(act);
         name.setTextSize(14f);
-        name.setTextColor(0xFF000000);
+        name.setTextColor(TEXT1);
         name.setMaxLines(1);
         name.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(name);
@@ -615,7 +617,7 @@ public final class StorePanel {
         ImageView ic = new ImageView(act);
         ic.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(0xFFEDEDED);
+        ibg.setColor(0x22FFFFFF);
         ibg.setCornerRadius(dp(12));
         ic.setBackground(ibg);
         ic.setClipToOutline(true);
@@ -753,7 +755,7 @@ public final class StorePanel {
 
         ScrollView outer = new ScrollView(act);
         GradientDrawable dbg = new GradientDrawable();
-        dbg.setColor(SURFACE);
+        dbg.setColor(0xF21C1916);
         dbg.setCornerRadius(dp(16));
         outer.setBackground(dbg);
         outer.addView(box);
@@ -776,7 +778,7 @@ public final class StorePanel {
         et.setSingleLine(true);
         et.setText(keyword);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(BG);
+        bg.setColor(0x1FFFFFFF);
         bg.setCornerRadius(dp(12));
         et.setBackground(bg);
         et.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -787,7 +789,7 @@ public final class StorePanel {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(18), dp(20), dp(14));
         GradientDrawable dbg = new GradientDrawable();
-        dbg.setColor(SURFACE);
+        dbg.setColor(0xF21C1916);
         dbg.setCornerRadius(dp(16));
         box.setBackground(dbg);
         box.addView(et);

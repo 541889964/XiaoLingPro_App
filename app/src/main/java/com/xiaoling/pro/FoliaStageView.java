@@ -220,7 +220,10 @@ public class FoliaStageView extends View implements SensorEventListener {
             if (l.length > 2 && l[2] != null && !l[2].isEmpty()) {
                 wordTimes[i] = LyricTiming.decodeWords(l[2], l[1].length());
             }
-            lineEnd[i] = LyricTiming.vocalEnd(start, next, l[1], pace);
+            long end = LyricTiming.vocalEnd(start, next, l[1], pace);
+            // 长句按语速估出来的收尾可能越过下一句，硬压到下一句前 300ms，保证高亮不拖
+            if (next - start > 900) end = Math.min(end, next - 300);
+            lineEnd[i] = Math.max(start + 500, end);
         }
     }
 
@@ -449,7 +452,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         float cx = w / 2f;
         float coverCy = h * 0.255f;
-        float coverS = Math.min(Math.min(w * 0.50f, h * 0.28f), Icons.dp(getContext(), 220));
+        float coverS = Math.min(Math.min(w * 0.58f, h * 0.30f), Icons.dp(getContext(), 244));
         float yaw = tiltYaw * 10f + dragYaw;
         float pitch = tiltPitch * 6f + dragPitch;
 
@@ -463,13 +466,13 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         // ---------- 歌词走马灯 ----------
         float base = Math.min(Math.min(w * 0.070f, h * 0.050f), Icons.dp(getContext(), 30)) * scaleMul;
-        float gap = base * 2.05f;
-        float cy = h * 0.665f;
+        float gap = base * 1.86f;
+        float cy = h * 0.695f;
         float maxW = w * 0.86f;
         ensureFit(base, maxW);
 
-        int from = (int) Math.floor(scrollF - 2.4f);
-        int to = (int) Math.ceil(scrollF + 2.4f);
+        int from = (int) Math.floor(scrollF - 3.1f);
+        int to = (int) Math.ceil(scrollF + 3.1f);
         from = Math.max(0, from);
         to = Math.min(lines.size() - 1, to);
 
@@ -531,75 +534,41 @@ public class FoliaStageView extends View implements SensorEventListener {
     // ---------- 封面：光环 + 浮动的唱片卡 ----------
     private void drawDissc(Canvas c, float cx, float cy, float s, float yaw, float pitch, long sys, long t) {
         float kick = Math.max(0f, 1f - (sys - kickAt) / 420f);
-        float bump = kick * kick;                                // 换句时轻轻放大一下
-        float breathe = 1f + 0.010f * (float) Math.sin(animClock * 0.0013);
-        float floatY = (float) Math.sin(animClock * 0.0011) * Icons.dp(getContext(), 4);
-        float scale = breathe + bump * 0.05f;
+        float bump = kick * kick;
+        float breathe = 1f + 0.008f * (float) Math.sin(animClock * 0.0013);
+        float floatY = (float) Math.sin(animClock * 0.0011) * Icons.dp(getContext(), 3);
+        float scale = breathe + bump * 0.035f;
         float cyc = cy + floatY;
         float half = s * scale * 0.5f;
-        float rad = half * 1.62f;                                // 光环半径
+        float cr = Math.min(half * 0.20f, Icons.dp(getContext(), 18));   // 克制的圆角，别把方图裁成圆的
+
+        // 背面柔光：跟着封面色呼吸的一团，比转圈的光环安静
+        float pulse = 0.85f + 0.15f * (float) Math.sin(animClock * 0.0016);
+        fill.setShader(new RadialGradient(cx, cyc, half * (1.55f + 0.06f * pulse),
+                new int[]{(accent & 0x00FFFFFF) | 0x3A000000,
+                        (accent & 0x00FFFFFF) | 0x14000000, 0x00000000},
+                new float[]{0.30f, 0.66f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cyc, half * 1.66f, fill);
+        fill.setShader(null);
 
         // 底部落影
-        fill.setShader(new RadialGradient(cx, cyc + half * 1.05f, half * 1.05f,
-                new int[]{0x66000000, 0x22000000, 0x00000000},
+        fill.setShader(new RadialGradient(cx, cyc + half * 1.02f, half * 1.02f,
+                new int[]{0x59000000, 0x1A000000, 0x00000000},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         int sv = c.save();
-        c.translate(0, cyc + half * 0.55f);
-        c.scale(1f, 0.34f);
-        c.drawCircle(cx, 0, half * 1.15f, fill);
+        c.translate(0, cyc + half * 0.52f);
+        c.scale(1f, 0.32f);
+        c.drawCircle(cx, 0, half * 1.10f, fill);
         c.restoreToCount(sv);
         fill.setShader(null);
 
-        // 光环（随进度转 + 当前进度点）
-        if (ringSweep == null || ringAccent != accent) {
-            ringAccent = accent;
-            int a = accent & 0x00FFFFFF;
-            ringSweep = new SweepGradient(0, 0, new int[]{
-                    (a | 0x00000000), (a | 0xCC000000), (mix(a, 0xFFFFFFFF, 0.45f) | 0xF0000000),
-                    (a | 0x99000000), (a | 0x00000000)},
-                    new float[]{0f, 0.35f, 0.62f, 0.85f, 1f});
-        }
-        sv = c.save();
-        c.translate(cx, cyc);
-        c.rotate(spin);
-        stroke.setShader(ringSweep);
-        stroke.setStrokeWidth(Math.max(Icons.dp(getContext(), 2.2f), s * 0.016f));
-        stroke.setColor(0xFFFFFFFF);
-        c.drawCircle(0, 0, rad, stroke);
-        stroke.setShader(null);
-        c.restoreToCount(sv);
-
-        // 进度点沿光环走（从 12 点顺时针）
-        float prog = 0f;
-        if (durationMs > 0) prog = Math.max(0f, Math.min(1f, t / (float) durationMs));
-        double ang = Math.toRadians(-90f + prog * 360f);
-        float px = cx + (float) Math.cos(ang) * rad;
-        float py = cyc + (float) Math.sin(ang) * rad;
-        fill.setColor(0x33FFFFFF);
-        c.drawCircle(px, py, Icons.dp(getContext(), 6.5f), fill);
-        fill.setColor(mix(accent, 0xFFFFFFFF, 0.55f));
-        c.drawCircle(px, py, Icons.dp(getContext(), 3.2f), fill);
-
-        // 唱片卡（带 3D 倾斜）
-        sv = c.save();
-        cam.save();
-        cam.rotateX(-pitch);
-        cam.rotateY(yaw);
-        cam.getMatrix(mtx);
-        cam.restore();
-        mtx.preTranslate(-cx, -cyc);
-        mtx.postTranslate(cx, cyc);
-        c.concat(mtx);
-
         rect.set(cx - half, cyc - half, cx + half, cyc + half);
-        float cr = half * 0.30f;                                 // 大圆角「唱片封套」
         path.reset();
         path.addRoundRect(rect, cr, cr, Path.Direction.CW);
-        c.save();
+        sv = c.save();
         c.clipPath(path);
 
         if (cover != null && !cover.isRecycled()) {
-            // centerCrop
             int bw = cover.getWidth(), bh = cover.getHeight();
             float sc = Math.max(s * scale / bw, s * scale / bh);
             int cw = (int) Math.min(bw, (s * scale) / sc);
@@ -607,6 +576,8 @@ public class FoliaStageView extends View implements SensorEventListener {
             int sx = (bw - cw) / 2, sy = (bh - ch2) / 2;
             srcRect.set(sx, sy, sx + cw, sy + ch2);
             dstRect.set(rect);
+            bmpPaint.setFilterBitmap(true);
+            bmpPaint.setAntiAlias(true);
             c.drawBitmap(cover, srcRect, dstRect, bmpPaint);
         } else {
             fill.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
@@ -614,27 +585,26 @@ public class FoliaStageView extends View implements SensorEventListener {
             c.drawRect(rect, fill);
             fill.setShader(null);
         }
-        // 顶部高光 + 底部压暗，让封面有点玻璃质感
+        // 很轻的高光，别糊住画面
         fill.setShader(new LinearGradient(rect.left, rect.top, rect.left, rect.bottom,
-                new int[]{0x26FFFFFF, 0x00FFFFFF, 0x00000000, 0x3D000000},
-                new float[]{0f, 0.32f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+                new int[]{0x1AFFFFFF, 0x00FFFFFF, 0x00000000, 0x26000000},
+                new float[]{0f, 0.34f, 0.66f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, fill);
         fill.setShader(null);
         c.restore();
 
-        stroke.setColor(0x33FFFFFF);
-        stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1f)));
+        stroke.setColor(0x2EFFFFFF);
+        stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 0.9f)));
         c.drawRoundRect(rect, cr, cr, stroke);
 
-        // 换句瞬间：一圈从封面扩散出去的光
+        // 换句瞬间：贴着封面走一圈淡淡的光
         if (kick > 0f) {
             float u = 1f - kick;
-            stroke.setColor((accent & 0x00FFFFFF) | (((int) (110 * kick * kick)) << 24));
-            stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1.6f)));
-            float rr = half * (1.12f + u * 0.42f);
-            c.drawRoundRect(cx - rr, cyc - rr, cx + rr, cyc + rr, rr * 0.30f, rr * 0.30f, stroke);
+            stroke.setColor((accent & 0x00FFFFFF) | (((int) (80 * kick * kick)) << 24));
+            stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1.4f)));
+            float rr = half * (1.06f + u * 0.30f);
+            c.drawRoundRect(cx - rr, cyc - rr, cx + rr, cyc + rr, cr + rr * 0.06f, cr + rr * 0.06f, stroke);
         }
-        c.restoreToCount(sv);
     }
 
     // ---------- 每行文本的宽度适配（太长就缩字号，保证单行不裁） ----------
@@ -655,10 +625,10 @@ public class FoliaStageView extends View implements SensorEventListener {
                               float maxW, long sys) {
         float d = i - scrollF;
         float ad = Math.abs(d);
-        if (ad > 2.45f) return;
+        if (ad > 3.05f) return;
         float y = cy + d * gap;
-        float sc = 1f / (1f + 0.24f * ad);
-        float a = ad <= 0.30f ? 1f : Math.max(0.08f, 1f - (ad - 0.30f) * 0.36f);
+        float sc = 1f / (1f + 0.30f * ad);
+        float a = ad <= 0.28f ? 1f : Math.max(0.05f, 1f - (ad - 0.28f) * 0.34f);
 
         float size = base * sc * fit[i];
         text.setTextSize(size);
