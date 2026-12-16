@@ -70,6 +70,11 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
     private View emptyBox, loading, playerBar, meArea, douArea, listArea, avatarBox, searchBox;
+    private View headerBox;
+    private android.animation.ValueAnimator headerAnim;
+    private boolean headerCollapsed = false;
+    private int headerFullH = 0;
+    private int searchTopOrig = -1;
     private NavBarView navBar;
     private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
     private LinearLayout meList, douList;
@@ -172,6 +177,7 @@ public class MainActivity extends AppCompatActivity {
         avatarBox = findViewById(R.id.avatarBox);
         searchBox = findViewById(R.id.searchBox);
         navBar = findViewById(R.id.navBar);
+        headerBox = findViewById(R.id.header);
         iconNavHome = findViewById(R.id.iconNavHome);
         iconNavFav = findViewById(R.id.iconNavFav);
         iconNavDou = findViewById(R.id.iconNavDou);
@@ -1358,7 +1364,66 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 搜索 ====================
+    /**
+     * 搜索时把顶栏（头像 / 品牌 / 两个入口）平滑收到 0 高，搜索框直接顶到状态栏下；
+     * 以前这里要么顶栏被键盘顶走、要么留下一条空的 header 带，怎么看都缺一块。
+     */
+    private void setHeaderCollapsed(boolean collapse) {
+        if (headerBox == null || headerCollapsed == collapse) return;
+        headerCollapsed = collapse;
+        if (headerFullH <= 0) {
+            int h = headerBox.getHeight();
+            headerFullH = h > 0 ? h : Icons.dp(this, 48);
+        }
+        if (searchTopOrig < 0 && searchBox != null && searchBox.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+            searchTopOrig = ((android.widget.LinearLayout.LayoutParams) searchBox.getLayoutParams()).topMargin;
+        }
+        if (headerAnim != null) headerAnim.cancel();
+        android.view.ViewGroup.LayoutParams hlp = headerBox.getLayoutParams();
+        int from = hlp.height >= 0 ? hlp.height : (collapse ? headerFullH : 0);
+        final int to = collapse ? 0 : headerFullH;
+        final int topTo = collapse ? Icons.dp(this, 4) : Math.max(0, searchTopOrig);
+        headerAnim = android.animation.ValueAnimator.ofInt(from, to);
+        headerAnim.setDuration(230);
+        headerAnim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
+        headerAnim.addUpdateListener(a -> {
+            int v = (Integer) a.getAnimatedValue();
+            android.view.ViewGroup.LayoutParams lp = headerBox.getLayoutParams();
+            if (lp.height != v) {
+                lp.height = v;
+                headerBox.setLayoutParams(lp);
+            }
+            headerBox.setAlpha(headerFullH > 0 ? v / (float) headerFullH : 0f);
+            if (searchBox != null && searchBox.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams) {
+                android.widget.LinearLayout.LayoutParams slp =
+                        (android.widget.LinearLayout.LayoutParams) searchBox.getLayoutParams();
+                if (slp.topMargin != topTo) {
+                    slp.topMargin = topTo;
+                    searchBox.setLayoutParams(slp);
+                }
+            }
+        });
+        headerAnim.start();
+    }
+
     private void initSearch() {
+        if (etSearch != null) {
+            etSearch.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int st, int b, int c) {
+                    boolean has = s != null && s.toString().trim().length() > 0;
+                    setHeaderCollapsed(has);
+                }
+
+                @Override
+                public void afterTextChanged(android.text.Editable s) {
+                }
+            });
+        }
         // 聚焦时描一圈暖边，让人知道现在能打字
         etSearch.setOnFocusChangeListener((v, has) -> {
             if (searchBox == null) return;

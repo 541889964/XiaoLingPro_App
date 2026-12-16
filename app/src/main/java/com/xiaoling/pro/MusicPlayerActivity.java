@@ -34,7 +34,6 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
     private ImageView btnPlay, btnFav, ivBigCover, ivBackdrop;
     private AuraView aura;
-    private android.animation.ObjectAnimator vinylAnim;
     private LyricView lyricView;
     private String boundRid = "";
     private String currentCover = "";
@@ -436,6 +435,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(foliaLyric, llp);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
         foliaLyric.setOnTapListener(() -> send("TOGGLE"));
+        foliaLyric.setOnSeekListener(ms -> seekTo(ms));
 
         TextView wordmark = new TextView(this);
         wordmark.setText("F O L I A");
@@ -668,6 +668,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         View normal = findViewById(R.id.normalLayer);
         normal.setVisibility(on ? View.GONE : View.VISIBLE);
         folia.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (normalDisc != null) normalDisc.setSpinning(!on && playingNow);
         if (on) {
             applyBgVideo();
             syncFolia();
@@ -725,7 +726,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         } else {
             loadCoverBitmap(currentCover, bmp -> {
                 if (bmp == null) return;
-                if (normalDisc != null) normalDisc.setCover(bmp);
+                if (normalDisc != null) {
+                    normalDisc.setCover(bmp);
+                    normalDisc.setAccent(accentOf(bmp));
+                }
                 if (foliaThumb != null) foliaThumb.setImageBitmap(bmp);
                 if (foliaLyric != null) {
                     foliaLyric.setAccent(accentOf(bmp));
@@ -876,60 +880,50 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
     }
 
-    /** 黑胶模式：封面匀速转；长按封面随时开关（在 attachCoverGestures 里接） */
+    /** 封面统一走玻璃黑胶盘：进页面就在，不再需要切模式 */
     private void initVinyl() {
-        if (getIntent() != null && getIntent().getBooleanExtra("vinyl", false)) {
-            startVinyl();
-        }
+        startVinyl();
     }
 
-    /** 长按封面：开关黑胶唱片 */
+    /** 长按封面：收藏 / 取消收藏（唱片已是默认形态，长按留给更常用的收藏） */
     private void toggleVinyl() {
-        if (vinylAnim != null) {
-            stopVinyl();
-            Toast.makeText(this, "黑胶模式已关闭", Toast.LENGTH_SHORT).show();
-        } else {
-            startVinyl();
-            Toast.makeText(this, "黑胶模式已开启", Toast.LENGTH_SHORT).show();
-        }
+        if (currentRid == null || currentRid.isEmpty()) return;
+        boolean added = MusicStore.toggleFavorite(this, currentRid, currentName, currentSinger);
+        Icons.set(btnFav, "heart", MusicStore.isFavorite(this, currentRid) ? 0xFFFF5C8A : 0xFF8FB6CB);
+        Haptics.done(this);
+        Toast.makeText(this, added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
     }
 
-    /** 黑胶：整张唱片（外圈+封面）一起转，不再是“图转框不转” */
-    private void startVinyl() {
+    /** 懒创建唱片盘：整张封面圆形裁切后按圆心旋转，方角永远戳不出圆框 */
+    private void ensureDisc() {
         if (normalCoverFrame == null) return;
         if (normalDisc == null) {
+            normalCoverFrame.setBackground(null);
             normalDisc = new VinylView(this);
-            normalDisc.setLabelRatio(0.62f);
+            normalDisc.setLabelRatio(0.78f);
             normalCoverFrame.addView(normalDisc, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            if (currentCover != null && !currentCover.isEmpty()) {
+                loadCoverBitmap(currentCover, bmp -> {
+                    if (bmp != null && normalDisc != null) {
+                        normalDisc.setCover(bmp);
+                        normalDisc.setAccent(accentOf(bmp));
+                    }
+                });
+            }
         }
+        if (ivBigCover != null) ivBigCover.setVisibility(View.GONE);
         normalCoverFrame.setBackground(null);
-        ivBigCover.setVisibility(View.GONE);
         normalDisc.setVisibility(View.VISIBLE);
-        if (normalDisc.getWidth() == 0 && currentCover != null && !currentCover.isEmpty()) {
-            loadCoverBitmap(currentCover, bmp -> {
-                if (bmp != null) normalDisc.setCover(bmp);
-            });
-        }
-        if (vinylAnim != null) return;
-        vinylAnim = android.animation.ObjectAnimator.ofFloat(normalDisc, "rotation", 0f, 360f);
-        vinylAnim.setDuration(18000);
-        vinylAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-        vinylAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-        vinylAnim.start();
+    }
+
+    private void startVinyl() {
+        ensureDisc();
+        if (normalDisc != null) normalDisc.setSpinning(playingNow && !foliaOn);
     }
 
     private void stopVinyl() {
-        if (vinylAnim != null) {
-            vinylAnim.cancel();
-            vinylAnim = null;
-        }
-        if (normalDisc != null) {
-            normalDisc.setRotation(0f);
-            normalDisc.setVisibility(View.GONE);
-        }
-        if (ivBigCover != null) ivBigCover.setVisibility(View.VISIBLE);
-        if (normalCoverFrame != null) Glass.apply(normalCoverFrame, 131);
+        if (normalDisc != null) normalDisc.setSpinning(false);
     }
 
     @Override
@@ -943,11 +937,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     /** 进播放页的动效：封面从略小放大、歌词上浮、按钮渐次亮起 */
     private void playEnterAnimation() {
-        if (ivBigCover != null) {
-            ivBigCover.setAlpha(0f);
-            ivBigCover.setScaleX(0.9f);
-            ivBigCover.setScaleY(0.9f);
-            ivBigCover.animate().alpha(1f).scaleX(1f).scaleY(1f)
+        View discView = normalDisc != null ? normalDisc : ivBigCover;
+        if (discView != null) {
+            discView.setAlpha(0f);
+            discView.setScaleX(0.9f);
+            discView.setScaleY(0.9f);
+            discView.animate().alpha(1f).scaleX(1f).scaleY(1f)
                     .setDuration(380).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
         if (lyricView != null) {
@@ -994,7 +989,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Icons.set(btnPlay, "play", 0xFF5A2A34);
 
         normalCoverFrame = findViewById(R.id.coverFrame);
-        Glass.apply(normalCoverFrame, 131);
+        ensureDisc();
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
         Glass.apply(findViewById(R.id.btnLoop), 18);
@@ -1061,11 +1056,16 @@ public class MusicPlayerActivity extends AppCompatActivity {
             if (info.cover != null && !info.cover.isEmpty()) {
                 currentCover = info.cover;
                 syncFolia();
-                int r = Icons.dp(MusicPlayerActivity.this, 131);
-                com.bumptech.glide.Glide.with(MusicPlayerActivity.this)
-                        .load(info.cover)
-                        .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(r))
-                        .into(ivBigCover);
+                ensureDisc();
+                if (normalDisc != null) {
+                    loadCoverBitmap(info.cover, bmp -> {
+                        if (bmp != null && rid.equals(boundRid) && normalDisc != null) {
+                            normalDisc.setCover(bmp);
+                            normalDisc.setAccent(accentOf(bmp));
+                            normalDisc.kick();
+                        }
+                    });
+                }
                 applyBackdrop(info.cover);
             }
             if (info.lyric != null && !info.lyric.isEmpty()) {
@@ -1256,6 +1256,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (mem != null) {
                         String line = MusicMemory.line(MusicPlayerActivity.this, rid);
                         mem.setText(line.isEmpty() ? "" : "第一次听它 · " + line);
+                        mem.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
                     }
                     Icons.set(btnFav, "heart", MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? 0xFFFF5C8A : 0xFF8FB6CB);
                     if (!rid.equals(boundRid)) {
@@ -1266,6 +1267,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                             foliaLyric.setCover(null);
                         }
                         ivBigCover.setImageDrawable(null); // 封面也先清空，避免串上一首封面
+                        if (normalDisc != null) normalDisc.setCover(null);
                         currentCover = "";
                         syncFolia();
                         lyricView.setOffset(offsetOf(rid));
@@ -1281,6 +1283,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
                 lyricView.setPosition(uiPos, playing);
                 playingNow = playing;
+                if (normalDisc != null) normalDisc.setSpinning(playing && !foliaOn);
                 if (aura != null) aura.setPlaying(want);
                 if (foliaOn) {
                     if (foliaLyric != null) foliaLyric.setPosition(uiPos, playing);

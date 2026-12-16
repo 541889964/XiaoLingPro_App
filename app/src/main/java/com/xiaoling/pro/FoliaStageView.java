@@ -9,6 +9,9 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -108,6 +111,16 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     private Runnable onRetry;
     private Runnable onTap;
+    private OnSeekListener onSeek;
+    private final Paint fadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final PorterDuffXfermode dstOut = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
+    private LinearGradient reflGrad;
+    private float reflTop = -1f, reflBottom = -1f;
+    private final Rect srcRect = new Rect();
+
+    public interface OnSeekListener {
+        void onSeek(long ms);
+    }
 
     public FoliaStageView(Context c) {
         super(c);
@@ -129,6 +142,11 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setOnTapListener(Runnable r) {
         onTap = r;
+    }
+
+    /** 点非当前句的歌词 → 直接跳到那一句的时间 */
+    public void setOnSeekListener(OnSeekListener l) {
+        onSeek = l;
     }
 
     public void setAccent(int color) {
@@ -514,6 +532,39 @@ public class FoliaStageView extends View implements SensorEventListener {
         matrix.preTranslate(-cx, -cy);
         matrix.postTranslate(cx, cy);
         matrix.postScale(scaleIn, scaleIn, cx, cy);
+
+        // 台面倒影：把唱片板镜像铺在下方，越往下越淡（DST_OUT 渐变遮罩），有「搁在玻璃台面上」的纵深
+        if (cover != null && !cover.isRecycled() && cover.getWidth() > 0 && cover.getHeight() > 0) {
+            float ry0 = cy + half * 1.10f;
+            float rh = size * 0.44f;
+            tmpRect.set(cx - size * 0.60f, ry0, cx + size * 0.60f, ry0 + rh);
+            int layer = c.saveLayer(tmpRect, null);
+            c.save();
+            c.translate(0f, 2f * ry0 + size * 0.02f);
+            c.scale(1f, -1f);
+            c.concat(matrix);
+            int vw = cover.getWidth();
+            int vh = cover.getHeight();
+            int side = Math.min(vw, vh);
+            srcRect.set((vw - side) / 2, (vh - side) / 2, (vw + side) / 2, (vh + side) / 2);
+            tmpRect.set(cx - half, cy - half, cx + half, cy + half);
+            bmpPaint.setAlpha(64);
+            c.drawBitmap(cover, srcRect, tmpRect, bmpPaint);
+            bmpPaint.setAlpha(255);
+            c.restore();
+            if (reflGrad == null || Math.abs(reflTop - ry0) > 0.5f || Math.abs(reflBottom - (ry0 + rh)) > 0.5f) {
+                reflTop = ry0;
+                reflBottom = ry0 + rh;
+                reflGrad = new LinearGradient(0f, reflTop, 0f, reflBottom,
+                        0x00000000, 0xFF000000, Shader.TileMode.CLAMP);
+            }
+            fadePaint.setShader(reflGrad);
+            fadePaint.setXfermode(dstOut);
+            c.drawRect(cx - size * 0.60f, ry0, cx + size * 0.60f, ry0 + rh, fadePaint);
+            fadePaint.setXfermode(null);
+            fadePaint.setShader(null);
+            c.restoreToCount(layer);
+        }
 
         int save = c.save();
         c.concat(matrix);
@@ -1107,8 +1158,32 @@ public class FoliaStageView extends View implements SensorEventListener {
                     pitchVel = 0f;
                     if (state == STATE_EMPTY) {
                         if (onRetry != null) onRetry.run();
-                    } else if (onTap != null) {
-                        onTap.run();
+                    } else {
+                        // 先看是不是点在某一句歌词上：点哪句跳哪句，不用拖进度条
+                        boolean hitLine = false;
+                        if (state == STATE_READY && onSeek != null && !lines.isEmpty()) {
+                            int w = getWidth();
+                            int h = getHeight();
+                            float base = Math.min(Math.min(w * 0.112f, h * 0.085f),
+                                    Icons.dp(getContext(), 44)) * scaleMul;
+                            float gap = base * 2.12f;
+                            float cyLine = h * 0.685f;
+                            long nowT = now();
+                            int idx = indexAt(nowT);
+                            if (idx < 0) idx = 0;
+                            idx = Math.min(idx, lines.size() - 1);
+                            int slot = idx + Math.round((e.getY() - cyLine) / gap);
+                            if (slot >= 0 && slot < lines.size() && slot != idx) {
+                                float lineY = cyLine + (slot - idx) * gap;
+                                String lt = lines.get(slot)[1];
+                                if (Math.abs(e.getY() - lineY) < gap * 0.46f
+                                        && lt != null && !lt.trim().isEmpty()) {
+                                    onSeek.onSeek(time(slot));
+                                    hitLine = true;
+                                }
+                            }
+                        }
+                        if (!hitLine && onTap != null) onTap.run();
                     }
                     performClick();
                 }
