@@ -466,51 +466,150 @@ public class AppStoreActivity extends Activity {
         return d + "次下载";
     }
 
-    private void detail(final JSONObject o) {
+    /** 详情：走它自己的 /applist/appinfo/{id}，下载线路来自 downloadUrls */
+    private void detail(final JSONObject row) {
+        final int id = row.optInt("id");
+        new Thread(() -> {
+            JSONObject det = null;
+            String err = "";
+            try {
+                JSONObject root = new JSONObject(get(BASE + "/applist/appinfo/" + id));
+                det = root.optJSONObject("data");
+            } catch (Throwable t) {
+                err = t.getClass().getSimpleName();
+            }
+            final JSONObject d = det;
+            final String e = err;
+            runOnUiThread(() -> showDetail(row, d, e));
+        }).start();
+    }
+
+    private void showDetail(JSONObject row, JSONObject d, String err) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, Icons.dp(this, 6), 0, 0);
+        box.setPadding(0, Icons.dp(this, 4), 0, 0);
 
+        if (d == null) {
+            box.addView(Icons.label(this, "拿不到详情（" + err + "）\n先用列表里的信息：", 11f, 0x99F7F0EB));
+            d = row;
+        }
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView icon = new ImageView(this);
         icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Icons.dp(this, 64), Icons.dp(this, 64));
-        ilp.bottomMargin = Icons.dp(this, 12);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Icons.dp(this, 58), Icons.dp(this, 58));
+        ilp.rightMargin = Icons.dp(this, 11);
         icon.setLayoutParams(ilp);
         try {
-            com.bumptech.glide.Glide.with(this).load(o.optString("icon")).into(icon);
+            com.bumptech.glide.Glide.with(this).load(d.optString("icon")).into(icon);
         } catch (Throwable ignore) {
             Icons.set(icon, "layers", 0x66F7F0EB);
         }
-        box.addView(icon);
+        head.addView(icon);
 
-        box.addView(Icons.label(this, o.optString("name"), 15f, 0xFFF7F0EB));
-        TextView meta = Icons.label(this,
-                o.optString("size") + "　·　" + down(o.optLong("down")),
-                11f, 0x99F7F0EB);
-        meta.setPadding(0, Icons.dp(this, 5), 0, 0);
-        box.addView(meta);
-        TextView cat = Icons.label(this,
-                "分类 " + o.optString("categoryTitle") + "　·　更新 " + o.optString("createTime"),
-                10.5f, 0x66F7F0EB);
-        cat.setPadding(0, Icons.dp(this, 4), 0, Icons.dp(this, 10));
-        box.addView(cat);
+        LinearLayout hc = new LinearLayout(this);
+        hc.setOrientation(LinearLayout.VERTICAL);
+        hc.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView nm = Icons.label(this, d.optString("name"), 14.5f, 0xFFF7F0EB);
+        Icons.bold(nm);
+        nm.setMaxLines(2);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        hc.addView(nm);
+        hc.addView(Icons.label(this,
+                d.optString("size") + "　·　" + down(d.optLong("down")), 10.5f, 0x8CF7F0EB));
+        String tags = d.optString("fileType");
+        if (!tags.isEmpty()) {
+            TextView tg = Icons.label(this, tags, 9.5f, 0x99FFC9A5);
+            tg.setMaxLines(1);
+            tg.setEllipsize(TextUtils.TruncateAt.END);
+            hc.addView(tg);
+        }
+        head.addView(hc);
+        box.addView(head);
 
-        TextView tip = Icons.label(this,
-                "下载地址在服务端详情接口里，目前那个接口（/applist/detail）返回空\n"
-                        + "可以先照着名字去原站下，或者告诉我它的下载接口，我直接接进来",
-                10f, 0x59F7F0EB);
-        tip.setLineSpacing(Icons.dp(this, 3), 1f);
-        box.addView(tip);
+        String desc = d.optString("description");
+        if (!desc.isEmpty()) {
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 132));
+            svlp.topMargin = Icons.dp(this, 10);
+            sv.setLayoutParams(svlp);
+            TextView tx = Icons.label(this, desc, 11f, 0xCCF7F0EB);
+            tx.setLineSpacing(Icons.dp(this, 3), 1f);
+            sv.addView(tx);
+            box.addView(sv);
+        }
+
+        // 下载线路：downloadUrls 里各有 label 和 url，点一条进网页壳，页面里再点下载
+        List<String[]> links = new ArrayList<>();
+        Object raw = d.opt("downloadUrls");
+        JSONArray arr = null;
+        if (raw instanceof JSONArray) {
+            arr = (JSONArray) raw;
+        } else if (raw instanceof String) {
+            String t = (String) raw;
+            try {
+                arr = new JSONArray(t);
+            } catch (Throwable ignore) {
+                try {
+                    arr = new JSONArray(t.replace('\'', '"'));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject l = arr.optJSONObject(i);
+                if (l == null) continue;
+                String u = l.optString("url");
+                if (u.isEmpty()) continue;
+                String lb = l.optString("label");
+                links.add(new String[]{lb.isEmpty() ? "下载线路 " + (i + 1) : lb, u});
+            }
+        }
+
+        if (links.isEmpty()) {
+            TextView t = Icons.label(this, "这个应用暂无下载线路", 10.5f, 0x66F7F0EB);
+            t.setPadding(0, Icons.dp(this, 10), 0, 0);
+            box.addView(t);
+        } else {
+            for (final String[] l : links) {
+                TextView btn = Icons.label(this, l[0], 12f, 0xFF1A1412);
+                Icons.bold(btn);
+                btn.setGravity(Gravity.CENTER);
+                btn.setPadding(0, Icons.dp(this, 12), 0, Icons.dp(this, 12));
+                GradientDrawable gd = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{0xFFFFC9A5, 0xFFF0A882});
+                gd.setCornerRadius(Icons.dp(this, 18));
+                btn.setBackground(gd);
+                btn.setClickable(true);
+                Icons.press(btn);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.topMargin = Icons.dp(this, 10);
+                btn.setLayoutParams(blp);
+                btn.setOnClickListener(v -> {
+                    android.content.Intent i2 = new android.content.Intent(
+                            this, WebViewActivity.class);
+                    i2.putExtra(WebViewActivity.EXTRA_URL, l[1]);
+                    i2.putExtra(WebViewActivity.EXTRA_TITLE, d.optString("name"));
+                    startActivity(i2);
+                });
+                box.addView(btn);
+            }
+            TextView hint2 = Icons.label(this, "进去后点页面里的「下载」，系统下载器才会接手",
+                    9.5f, 0x59F7F0EB);
+            hint2.setPadding(0, Icons.dp(this, 8), 0, 0);
+            box.addView(hint2);
+        }
 
         GlassDialog.make(this)
                 .title("软件详情")
                 .content(box)
-                .primary("打开原站", d -> ToolsPanel.openUrl(this, "https://ddfxk.app"))
-                .secondary("复制名字", d -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(
-                            android.content.ClipData.newPlainText("name", o.optString("name")));
+                .secondary("关闭", dd -> {
                 })
                 .show();
     }

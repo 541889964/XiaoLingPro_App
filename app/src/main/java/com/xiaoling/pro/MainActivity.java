@@ -1856,7 +1856,7 @@ public class MainActivity extends AppCompatActivity {
                 new android.content.Intent(this, AppStoreActivity.class)));
         appsList.addView(store);
 
-        AppsPanel.build(this, appsList, msg -> MainActivity.this.toast(msg));
+        // 本机应用列表不是原版的东西，撤掉：软件页只留在线软件库
     }
 
     /** 工具 / 软件页顶部的标题块，跟主页的问候语同一套字重节奏 */

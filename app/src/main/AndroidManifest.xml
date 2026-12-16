@@ -57,6 +57,11 @@
             android:name=".SettingsActivity"
             android:exported="false" />
         <activity
+            android:name=".WebViewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".AppStoreActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
