@@ -63,6 +63,10 @@ public class CloudView extends FrameLayout {
     private boolean ended = false;
 
     private final Map<String, Object[]> links = new HashMap<>();
+    /** 蓝奏有些分享页不认 pg 参数，会一直回同一页；不去重就会无限插入直至卡死 */
+    private final java.util.HashSet<String> seen = new java.util.HashSet<>();
+    private long lastLoadAt = 0L;
+    private static final int MAX_ITEMS = 800;
 
     private RecyclerView rv;
     private Adapter adapter;
@@ -100,6 +104,7 @@ public class CloudView extends FrameLayout {
             @Override
             public void onScrolled(@NonNull RecyclerView r, int dx, int dy) {
                 if (dy <= 0 || loading || ended) return;
+                if (System.currentTimeMillis() - lastLoadAt < 500L) return;
                 LinearLayoutManager lm = (LinearLayoutManager) r.getLayoutManager();
                 if (lm == null) return;
                 if (lm.findLastVisibleItemPosition() >= adapter.getItemCount() - 5
@@ -129,10 +134,12 @@ public class CloudView extends FrameLayout {
         if (url.isEmpty() && !lines.isEmpty()) url = lines.get(0);
 
         data.clear();
+        seen.clear();
         share = null;
         page = 0;
         ended = false;
         loading = false;
+        lastLoadAt = 0L;
         adapter.notifyDataSetChanged();
 
         // 有缓存先秒显，再去后台拉一次
@@ -144,6 +151,7 @@ public class CloudView extends FrameLayout {
             @SuppressWarnings("unchecked")
             List<Lanzou.Item> cached = (List<Lanzou.Item>) hit[0];
             data.addAll(cached);
+            for (Lanzou.Item ci : cached) seen.add(ci.id);
             adapter.notifyDataSetChanged();
             tip.setVisibility(View.GONE);
             fireMeta();
@@ -156,21 +164,44 @@ public class CloudView extends FrameLayout {
         final List<String> tryList = new ArrayList<>(lines);
         if (tryList.isEmpty() && !url.isEmpty()) tryList.add(url);
         new Thread(() -> {
-            Lanzou.Share s = null;
-            String why = null;
-            String hitUrl = url;
-            for (String line : tryList) {
-                try {
-                    s = Lanzou.openCached(line);
-                    hitUrl = line;
-                    break;
-                } catch (Exception e) {
-                    why = e.getMessage();
-                }
+            // 几条线路同时开，谁先回用谁。以前是一条条串着试，线路全挂时要干等 5×7 秒，
+            // 用户看到的就是「点了没反应、像卡死」。
+            final List<String> all = new ArrayList<>(tryList);
+            final java.util.concurrent.CountDownLatch door = new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicInteger left =
+                    new java.util.concurrent.atomic.AtomicInteger(all.size());
+            final Lanzou.Share[] box = new Lanzou.Share[1];
+            final String[] usedBox = new String[]{url};
+            final String[] errBox = new String[1];
+            final java.util.concurrent.atomic.AtomicBoolean won =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+
+            for (final String line : all) {
+                Thread t = new Thread(() -> {
+                    try {
+                        Lanzou.Share sh = Lanzou.openCached(line);
+                        if (won.compareAndSet(false, true)) {
+                            box[0] = sh;
+                            usedBox[0] = line;
+                            door.countDown();
+                        }
+                    } catch (Exception e) {
+                        errBox[0] = e.getMessage();
+                        if (left.decrementAndGet() == 0) door.countDown();
+                    }
+                });
+                t.setDaemon(true);
+                t.start();
             }
-            final Lanzou.Share sh = s;
-            final String used = hitUrl;
-            final String err = why;
+            if (all.isEmpty()) door.countDown();
+            try {
+                door.await(14, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+
+            final Lanzou.Share sh = box[0];
+            final String used = usedBox[0];
+            final String err = errBox[0];
             Src.UI.post(() -> {
                 loading = false;
                 if (sh == null) {
@@ -197,7 +228,12 @@ public class CloudView extends FrameLayout {
 
     private void loadPage() {
         if (share == null || loading || ended) return;
+        if (data.size() >= MAX_ITEMS) {
+            ended = true;
+            return;
+        }
         loading = true;
+        lastLoadAt = System.currentTimeMillis();
         final int next = page + 1;
         new Thread(() -> {
             List<Lanzou.Item> got;
@@ -228,10 +264,22 @@ public class CloudView extends FrameLayout {
                     return;
                 }
                 page = next;
+                List<Lanzou.Item> fresh = new ArrayList<>();
+                for (Lanzou.Item it : items) {
+                    if (it.id == null || it.id.isEmpty()) continue;
+                    if (seen.add(it.id)) fresh.add(it);
+                }
+                // 一整页全是老面孔：说明这个分享页不认翻页，直接收尾，别再无限请求
+                if (fresh.isEmpty()) {
+                    ended = true;
+                    return;
+                }
                 int start = data.size();
-                data.addAll(items);
-                adapter.notifyItemRangeInserted(start, items.size());
+                data.addAll(fresh);
+                adapter.notifyItemRangeInserted(start, fresh.size());
                 tip.setVisibility(View.GONE);
+                if (items.size() < 40) ended = true;
+                if (data.size() >= MAX_ITEMS) ended = true;
                 if (page == 1) {
                     synchronized (MEM) {
                         if (MEM.size() > 12) MEM.clear();

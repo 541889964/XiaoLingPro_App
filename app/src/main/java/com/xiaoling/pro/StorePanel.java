@@ -263,12 +263,9 @@ public final class StorePanel {
                     subtitle.setText(s);
                 }
                 fillChips(a);
-                // 原版进软件页默认落在第一个分类上，不是「全部」；第一次自动选一次
-                if (catId == 0 && chips.size() > 1) {
-                    onChip(chips.get(1).id);
-                } else {
-                    reload();
-                }
+                // 首屏还是落在「全部」：第一个分类是蓝奏云，一进来就去连它，
+                // 线路一慢整页就白等十几秒，看着像卡死。点哪个分类再拉哪个。
+                reload();
             });
         }).start();
     }

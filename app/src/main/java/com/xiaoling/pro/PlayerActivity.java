@@ -203,9 +203,23 @@ public class PlayerActivity extends AppCompatActivity {
         return audio;
     }
 
+    /** 片子自己的站点根，当 Referer 用；取不出来才退回一个通用值 */
+    private static String refererOf(String u) {
+        try {
+            java.net.URL url = new java.net.URL(u);
+            String host = url.getHost();
+            if (host == null || host.isEmpty()) return "https://www.douyin.com/";
+            return url.getProtocol() + "://" + host + "/";
+        } catch (Exception e) {
+            return "https://www.douyin.com/";
+        }
+    }
+
     private void initPlayer(boolean forceSoftDecode) {
         ArrayList<String> options = new ArrayList<>();
-        options.add("--http-referrer=https://www.douyin.com/");
+        // 影视站的 m3u8 基本都校验 Referer，必须用片子自己那套域名，
+        // 以前写死 douyin 的，影视站一律 403 或直接不给片段
+        options.add("--http-referrer=" + refererOf(url));
         options.add("--http-user-agent=" + USER_AGENT);
         options.add("--network-caching=1500");
         options.add("--no-drop-late-frames");

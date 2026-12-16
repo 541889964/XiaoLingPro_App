@@ -76,8 +76,8 @@ public final class Lanzou {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .build();
 
     private static final Map<String, Object[]> CACHE = new HashMap<>();

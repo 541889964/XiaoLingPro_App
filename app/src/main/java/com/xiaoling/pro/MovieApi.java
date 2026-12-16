@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -172,6 +174,101 @@ public final class MovieApi {
         }
         int pages = root.optInt("pagecount", 1);
         return new Object[]{out, pages};
+    }
+
+    // ── 播放地址解析 ──
+
+    /** 原版 EnumC0412.f841 那四条解析接口，网页播放页拿不到 m3u8 时兜底 */
+    private static final String[] JX = {
+            "https://jx.jsonplayer.com/player/?url=",
+            "http://api.quanminjiexi.com/?v=",
+            "https://jx.playerjy.com/?url=",
+            "https://jx.xmflv.com/?url="
+    };
+
+    private static final Pattern P_M3U8 = Pattern.compile(
+            "https?://[^\"'\\s<>]+\\.m3u8[^\"'\\s<>]*");
+
+    /**
+     * 苹果CMS 给的 vod_play_url 十有八九是「网页播放页」而不是媒体流：
+     * 金鹰给的是 https://hd.kuktxu.com/play/6dBlmVNa，真地址是它后面加 /index.m3u8；
+     * 直接把播放页塞给 VLC / ExoPlayer 必然黑屏。原版也是先解析再播，这里照做。
+     *
+     * @return 能直接喂给播放器的地址；解析不出来返回 null
+     */
+    public static String resolvePlay(String playUrl) {
+        if (playUrl == null) return null;
+        String u = playUrl.trim();
+        if (u.isEmpty()) return null;
+        String low = u.toLowerCase();
+        if (low.contains(".m3u8") || low.contains(".mp4") || low.contains(".flv")) return u;
+
+        // 1) 播放页源码里直接写着 m3u8
+        String hit = m3u8OfPage(u);
+        if (hit != null) return hit;
+
+        // 2) 绝大多数站就是「播放页 + /index.m3u8」
+        String guess = (u.endsWith("/") ? u : u + "/") + "index.m3u8";
+        if (looksLikeM3u8(guess)) return guess;
+
+        // 3) 原版那几条解析接口
+        for (String jx : JX) {
+            try {
+                String html = get(jx + Uri.encode(u), null, DOUBAN_UA);
+                String m = firstM3u8(html);
+                if (m != null) return m;
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static String m3u8OfPage(String page) {
+        try {
+            String html = get(page, originOf(page), DOUBAN_UA);
+            return firstM3u8(html);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String firstM3u8(String html) {
+        if (html == null || html.isEmpty()) return null;
+        Matcher m = P_M3U8.matcher(html);
+        if (m.find()) {
+            String u = m.group();
+            // 有些站把地址写在 JS 里带转义
+            u = u.replace("\\/", "/");
+            return u;
+        }
+        return null;
+    }
+
+    /** 用小段请求确认这个地址真是 m3u8，别把 404 页当视频 */
+    private static boolean looksLikeM3u8(String url) {
+        try {
+            Request req = new Request.Builder().url(url)
+                    .header("User-Agent", DOUBAN_UA).build();
+            Response resp = CLIENT.newCall(req).execute();
+            int code = resp.code();
+            String type = resp.header("Content-Type", "");
+            String head = resp.peekBody(256).string();
+            resp.close();
+            if (code != 200) return false;
+            if (type != null && type.toLowerCase().contains("mpegurl")) return true;
+            return head != null && head.startsWith("#EXTM3U");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String originOf(String url) {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            return u.getProtocol() + "://" + u.getHost() + "/";
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 原版 AbstractC0495.m2949：把 vod_play_url 拆成 [{name,url}] */

@@ -32,6 +32,8 @@ public class BeautyActivity extends Activity {
     private static org.json.JSONArray cacheApis;
     private int apiIdx = 0;
     private String apiName = "";
+    private String realUrl = "";
+    private int switchTries = 0;
 
     private ExoPlayer player;
     private PlayerView pv;
@@ -152,8 +154,9 @@ public class BeautyActivity extends Activity {
                     pv.post(() -> next());
                 } else {
                     fails = 0;
-                    tip.setText("这个源没播出来，换一个接口试试");
+                    tip.setText("这个源没播出来，自动换下一个接口");
                     tip.setVisibility(View.VISIBLE);
+                    autoSwitch();
                 }
             }
 
@@ -161,6 +164,7 @@ public class BeautyActivity extends Activity {
             public void onPlaybackStateChanged(int st) {
                 if (st == Player.STATE_READY) {
                     fails = 0;
+                    switchTries = 0;
                     tip.setVisibility(View.GONE);
                 }
             }
@@ -169,19 +173,61 @@ public class BeautyActivity extends Activity {
         next();
     }
 
-    /** 直接把接口地址丢给 ExoPlayer：它自己会跟 302 到真实 mp4，比先 probe 一圈快很多 */
+    /**
+     * 接口是 302 跳转（http 接口 → https 的 kwimgs 直链），ExoPlayer 默认禁止跨协议重定向，
+     * 所以先自己跟到真实 mp4 再播；顺带把地址定死，seek 时不会又跳到另一条视频。
+     */
     private void next() {
         tip.setText("正在取一个视频…");
         tip.setVisibility(View.VISIBLE);
         player.stop();
         final String base = currentApi();
-        String api = base;
-        if (api.endsWith("pg=")) api = api + (1 + (int) (Math.random() * 400));
-        else api = api + (api.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+        final String api = base + (base.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
         currentUrl = api;
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(api)));
-        player.prepare();
-        player.setPlayWhenReady(true);
+        new Thread(() -> {
+            String real = null;
+            String err = null;
+            try {
+                real = BeautyApi.resolve(api);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String u = real;
+            final String why = err;
+            Src.UI.post(() -> {
+                if (isFinishing() || player == null) return;
+                if (u == null || u.isEmpty()) {
+                    tip.setText("这个接口没取到视频：" + (why == null ? "没响应" : why) + "，往下换一个");
+                    tip.setVisibility(View.VISIBLE);
+                    autoSwitch();
+                    return;
+                }
+                realUrl = u;
+                player.setMediaItem(MediaItem.fromUri(Uri.parse(u)));
+                player.prepare();
+                player.setPlayWhenReady(true);
+                tip.setVisibility(View.GONE);
+            });
+        }).start();
+    }
+
+    /** 连着一个接口挂掉就自己往后挪，不用人手点 */
+    private void autoSwitch() {
+        if (switchTries >= 3) {
+            switchTries = 0;
+            return;
+        }
+        switchTries++;
+        Src.UI.postDelayed(() -> {
+            if (isFinishing() || player == null) return;
+            org.json.JSONArray arr = cacheApis;
+            if (arr != null && arr.length() > 0) {
+                apiIdx = (apiIdx + 1) % arr.length();
+                org.json.JSONObject o = arr.optJSONObject(apiIdx);
+                if (o != null) apiName = o.optString("名称");
+            }
+            next();
+        }, 600);
     }
 
     private String currentApi() {
@@ -289,7 +335,7 @@ public class BeautyActivity extends Activity {
             Toast.makeText(this, "还没取到视频", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String api = currentUrl;
+        final String api = realUrl == null || realUrl.isEmpty() ? currentUrl : realUrl;
         Toast.makeText(this, "正在解析视频地址…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String real = null;

@@ -210,12 +210,7 @@ public class MovieDetailsActivity extends Activity {
                 .title("操作方式")
                 .message(epName)
                 .icon("play")
-                .primary("本地播放", d -> {
-                    Intent i = new Intent(this, PlayerActivity.class);
-                    i.putExtra(PlayerActivity.EXTRA_URL, url);
-                    i.putExtra(PlayerActivity.EXTRA_TITLE, full);
-                    startActivity(i);
-                })
+                .primary("本地播放", d -> playHere(epName, url, full))
                 .secondary("外部播放", d -> {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW)
@@ -232,6 +227,35 @@ public class MovieDetailsActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    /**
+     * 资源站给的是网页播放页（https://hd.kuktxu.com/play/xxx），不是媒体流，
+     * 直接丢给播放器只会黑屏。先按原版那条链路解析成 m3u8 再播。
+     */
+    private void playHere(final String epName, final String page, final String full) {
+        final TextView tip = Toast.makeText(this, "正在解析 " + epName + " …", Toast.LENGTH_SHORT);
+        tip.show();
+        new Thread(() -> {
+            final String real = MovieApi.resolvePlay(page);
+            Src.UI.post(() -> {
+                if (isFinishing()) return;
+                if (real == null || real.isEmpty()) {
+                    GlassDialog.make(this)
+                            .title("这条线路解析不出来")
+                            .message("换一条线路再试，或者用「外部播放」丢给浏览器。")
+                            .icon("spark")
+                            .primary("知道了", d -> {
+                            })
+                            .show();
+                    return;
+                }
+                Intent i = new Intent(this, PlayerActivity.class);
+                i.putExtra(PlayerActivity.EXTRA_URL, real);
+                i.putExtra(PlayerActivity.EXTRA_TITLE, full);
+                startActivity(i);
+            });
+        }).start();
     }
 
     class EpAdapter extends RecyclerView.Adapter<EpVH> {
