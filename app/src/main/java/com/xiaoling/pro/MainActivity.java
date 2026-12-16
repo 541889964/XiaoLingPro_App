@@ -1450,6 +1450,10 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 导航 ====================
     private void initNav() {
+        findViewById(R.id.navHome).setContentDescription("主页");
+        findViewById(R.id.navFav).setContentDescription("收藏");
+        findViewById(R.id.navDou).setContentDescription("解析");
+        findViewById(R.id.navMe).setContentDescription("我的");
         findViewById(R.id.navHome).setOnClickListener(v -> setTab(TAB_HOME));
         findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
         findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));

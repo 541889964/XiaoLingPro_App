@@ -50,7 +50,8 @@ public final class Adaptive {
     /** 正文最大宽度：手机铺满，平板收到 760dp 左右，一行别超 40 个字 */
     public static int contentMaxDp(Context c) {
         int w = widthDp(c);
-        if (w >= 1100) return 780;
+        if (w >= 1280) return 1040;
+        if (w >= 1100) return 900;
         if (w >= 840) return 720;
         if (w >= 600) return 660;
         return w;
@@ -134,7 +135,7 @@ public final class Adaptive {
     /** 列表列数：手机 1 列，平板 2 列，超宽横屏 2 列（歌曲条再切就挤了） */
     public static int listColumns(Context c) {
         int w = widthDp(c);
-        if (w >= 1000) return 2;
+        if (w >= 1080) return 3;
         if (w >= 600) return 2;
         return 1;
     }

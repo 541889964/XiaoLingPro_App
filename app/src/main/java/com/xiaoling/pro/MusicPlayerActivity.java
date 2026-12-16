@@ -235,7 +235,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private void fitScreen() {
         View content = findViewById(R.id.playerContent);
         // 播放页永远是「大号手机版式」：平板上一行铺到 700dp 会散架，收到 480dp 居中最好看
-        Adaptive.applyWidth(this, content, 480);
+        Adaptive.applyWidth(this, content, Adaptive.isLandscape(this) ? 660 : 480);
 
         View cover = findViewById(R.id.coverFrame);
         if (cover == null || !Adaptive.isTablet(this)) return;
@@ -875,6 +875,19 @@ public class MusicPlayerActivity extends AppCompatActivity {
         for (int id : new int[]{R.id.btnBack, R.id.btnFav, R.id.btnPrev, R.id.btnNext,
                 R.id.btnLoop, R.id.btnSpeed, R.id.btnSleep, R.id.btnShare, R.id.btnPlay}) {
             Icons.press(findViewById(id));
+        }
+
+        // 读屏要点得出来「这是什么按钮」，不然只能念「图片」
+        String[][] desc = {
+                {"btnBack", "返回"}, {"btnFav", "收藏"}, {"btnPrev", "上一首"},
+                {"btnNext", "下一首"}, {"btnLoop", "播放模式"}, {"btnSpeed", "倍速"},
+                {"btnSleep", "定时关闭"}, {"btnShare", "分享"}, {"btnPlay", "播放暂停"},
+                {"ivBigCover", "专辑封面"}};
+        int[] ids = {R.id.btnBack, R.id.btnFav, R.id.btnPrev, R.id.btnNext, R.id.btnLoop,
+                R.id.btnSpeed, R.id.btnSleep, R.id.btnShare, R.id.btnPlay, R.id.ivBigCover};
+        for (int i = 0; i < ids.length; i++) {
+            View v = findViewById(ids[i]);
+            if (v != null) v.setContentDescription(desc[i][1]);
         }
     }
 
