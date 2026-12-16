@@ -1815,7 +1815,47 @@ public class MainActivity extends AppCompatActivity {
     private void buildApps() {
         if (appsList == null) return;
         appsList.removeAllViews();
-        appsList.addView(pageHead("软件", "本机应用 · 提取 / 分享 / 卸载", "layers"));
+        appsList.addView(pageHead("软件", "在线软件库 · 本机应用", "layers"));
+
+        // 在线软件库入口：数据来自服务端，两千多个应用，日/周/总榜
+        android.widget.LinearLayout store = new android.widget.LinearLayout(this);
+        store.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        store.setGravity(Gravity.CENTER_VERTICAL);
+        store.setPadding(Icons.dp(this, 14), Icons.dp(this, 15),
+                Icons.dp(this, 14), Icons.dp(this, 15));
+        store.setBackground(new GlassDrawable(store, Icons.dp(this, 22)));
+        android.widget.LinearLayout.LayoutParams storeLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        storeLp.bottomMargin = Icons.dp(this, 12);
+        store.setLayoutParams(storeLp);
+
+        android.widget.ImageView storeIc = new android.widget.ImageView(this);
+        Icons.set(storeIc, "layers", 0xFFFFC9A5);
+        android.widget.LinearLayout.LayoutParams sIlp = new android.widget.LinearLayout.LayoutParams(
+                Icons.dp(this, 26), Icons.dp(this, 26));
+        sIlp.rightMargin = Icons.dp(this, 12);
+        store.addView(storeIc, sIlp);
+
+        android.widget.LinearLayout storeCol = new android.widget.LinearLayout(this);
+        storeCol.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.TextView storeTitle = Icons.label(this, "在线软件库", 14f, 0xFFF7F0EB);
+        Icons.bold(storeTitle);
+        storeCol.addView(storeTitle);
+        storeCol.addView(Icons.label(this, "两千多个应用 · 日榜 / 周榜 / 总榜 · 分类", 10.5f, 0x8CF7F0EB));
+        store.addView(storeCol, new android.widget.LinearLayout.LayoutParams(0,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.ImageView storeArrow = new android.widget.ImageView(this);
+        Icons.set(storeArrow, "play", 0x8CF7F0EB);
+        store.addView(storeArrow, new android.widget.LinearLayout.LayoutParams(
+                Icons.dp(this, 16), Icons.dp(this, 16)));
+        Icons.press(store);
+        store.setOnClickListener(v -> startActivity(
+                new android.content.Intent(this, AppStoreActivity.class)));
+        appsList.addView(store);
+
         AppsPanel.build(this, appsList, msg -> MainActivity.this.toast(msg));
     }
 
