@@ -538,6 +538,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     }
 
     private void setFolia(boolean on, boolean animate) {
+        if (aura != null) aura.setVisibility(on ? View.GONE : View.VISIBLE);
         if (folia == null) return;
         foliaOn = on;
         prefs().edit().putBoolean("folia_mode", on).apply();

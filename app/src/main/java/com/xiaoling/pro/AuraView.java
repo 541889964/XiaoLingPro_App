@@ -22,6 +22,8 @@ public class AuraView extends View {
     private float strength = 0.5f;
     private boolean playing = true;
     private long base = SystemClock.uptimeMillis();
+    private Shader shader;
+    private int shaderW = 0, shaderH = 0, shaderColor = 0;
 
     public AuraView(Context c) {
         this(c, null);
@@ -55,18 +57,26 @@ public class AuraView extends View {
         long t = SystemClock.uptimeMillis() - base;
         float w1 = playing ? 2600f : 9000f;
         float breath = 0.5f + 0.5f * (float) Math.sin(t / w1);
-        float cx = w * (0.5f + 0.06f * (float) Math.sin(t / 7000f));
+        float cx = w * 0.5f;
         float cy = h * 0.30f;
-        float r = Math.max(w, h) * (0.62f + 0.06f * breath);
+        float r = Math.max(w, h) * 0.66f;
 
-        int a = (int) (255 * strength * (0.45f + 0.55f * breath) * 0.34f);
-        p.setShader(new RadialGradient(cx, cy, r,
-                ((a & 0xFF) << 24) | (color & 0x00FFFFFF),
-                (color & 0x00FFFFFF), Shader.TileMode.CLAMP));
+        // 半径不动、只呼吸透明度：Shader 只建一次，别每帧 new 一个渐变
+        if (shader == null || shaderW != w || shaderH != h || shaderColor != color) {
+            shader = new RadialGradient(cx, cy, r,
+                    (0xFF000000 & 0xFF000000) | (color & 0x00FFFFFF),
+                    (color & 0x00FFFFFF), Shader.TileMode.CLAMP);
+            shaderW = w;
+            shaderH = h;
+            shaderColor = color;
+        }
+        p.setShader(shader);
+        p.setAlpha((int) (255 * strength * (0.45f + 0.55f * breath) * 0.34f));
         c.drawCircle(cx, cy, r, p);
+        p.setAlpha(255);
         p.setShader(null);
 
         // 慢，但一直动：静止的界面看起来像卡住了
-        postInvalidateOnAnimation();
+        postInvalidateDelayed(playing ? 33 : 140);
     }
 }
