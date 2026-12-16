@@ -345,7 +345,12 @@ public class AvatarActivity extends Activity {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
             w.setStatusBarColor(0xFF000000);
         }
-        d.setOnDismissListener(x -> Glide.with(this).clear(img));
+        d.setOnDismissListener(x -> {
+            try {
+                Glide.with(getApplicationContext()).clear(img);
+            } catch (Exception ignored) {
+            }
+        });
         d.show();
     }
 

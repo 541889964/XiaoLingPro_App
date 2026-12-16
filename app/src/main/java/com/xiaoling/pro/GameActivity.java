@@ -1,339 +1,429 @@
 package com.xiaoling.pro;
 
 import android.app.Activity;
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
+import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
-import java.util.Random;
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.StaggeredGridLayoutManager;
+
+import com.bumptech.glide.Glide;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 游戏中心里的第一个：2048。
- * 原版的游戏页是一个网页游戏集合，聚合站不掌握在自己手里就没法保证能打开；
- * 这里做成本地真能玩的，滑动手感和配色都按小灵那套暖金走。
+ * 怀旧游戏：照原版 GameActivity + GameFragment 的版式与逻辑——
+ * 顶栏「怀旧游戏」+ 6 个平台 tab（街机 / FC / GBA / SFC / NDS / MD，对应原版写死的 6 条 yikm.net 地址），
+ * 每个 tab 一个三列瀑布流卡片（方图 + 底部半透明标题条，item_game.xml），
+ * 数据就是原版那套：抓 yikm.net 列表页，取「所有游戏」区块里的 div.col-md-3.col-xs-6，
+ * 解析 img src / h4 a 的标题与链接；page 从 0 开始翻页；点卡片进游戏播放页。
  */
 public class GameActivity extends Activity {
 
-    private Board board;
-    private TextView tvScore, tvBest;
+    private static final String BASE = "https://www.yikm.net";
+    private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+
+    private static final String[] TITLES = {"街机游戏", "FC游戏", "GBA游戏", "SFC游戏", "NDS游戏", "MD游戏"};
+    private static final String[] TAILS = {"tag=9&e=", "tag=0&e=0", "tag=&e=2", "tag=&e=5", "tag=&e=7", "tag=&e=3"};
+
+    private static final int BG = 0xFFF3F4F6;
+    private static final int WHITE = 0xFFFFFFFF;
+    private static final int TEXT1 = 0xFF111111;
+    private static final int TEXT2 = 0xFF757575;
+    private static final int GREEN = 0xFF4CAF50;
+    private static final int LINE = 0xFFE8E8E8;
+
+    private static final Pattern ITEM_SPLIT = Pattern.compile("col-md-3\\s+col-xs-6");
+    private static final Pattern IMG = Pattern.compile("<img[^>]+src=\"([^\"]+)\"");
+    private static final Pattern LINK = Pattern.compile("card-caption[^>]*>\\s*<a[^>]+href=\"([^\"]+)\"[^>]*>([^<]*)</a>");
+
+    private static final class Game {
+        String img;
+        String title;
+        String href;
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<TextView> tabs = new ArrayList<>();
+    private final List<Page> pages = new ArrayList<>();
+    private RecyclerView rv;
+    private GridAdapter adapter;
+    private LinearLayout emptyBox;
+    private TextView emptyText;
+    private ProgressBar emptyBar;
+
+    private int which = 0;
+
+    /** 每个 tab 一份分页状态：page 从 0 开始，hasMore 到底停，busy 防并发 */
+    private static final class Page {
+        final List<Game> list = new ArrayList<>();
+        int next = 0;
+        boolean busy = false;
+        boolean ended = false;
+        boolean firstLoaded = false;
+        String error;
+    }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Adaptive.edgeToEdge(this);
-        buildUi();
-    }
+        Src.lightBar(this);
 
-    private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF14100E);
-        root.setPadding(Icons.dp(this, 18), Icons.dp(this, 18), Icons.dp(this, 18), Icons.dp(this, 18));
+        root.setBackgroundColor(BG);
 
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        // ---------- 顶栏（原版 MaterialToolbar，白底绿字标题） ----------
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setBackgroundColor(WHITE);
+        head.setElevation(Icons.dp(this, 2));
+        head.setPadding(Icons.dp(this, 4), Src.statusBar(this) + Icons.dp(this, 4), Icons.dp(this, 12), Icons.dp(this, 4));
 
         ImageView back = new ImageView(this);
-        Icons.set(back, "back", 0xFFF7F0EB);
-        back.setPadding(Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8));
+        Icons.set(back, "back", GREEN);
+        back.setPadding(Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10));
         Icons.press(back);
         back.setOnClickListener(v -> finish());
-        top.addView(back, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
+        head.addView(back, new LinearLayout.LayoutParams(Icons.dp(this, 44), Icons.dp(this, 44)));
 
-        TextView title = Icons.label(this, "2048", 17f, 0xFFF7F0EB);
+        TextView title = Icons.label(this, "怀旧游戏", 20f, TEXT1);
         Icons.bold(title);
-        title.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = Icons.dp(this, 8);
-        title.setLayoutParams(tlp);
-        top.addView(title);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Icons.dp(this, 6);
+        head.addView(title, tlp);
+        root.addView(head);
 
-        ImageView restart = new ImageView(this);
-        Icons.set(restart, "loop", 0xFFF7F0EB);
-        restart.setPadding(Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8));
-        Icons.press(restart);
-        restart.setOnClickListener(v -> board.reset());
-        top.addView(restart, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
-        root.addView(top);
+        // ---------- TabLayout：6 个平台，选中绿字 + 绿色下划线 ----------
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setBackgroundColor(WHITE);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setPadding(Icons.dp(this, 8), 0, Icons.dp(this, 8), 0);
+        for (int i = 0; i < TITLES.length; i++) {
+            final int idx = i;
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.setClickable(true);
+            col.setPadding(Icons.dp(this, 12), 0, Icons.dp(this, 12), 0);
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = Icons.dp(this, 14);
-        bar.setLayoutParams(blp);
-        tvScore = scoreBox(bar, "得分", "0");
-        tvBest = scoreBox(bar, "最高", String.valueOf(best()));
-        root.addView(bar);
+            TextView t = new TextView(this);
+            t.setText(TITLES[i]);
+            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+            t.setIncludeFontPadding(false);
+            t.setPadding(0, Icons.dp(this, 12), 0, Icons.dp(this, 10));
+            col.addView(t);
 
-        board = new Board(this);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = Icons.dp(this, 14);
-        board.setLayoutParams(glp);
-        board.onScore = s -> {
-            tvScore.setText(String.valueOf(s));
-            if (s > best()) {
-                saveBest(s);
-                tvBest.setText(String.valueOf(s));
+            View ind = new View(this);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Icons.dp(this, 24), Icons.dp(this, 3));
+            ilp.gravity = Gravity.CENTER_HORIZONTAL;
+            ind.setLayoutParams(ilp);
+            GradientDrawable ig = new GradientDrawable();
+            ig.setColor(GREEN);
+            ig.setCornerRadius(Icons.dp(this, 1.5f));
+            ind.setBackground(ig);
+            col.addView(ind);
+
+            col.setTag(new Object[]{t, ind});
+            Icons.press(col);
+            col.setOnClickListener(v -> pick(idx));
+            tabs.add(t);
+            tabRow.addView(col, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        hs.addView(tabRow);
+        root.addView(hs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(LINE);
+        root.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Icons.dp(this, 0.5f))));
+
+        // ---------- 三列瀑布流（原版 StaggeredGridLayoutManager(3)） ----------
+        FrameLayout body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        rv = new RecyclerView(this);
+        rv.setBackgroundColor(BG);
+        rv.setClipToPadding(false);
+        rv.setPadding(Icons.dp(this, 4), Icons.dp(this, 4), Icons.dp(this, 4), Icons.dp(this, 16));
+        rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        StaggeredGridLayoutManager lm = new StaggeredGridLayoutManager(3, StaggeredGridLayoutManager.VERTICAL);
+        lm.setGapStrategy(StaggeredGridLayoutManager.GAP_HANDLING_NONE);
+        rv.setLayoutManager(lm);
+        adapter = new GridAdapter();
+        rv.setAdapter(adapter);
+        rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView r, int dx, int dy) {
+                if (dy <= 0) return;
+                StaggeredGridLayoutManager m = (StaggeredGridLayoutManager) r.getLayoutManager();
+                if (m == null) return;
+                int[] last = m.findLastVisibleItemPositions(null);
+                int max = 0;
+                for (int p : last) max = Math.max(max, p);
+                if (max >= adapter.getItemCount() - 6) loadMore(false);
             }
-        };
-        root.addView(board);
+        });
+        body.addView(rv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView tip = Icons.label(this, "上下左右滑动，一样的数字碰在一起就合",
-                10.5f, 0x59F7F0EB);
-        tip.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams t2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        t2.topMargin = Icons.dp(this, 12);
-        tip.setLayoutParams(t2);
-        root.addView(tip);
+        emptyBox = new LinearLayout(this);
+        emptyBox.setOrientation(LinearLayout.VERTICAL);
+        emptyBox.setGravity(Gravity.CENTER);
+        emptyBar = new ProgressBar(this);
+        emptyBox.addView(emptyBar, new LinearLayout.LayoutParams(Icons.dp(this, 30), Icons.dp(this, 30)));
+        emptyText = Icons.label(this, "正在加载…", 13f, TEXT2);
+        LinearLayout.LayoutParams etp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etp.topMargin = Icons.dp(this, 10);
+        emptyBox.addView(emptyText, etp);
+        emptyBox.setOnClickListener(v -> {
+            Page p = page(which);
+            if (!p.busy && (p.error != null || (!p.firstLoaded && p.list.isEmpty()))) {
+                if (p.next > 0) p.next = 0;
+                p.ended = false;
+                p.error = null;
+                loadMore(false);
+            }
+        });
+        body.addView(emptyBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        pick(0);
     }
 
-    private TextView scoreBox(LinearLayout parent, String label, String value) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(Icons.dp(this, 14), Icons.dp(this, 10),
-                Icons.dp(this, 14), Icons.dp(this, 10));
-        box.setBackground(new GlassDrawable(box, Icons.dp(this, 16)));
-        TextView l = Icons.label(this, label, 9.5f, 0x73F7F0EB);
-        l.setGravity(Gravity.CENTER);
-        box.addView(l);
-        TextView v = Icons.label(this, value, 18f, 0xFFFFC9A5);
-        Icons.bold(v);
-        v.setGravity(Gravity.CENTER);
-        box.addView(v);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.rightMargin = Icons.dp(this, 10);
-        parent.addView(box, lp);
-        return v;
+    private Page page(int i) {
+        while (pages.size() <= i) pages.add(new Page());
+        return pages.get(i);
     }
 
-    private int best() {
-        SharedPreferences sp = getSharedPreferences("game2048", MODE_PRIVATE);
-        return sp.getInt("best", 0);
-    }
-
-    private void saveBest(int v) {
-        getSharedPreferences("game2048", MODE_PRIVATE).edit().putInt("best", v).apply();
-    }
-
-    /** 4×4 棋盘，纯自绘 */
-    private static final class Board extends View {
-
-        interface OnScore {
-            void score(int v);
+    private void pick(int idx) {
+        which = idx;
+        for (int i = 0; i < tabs.size(); i++) {
+            TextView t = tabs.get(i);
+            boolean on = i == idx;
+            t.setTextColor(on ? GREEN : TEXT2);
+            t.getPaint().setFakeBoldText(on);
+            View ind = (View) ((View[]) ((View) t.getParent()).getTag())[1];
+            ind.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
         }
-
-        private static final int N = 4;
-        private final int[][] cell = new int[N][N];
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF r = new RectF();
-        private final Random rnd = new Random();
-        private final float[] down = new float[2];
-        private boolean moved = false;
-        private int score = 0;
-        private float appear = 0f;
-        private final Handler h = new Handler(Looper.getMainLooper());
-        OnScore onScore;
-
-        Board(Context c) {
-            super(c);
-            tp.setTextAlign(Paint.Align.CENTER);
-            setBackgroundColor(0x00000000);
-            reset();
+        Page p = page(idx);
+        adapter.reload(p.list);
+        if (!p.firstLoaded && !p.busy) {
+            loadMore(false);
         }
+        updateEmpty();
+    }
 
-        void reset() {
-            for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) cell[y][x] = 0;
-            score = 0;
-            if (onScore != null) onScore.score(0);
-            add();
-            add();
-            appear = 0f;
-            animateIn();
-            invalidate();
+    private void updateEmpty() {
+        Page p = page(which);
+        boolean empty = p.list.isEmpty();
+        emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (!empty) return;
+        if (p.busy) {
+            emptyBar.setVisibility(View.VISIBLE);
+            emptyText.setText("正在加载…");
+        } else if (p.error != null) {
+            emptyBar.setVisibility(View.GONE);
+            emptyText.setText("加载失败：" + p.error + "\n点这里重试");
+            emptyText.setGravity(Gravity.CENTER);
+        } else if (p.ended) {
+            emptyBar.setVisibility(View.GONE);
+            emptyText.setText("这个平台暂时没有游戏");
+            emptyText.setGravity(Gravity.CENTER);
+        } else {
+            emptyBar.setVisibility(View.VISIBLE);
+            emptyText.setText("正在加载…");
         }
+    }
 
-        private void animateIn() {
-            appear = 0f;
-            final long t0 = System.currentTimeMillis();
-            h.removeCallbacksAndMessages(null);
-            h.post(new Runnable() {
-                @Override
-                public void run() {
-                    float t = (System.currentTimeMillis() - t0) / 160f;
-                    appear = Math.min(1f, t);
-                    invalidate();
-                    if (appear < 1f) h.postDelayed(this, 16);
+    private void loadMore(boolean fromBottom) {
+        final int idx = which;
+        final Page p = page(idx);
+        if (p.busy || p.ended) return;
+        p.busy = true;
+        p.error = null;
+        final int pageNo = p.next;
+        final String url = BASE + "/nes?page=" + pageNo + "&" + TAILS[idx];
+        updateEmpty();
+        new Thread(() -> {
+            List<Game> parsed = null;
+            String err = null;
+            try {
+                String html = Src.getSync(url, UA);
+                parsed = parse(html);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "网络异常" : e.getMessage();
+            }
+            final List<Game> got = parsed;
+            final String e2 = err;
+            ui.post(() -> {
+                if (isFinishing()) return;
+                p.busy = false;
+                if (got == null) {
+                    p.error = e2;
+                    if (p.list.isEmpty()) updateEmpty();
+                    else if (idx == which) {
+                        android.widget.Toast.makeText(this, "加载失败：" + e2, android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    return;
                 }
+                p.firstLoaded = true;
+                p.next = pageNo + 1;
+                if (got.isEmpty()) p.ended = true;
+                if (idx == which) {
+                    int before = p.list.size();
+                    p.list.addAll(got);
+                    adapter.notifyItemRangeInserted(before, got.size());
+                    if (p.list.isEmpty()) updateEmpty();
+                } else {
+                    p.list.addAll(got);
+                }
+            });
+        }).start();
+    }
+
+    /** 原版 C0352：先定位「所有游戏」h2，再取 div.col-md-3.col-xs-6 下的 img / h4 a */
+    private static List<Game> parse(String html) {
+        List<Game> out = new ArrayList<>();
+        if (html == null) return out;
+        int start = html.indexOf("所有游戏");
+        if (start < 0) return out;
+        String sec = html.substring(start);
+        int h2 = sec.indexOf("</h2>");
+        if (h2 > 0) sec = sec.substring(h2);
+        String[] parts = ITEM_SPLIT.split(sec);
+        for (int i = 1; i < parts.length; i++) {
+            String chunk = parts[i];
+            // 截断到下一块卡片的边界，最多取 1200 字符避免跨到页脚
+            if (chunk.length() > 1500) chunk = chunk.substring(0, 1500);
+            Matcher lm = LINK.matcher(chunk);
+            if (!lm.find()) continue;
+            Game g = new Game();
+            g.href = lm.group(1);
+            g.title = lm.group(2).replace("&nbsp;", " ").trim();
+            Matcher im = IMG.matcher(chunk);
+            g.img = im.find() ? im.group(1) : "";
+            if (TextUtils.isEmpty(g.title) && TextUtils.isEmpty(g.href)) continue;
+            out.add(g);
+        }
+        return out;
+    }
+
+    // ==================== 三列卡片（item_game.xml） ====================
+    private class GridAdapter extends RecyclerView.Adapter<GridAdapter.VH> {
+        private final List<Game> data = new ArrayList<>();
+        private final int side;
+
+        GridAdapter() {
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int margins = Icons.dp(GameActivity.this, 4) * 2;   // rv padding
+            side = (w - margins) / 3;
+        }
+
+        void reload(List<Game> list) {
+            data.clear();
+            data.addAll(list);
+            notifyDataSetChanged();
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            FrameLayout wrap = new FrameLayout(GameActivity.this);
+            RecyclerView.LayoutParams wlp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wrap.setLayoutParams(wlp);
+            wrap.setPadding(Icons.dp(GameActivity.this, 5), Icons.dp(GameActivity.this, 5),
+                    Icons.dp(GameActivity.this, 5), Icons.dp(GameActivity.this, 5));
+
+            FrameLayout card = new FrameLayout(GameActivity.this);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(WHITE);
+            bg.setCornerRadius(Icons.dp(GameActivity.this, 6));
+            card.setBackground(bg);
+            card.setClipToOutline(true);
+            card.setElevation(Icons.dp(GameActivity.this, 1.5f));
+            wrap.addView(card, new FrameLayout.LayoutParams(side - Icons.dp(GameActivity.this, 10),
+                    side - Icons.dp(GameActivity.this, 10)));
+
+            ImageView img = new ImageView(GameActivity.this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setBackgroundColor(0xFFE6E6E6);
+            card.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+
+            TextView tv = new TextView(GameActivity.this);
+            tv.setTextSize(10f);
+            tv.setTextColor(WHITE);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setBackgroundColor(0x40000000);
+            tv.setPadding(Icons.dp(GameActivity.this, 12), Icons.dp(GameActivity.this, 4),
+                    Icons.dp(GameActivity.this, 12), Icons.dp(GameActivity.this, 4));
+            card.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+            return new VH(wrap, img, tv);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            Game g = data.get(pos);
+            h.title.setText(g.title);
+            if (!TextUtils.isEmpty(g.img)) {
+                Glide.with(GameActivity.this).load(g.img)
+                        .placeholder(new android.graphics.drawable.ColorDrawable(0xFFE6E6E6))
+                        .error(new android.graphics.drawable.ColorDrawable(0xFFE0E0E0))
+                        .into(h.img);
+            } else {
+                Glide.with(GameActivity.this).clear(h.img);
+                h.img.setImageDrawable(new android.graphics.drawable.ColorDrawable(0xFFE6E6E6));
+            }
+            h.itemView.setOnClickListener(v -> {
+                Haptics.tap(GameActivity.this);
+                String link = g.href != null && g.href.startsWith("http") ? g.href : BASE + g.href;
+                Intent i = new Intent(GameActivity.this, WebViewActivity.class);
+                i.putExtra(WebViewActivity.EXTRA_URL, link);
+                i.putExtra(WebViewActivity.EXTRA_TITLE, g.title);
+                startActivity(i);
             });
         }
 
-        private void add() {
-            int empty = 0;
-            for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) if (cell[y][x] == 0) empty++;
-            if (empty == 0) return;
-            int at = rnd.nextInt(empty);
-            for (int y = 0; y < N; y++) {
-                for (int x = 0; x < N; x++) {
-                    if (cell[y][x] != 0) continue;
-                    if (at-- == 0) {
-                        cell[y][x] = rnd.nextInt(10) == 0 ? 4 : 2;
-                        return;
-                    }
-                }
-            }
-        }
-
         @Override
-        protected void onDraw(Canvas c) {
-            int w = getWidth();
-            int hh = getHeight();
-            int side = Math.min(w, hh);
-            float pad = side * 0.025f;
-            float gap = side * 0.022f;
-            float cs = (side - pad * 2 - gap * 3) / 4f;
-            float ox = (w - side) / 2f + pad;
-
-            // 底板
-            r.set(ox - pad, pad + (hh - side) / 2f, ox + side - pad, pad + (hh - side) / 2f + side);
-            p.setColor(0x1FFFFFFF);
-            c.drawRoundRect(r, side * 0.05f, side * 0.05f, p);
-
-            for (int y = 0; y < N; y++) {
-                for (int x = 0; x < N; x++) {
-                    float left = ox + x * (cs + gap);
-                    float top = pad + (hh - side) / 2f + y * (cs + gap);
-                    r.set(left, top, left + cs, top + cs);
-                    p.setColor(0x14FFFFFF);
-                    c.drawRoundRect(r, cs * 0.16f, cs * 0.16f, p);
-                    int v = cell[y][x];
-                    if (v == 0) continue;
-                    p.setColor(bgOf(v));
-                    c.drawRoundRect(r, cs * 0.16f, cs * 0.16f, p);
-                    tp.setColor(v <= 4 ? 0xFF3A2A22 : 0xFFFFFFFF);
-                    tp.setTextSize(cs * (v >= 1000 ? 0.30f : v >= 100 ? 0.36f : 0.42f));
-                    tp.setFakeBoldText(true);
-                    tp.setShader(null);
-                    float cy = r.centerY() - (tp.descent() + tp.ascent()) / 2f;
-                    c.drawText(String.valueOf(v), r.centerX(), cy, tp);
-                }
-            }
+        public int getItemCount() {
+            return data.size();
         }
 
-        private int bgOf(int v) {
-            switch (v) {
-                case 2: return 0xFFEFE3D8;
-                case 4: return 0xFFEBD7BD;
-                case 8: return 0xFFF2B179;
-                case 16: return 0xFFF59A5C;
-                case 32: return 0xFFF57C5F;
-                case 64: return 0xFFF45E3C;
-                case 128: return 0xFFEDCF72;
-                case 256: return 0xFFEDCC61;
-                case 512: return 0xFFEDC850;
-                case 1024: return 0xFFEDC53F;
-                case 2048: return 0xFFEDC22E;
-                default: return 0xFFEF6C4D;
-            }
-        }
+        class VH extends RecyclerView.ViewHolder {
+            final ImageView img;
+            final TextView title;
 
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    down[0] = e.getX();
-                    down[1] = e.getY();
-                    moved = false;
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (moved) return true;
-                    float dx = e.getX() - down[0];
-                    float dy = e.getY() - down[1];
-                    if (Math.abs(dx) < Icons.dp(getContext(), 24)
-                            && Math.abs(dy) < Icons.dp(getContext(), 24)) return true;
-                    boolean ok;
-                    if (Math.abs(dx) > Math.abs(dy)) ok = slide(dx > 0 ? 3 : 2);
-                    else ok = slide(dy > 0 ? 1 : 0);
-                    if (ok) {
-                        add();
-                        animateIn();
-                        Haptics.tick(getContext());
-                        if (onScore != null) onScore.score(score);
-                    }
-                    invalidate();
-                    return true;
+            VH(View v, ImageView img, TextView title) {
+                super(v);
+                this.img = img;
+                this.title = title;
             }
-            return super.onTouchEvent(e);
-        }
-
-        /** dir: 0 上 1 下 2 左 3 右 */
-        private boolean slide(int dir) {
-            boolean changed = false;
-            int[] line = new int[N];
-            int[] out = new int[N];
-            for (int i = 0; i < N; i++) {
-                for (int j = 0; j < N; j++) {
-                    int x, y;
-                    if (dir == 2 || dir == 3) {
-                        y = i;
-                        x = dir == 2 ? j : N - 1 - j;
-                    } else {
-                        x = i;
-                        y = dir == 0 ? j : N - 1 - j;
-                    }
-                    line[j] = cell[y][x];
-                }
-                int n = 0;
-                for (int j = 0; j < N; j++) {
-                    if (line[j] == 0) continue;
-                    if (n > 0 && out[n - 1] == line[j]) {
-                        out[n - 1] *= 2;
-                        score += out[n - 1];
-                        n--;
-                    } else {
-                        out[n++] = line[j];
-                    }
-                }
-                for (int j = n; j < N; j++) out[j] = 0;
-                for (int j = 0; j < N; j++) {
-                    int x, y;
-                    if (dir == 2 || dir == 3) {
-                        y = i;
-                        x = dir == 2 ? j : N - 1 - j;
-                    } else {
-                        x = i;
-                        y = dir == 0 ? j : N - 1 - j;
-                    }
-                    if (cell[y][x] != out[j]) {
-                        cell[y][x] = out[j];
-                        changed = true;
-                    }
-                }
-            }
-            return changed;
         }
     }
 }

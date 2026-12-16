@@ -426,7 +426,7 @@ public final class StorePanel {
         TextView name;
         TextView label;
         TextView size;
-        TextView time;
+        TextView content;
         TextView btn;
 
         VH(View v) {
@@ -438,44 +438,51 @@ public final class StorePanel {
             LinearLayout meta = (LinearLayout) col.getChildAt(1);
             label = (TextView) meta.getChildAt(0);
             size = (TextView) meta.getChildAt(1);
-            time = (TextView) col.getChildAt(2);
+            content = (TextView) col.getChildAt(2);
             btn = (TextView) row.getChildAt(2);
         }
     }
 
+    /** 严格照原版 item_app_list.xml：白卡 margin 5dp、48dp 灰底图标卡片、14sp 名称、
+     *  「标签 + 大小」一行、10sp 单行说明、56x28 圆角 20dp 绿色「查看」按钮 */
     private View card() {
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(12), dp(11), dp(12), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(SURFACE);
-        bg.setCornerRadius(dp(8));
-        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x12000000), bg, null));
+        bg.setCornerRadius(dp(4));
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x14000000), bg, null));
+        card.setElevation(dp(0.5f));
         RecyclerView.LayoutParams clp = new RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(8);
+        int m = dp(5);
+        clp.setMargins(m, m, m, m);
         card.setLayoutParams(clp);
 
         ImageView ic = new ImageView(act);
-        ic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
         GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(0xFFEDEDED);
-        ibg.setCornerRadius(dp(10));
+        ibg.setColor(0xFFF3F4F6);
+        ibg.setCornerRadius(dp(4));
         ic.setBackground(ibg);
         ic.setClipToOutline(true);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        ilp.leftMargin = dp(12);
         ilp.rightMargin = dp(12);
+        ilp.topMargin = dp(12);
+        ilp.bottomMargin = dp(12);
         card.addView(ic, ilp);
 
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), dp(12), dp(10));
         card.addView(col, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView name = new TextView(act);
         name.setTextSize(14f);
-        name.setTextColor(TEXT1);
+        name.setTextColor(0xFF000000);
         name.setMaxLines(1);
         name.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(name);
@@ -488,12 +495,16 @@ public final class StorePanel {
         meta.setLayoutParams(mlp);
 
         TextView lb = new TextView(act);
-        lb.setTextSize(9.5f);
+        lb.setTextSize(10f);
         lb.setTextColor(Color.WHITE);
+        lb.setGravity(Gravity.CENTER);
+        lb.setSingleLine(true);
+        lb.setIncludeFontPadding(false);
+        lb.setPadding(dp(5), dp(2), dp(5), dp(2));
         GradientDrawable lbg = new GradientDrawable();
-        lbg.setCornerRadius(dp(3));
+        lbg.setCornerRadius(dp(4));
+        lbg.setColor(RED);
         lb.setBackground(lbg);
-        lb.setPadding(dp(4), dp(1), dp(4), dp(1));
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         llp.rightMargin = dp(5);
@@ -505,26 +516,29 @@ public final class StorePanel {
         meta.addView(sz);
         col.addView(meta);
 
-        TextView time = new TextView(act);
-        time.setTextSize(10f);
-        time.setTextColor(TEXT3);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+        TextView content = new TextView(act);
+        content.setTextSize(10f);
+        content.setTextColor(TEXT2);
+        content.setSingleLine(true);
+        content.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ctp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(2);
-        time.setLayoutParams(tlp);
-        col.addView(time);
+        ctp.topMargin = dp(3);
+        content.setLayoutParams(ctp);
+        col.addView(content);
 
         TextView btn = new TextView(act);
         btn.setText("查看");
         btn.setTextSize(10f);
         btn.setTextColor(Color.WHITE);
         btn.setGravity(Gravity.CENTER);
+        btn.setIncludeFontPadding(false);
         GradientDrawable bbg = new GradientDrawable();
         bbg.setColor(GREEN);
-        bbg.setCornerRadius(dp(14));
+        bbg.setCornerRadius(dp(20));
         btn.setBackground(bbg);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(56), dp(28));
-        blp.leftMargin = dp(8);
+        blp.rightMargin = dp(12);
         card.addView(btn, blp);
         return card;
     }
@@ -534,7 +548,7 @@ public final class StorePanel {
         boolean vip = o.optBoolean("isVip");
         h.label.setText(vip ? "推荐" : "免费");
         GradientDrawable lbg = new GradientDrawable();
-        lbg.setCornerRadius(dp(3));
+        lbg.setCornerRadius(dp(4));
         lbg.setColor(vip ? RED : GREEN);
         h.label.setBackground(lbg);
 
@@ -543,7 +557,8 @@ public final class StorePanel {
         h.size.setVisibility(hasSize ? View.VISIBLE : View.GONE);
         if (hasSize) h.size.setText(size);
 
-        h.time.setText(fmt(o.optString("createTime")));
+        String cat = o.optString("categoryTitle");
+        h.content.setText("null".equals(cat) ? "" : cat);
 
         String icon = o.optString("icon");
         if (!icon.isEmpty()) {

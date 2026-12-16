@@ -48,7 +48,11 @@ public final class Src {
     }
 
     public static String getSync(String url) throws IOException {
-        Request r = new Request.Builder().url(url).header("User-Agent", UA).build();
+        return getSync(url, UA);
+    }
+
+    public static String getSync(String url, String ua) throws IOException {
+        Request r = new Request.Builder().url(url).header("User-Agent", ua).build();
         Response resp = HTTP.newCall(r).execute();
         ResponseBody body = resp.body();
         String s = body == null ? "" : body.string();

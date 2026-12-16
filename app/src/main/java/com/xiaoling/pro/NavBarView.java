@@ -28,6 +28,8 @@ public class NavBarView extends LinearLayout {
     private final PathInterpolator ease = new PathInterpolator(0.22f, 1.06f, 0.30f, 1f);
 
     private int selected = 0;
+    /** 深色页（首页/解析/我的）用暖黑玻璃 + 半透明绿胶囊；浅色页（软件/工具）用白底 + 实心绿胶囊 */
+    private boolean light = false;
     private float pos = 0f;
     private float from = 0f;
     private float to = 0f;
@@ -50,11 +52,17 @@ public class NavBarView extends LinearLayout {
 
     private void init() {
         setWillNotDraw(false);
-        fill.setColor(0x474CAF50);
+        fill.setColor(0xFF4CAF50);
         stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 0.9f)));
-        stroke.setColor(0x8A4CAF50);
-        halo.setColor(0x2B4CAF50);
+        stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1f)));
+        stroke.setColor(0x40FFFFFF);
+        halo.setColor(0x3D4CAF50);
+    }
+
+    public void setLight(boolean l) {
+        if (light == l) return;
+        light = l;
+        invalidate();
     }
 
     public int getSelectedIndex() {
@@ -118,15 +126,29 @@ public class NavBarView extends LinearLayout {
         r.set(left, insetY, right, getHeight() - insetY);
         float rad = r.height() / 2f;
 
-        // 柔光垫底
-        h.set(r.left - dp(1.5f), r.top - dp(1.5f), r.right + dp(1.5f), r.bottom + dp(1.5f));
-        canvas.drawRoundRect(h, rad + dp(1.5f), rad + dp(1.5f), halo);
-
-        fill.setShader(new LinearGradient(r.left, r.top, r.left, r.bottom,
-                0x5A4CAF50, 0x1A4CAF50, Shader.TileMode.CLAMP));
-        canvas.drawRoundRect(r, rad, rad, fill);
-        fill.setShader(null);
-        canvas.drawRoundRect(r, rad, rad, stroke);
+        if (light) {
+            // 浅色页：实心绿胶囊 + 一圈白色内高光
+            halo.setColor(0x1F4CAF50);
+            stroke.setColor(0x33FFFFFF);
+            h.set(r.left - dp(1f), r.top + dp(2.5f), r.right + dp(1f), r.bottom + dp(4.5f));
+            canvas.drawRoundRect(h, rad + dp(1f), rad + dp(1f), halo);
+            fill.setShader(new LinearGradient(r.left, r.top, r.left, r.bottom,
+                    0xFF63C26B, 0xFF3E9E46, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(r, rad, rad, fill);
+            fill.setShader(null);
+            canvas.drawRoundRect(r, rad, rad, stroke);
+        } else {
+            // 深色页：柔光垫底 + 半透明绿玻璃胶囊 + 绿色细描边
+            halo.setColor(0x334CAF50);
+            stroke.setColor(0xB34CAF50);
+            h.set(r.left - dp(2f), r.top - dp(2f), r.right + dp(2f), r.bottom + dp(2f));
+            canvas.drawRoundRect(h, rad + dp(2f), rad + dp(2f), halo);
+            fill.setShader(new LinearGradient(r.left, r.top, r.left, r.bottom,
+                    0x994CAF50, 0x334CAF50, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(r, rad, rad, fill);
+            fill.setShader(null);
+            canvas.drawRoundRect(r, rad, rad, stroke);
+        }
         super.dispatchDraw(canvas);
     }
 }

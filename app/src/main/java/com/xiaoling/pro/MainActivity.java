@@ -242,16 +242,10 @@ public class MainActivity extends AppCompatActivity {
     private void initStyle() {
         Glass.apply(searchBox, 27);
         Glass.apply(playerBar, 22);
-        // 底栏单独一层：深色磨砂渐变 + 一圈极细高光，比套通用玻璃更挺，也不跟页面底色糊在一起
+        // 底栏的底色跟页面走：首页/解析/我的 是暖黑玻璃，软件/工具 是白底绿胶囊（见 applyNavSkin）
         if (navBar != null) {
-            GradientDrawable nav = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xF2222A35, 0xF210141B});
-            nav.setCornerRadius(Icons.dp(this, 27));
-            nav.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x1FFFFFFF);
-            navBar.setBackground(nav);
             navBar.setClipToOutline(true);
-            navBar.setElevation(Icons.dp(this, 10));
+            applyNavSkin(TAB_HOME);
         }
 
         // 搜索栏是固定悬浮的：列表滚到它下面时用渐隐收边，不要一刀切掉半张卡片
@@ -1684,6 +1678,28 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 导航 ====================
+    /** 底栏两套皮肤：软件/工具 是原版那种浅色页面 → 白底 + 实心绿胶囊；其余是暗色玻璃页面 → 暖黑玻璃 + 半透明绿胶囊 */
+    private void applyNavSkin(int t) {
+        if (navBar == null) return;
+        boolean lightNav = t == TAB_APPS || t == TAB_TOOLS;
+        navBar.setLight(lightNav);
+        GradientDrawable nav;
+        if (lightNav) {
+            nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xFFFFFFFF, 0xFFFFFFFF});
+            nav.setCornerRadius(Icons.dp(this, 28));
+            nav.setStroke(Math.max(1, Icons.dp(this, 1f)), 0xFFE4E4E4);
+            navBar.setElevation(Icons.dp(this, 6));
+        } else {
+            nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xF2352D27, 0xF2181512});
+            nav.setCornerRadius(Icons.dp(this, 28));
+            nav.setStroke(Math.max(1, Icons.dp(this, 0.9f)), 0x38FFFFFF);
+            navBar.setElevation(Icons.dp(this, 10));
+        }
+        navBar.setBackground(nav);
+    }
+
     private void initNav() {
         if (navBar == null) return;
         navBar.removeAllViews();
@@ -1703,11 +1719,11 @@ public class MainActivity extends AppCompatActivity {
                     Icons.dp(this, 22), Icons.dp(this, 22));
             ilp.gravity = Gravity.CENTER_HORIZONTAL;
             ic.setLayoutParams(ilp);
-            Icons.set(ic, TAB_ICON[i], i == 0 ? 0xFF7BE495 : 0xCCFFFFFF);
+            Icons.set(ic, TAB_ICON[i], i == 0 ? 0xFFFFFFFF : 0xB3FFFFFF);
             item.addView(ic);
 
             TextView tv = Icons.label(this, TAB_TEXT[i], 11.5f,
-                    i == 0 ? 0xFF7BE495 : 0xCCFFFFFF);
+                    i == 0 ? 0xFFFFFFFF : 0xB3FFFFFF);
             tv.setLetterSpacing(0.01f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1777,11 +1793,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void setTab(int t) {
         tab = t;
+        boolean lightNav = t == TAB_APPS || t == TAB_TOOLS;
+        applyNavSkin(t);
         for (int i = 0; i < TAB_COUNT; i++) {
             if (navIcons[i] == null) continue;
             boolean on = i == t;
-            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFF7BE495 : 0xCCFFFFFF);
-            navLabels[i].setTextColor(on ? 0xFF7BE495 : 0xCCFFFFFF);
+            int offColor = lightNav ? 0xFF8E8E8E : 0xB3FFFFFF;
+            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFFFFFFFF : offColor);
+            navLabels[i].setTextColor(on ? 0xFFFFFFFF : offColor);
         }
         // 选中的那格整体托起来一点，图标再弹一下，比只换颜色有"按下去"的手感
         for (int i = 0; i < TAB_COUNT; i++) {
