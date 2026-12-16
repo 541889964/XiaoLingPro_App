@@ -2,88 +2,82 @@ package com.xiaoling.pro;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.model.GlideUrl;
+import com.bumptech.glide.load.model.Headers;
 import com.bumptech.glide.request.RequestOptions;
-import com.bumptech.glide.load.resource.bitmap.CenterCrop;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 影视大全：照原版 activity_movie 的版式——大标题 + 搜索框 + 分类 tab + 三列封面网格。
- * 数据走苹果CMS接口，进页先拉分类，再按分类分页拉片。
+ * 影视大全 —— 逻辑照原版 MovieActivity：
+ * 豆瓣六个 tab（国产剧 / 电影 / 综艺 / 动漫 / 韩剧 / 美剧），每页 30 条，往下翻页；
+ * 点一张海报拿片名进「线路搜索」，搜索页里再选集、播放。
+ *
+ * 版式照原版（大标题 + 搜索 + 分类条 + 三列瀑布流海报 + 角标集数/评分），
+ * 颜色是小灵自己的暗色液态玻璃。
  */
 public class MovieActivity extends Activity {
 
-    private static final String API = "https://jyzyapi.com/provide/vod/";
-    private static final int BG = 0xFFF3F4F6;
-    private static final int WHITE = 0xFFFFFFFF;
+    private static final int BG = 0xFF12100E;
+    private static final int CARD = 0x14FFFFFF;
+    private static final int TEXT = 0xFFF5EFE9;
+    private static final int SUB = 0x8CFFFFFF;
     private static final int GREEN = 0xFF4CAF50;
-    private static final int TEXT = 0xFF111111;
-    private static final int SUB = 0xFF757575;
-    private static final int LINE = 0xFFE3E3E3;
 
-    private final List<String[]> types = new ArrayList<>();   // [type_id, type_name]
-    private final List<JSONObject> data = new ArrayList<>();
-    private String typeId = "";
-    private String keyword = "";
-    private int page = 0;
+    private final List<MovieApi.Poster> data = new ArrayList<>();
+    private int tab = 0;
+    private int pageStart = 0;
     private boolean loading = false;
     private boolean ended = false;
 
     private Adapter adapter;
     private RecyclerView rv;
-    private LinearLayout tabRow;
     private TextView empty;
-    private EditText input;
-
+    private final List<TextView> chips = new ArrayList<>();
     private int cellW;
-    private int cellH;
+    private int gap;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Adaptive.edgeToEdge(this);
-        Src.lightBar(this);
+        getWindow().setStatusBarColor(BG);
 
         int w = getResources().getDisplayMetrics().widthPixels;
-        cellW = (w - Icons.dp(this, 20)) / 3;
-        cellH = cellW * 4 / 3;
+        gap = Icons.dp(this, 6);
+        cellW = (w - Icons.dp(this, 16) * 2 - gap * 2) / 3;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        // ── 标题行 ──
+        // ── 顶栏：返回 + 影视大全 + 搜索 ──
         LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        int pad = Icons.dp(this, 12);
-        head.setPadding(pad, Src.statusBar(this) + Icons.dp(this, 6), pad, 0);
+        head.setPadding(Icons.dp(this, 12), Src.statusBar(this) + Icons.dp(this, 6),
+                Icons.dp(this, 12), 0);
 
         ImageView back = new ImageView(this);
         Icons.set(back, "back", TEXT);
@@ -94,355 +88,241 @@ public class MovieActivity extends Activity {
 
         TextView title = Icons.label(this, "影视大全", 24f, TEXT);
         Icons.bold(title);
+        title.setLetterSpacing(0.02f);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = Icons.dp(this, 6);
         head.addView(title, tlp);
 
-        ImageView refresh = new ImageView(this);
-        Icons.set(refresh, "loop", SUB);
-        refresh.setPadding(Icons.dp(this, 9), Icons.dp(this, 9), Icons.dp(this, 9), Icons.dp(this, 9));
-        Icons.press(refresh);
-        refresh.setOnClickListener(v -> {
+        LinearLayout search = new LinearLayout(this);
+        search.setGravity(Gravity.CENTER);
+        search.setBackground(new GlassDrawable(search, Icons.dp(this, 20)));
+        Icons.press(search);
+        ImageView si = new ImageView(this);
+        Icons.set(si, "search", 0xE6FFFFFF);
+        search.addView(si, new LinearLayout.LayoutParams(Icons.dp(this, 20), Icons.dp(this, 20)));
+        search.setOnClickListener(v -> {
             Haptics.tap(this);
-            reload();
+            startActivity(new Intent(this, MovieSearchActivity.class));
         });
-        head.addView(refresh, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
+        head.addView(search, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
         root.addView(head);
 
-        // ── 搜索行：圆角描边输入框 + 绿按钮 ──
-        LinearLayout searchRow = new LinearLayout(this);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        searchRow.setPadding(Icons.dp(this, 20), Icons.dp(this, 10), Icons.dp(this, 20), Icons.dp(this, 6));
-
-        FrameLayout box = new FrameLayout(this);
-        GradientDrawable boxBg = new GradientDrawable();
-        boxBg.setColor(WHITE);
-        boxBg.setCornerRadius(Icons.dp(this, 20));
-        boxBg.setStroke(Icons.dp(this, 1), LINE);
-        box.setBackground(boxBg);
-
-        input = new EditText(this);
-        input.setSingleLine(true);
-        input.setTextSize(14f);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(0xFF9E9E9E);
-        input.setHint("搜索电影或电视剧");
-        input.setBackground(null);
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        input.setPadding(Icons.dp(this, 16), 0, Icons.dp(this, 14), 0);
-        box.addView(input, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 44)));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, Icons.dp(this, 44), 1f);
-        searchRow.addView(box, blp);
-
-        input.setOnEditorActionListener((v, actionId, event) -> {
-            doSearch();
-            return true;
-        });
-
-        TextView go = Icons.label(this, "搜索", 14f, WHITE);
-        go.setGravity(Gravity.CENTER);
-        GradientDrawable goBg = new GradientDrawable();
-        goBg.setColor(GREEN);
-        goBg.setCornerRadius(Icons.dp(this, 20));
-        go.setBackground(goBg);
-        Icons.bold(go);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Icons.dp(this, 72), Icons.dp(this, 44));
-        glp.leftMargin = Icons.dp(this, 10);
-        Icons.press(go);
-        go.setOnClickListener(v -> doSearch());
-        searchRow.addView(go, glp);
-        root.addView(searchRow);
-
-        // ── 分类 tab ──
+        // ── 六个分类胶囊 ──
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
-        hs.setClipToPadding(false);
-        tabRow = new LinearLayout(this);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(Icons.dp(this, 10), Icons.dp(this, 4), Icons.dp(this, 10), 0);
+        tabRow.setPadding(Icons.dp(this, 16), Icons.dp(this, 12), Icons.dp(this, 16), Icons.dp(this, 6));
+        for (int i = 0; i < MovieApi.TABS.length; i++) {
+            final int idx = i;
+            TextView t = Icons.label(this, MovieApi.TABS[i], 13f, SUB);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(Icons.dp(this, 14), Icons.dp(this, 7),
+                    Icons.dp(this, 14), Icons.dp(this, 7));
+            Icons.press(t);
+            t.setOnClickListener(v -> {
+                if (tab == idx) return;
+                Haptics.tap(this);
+                tab = idx;
+                paintChips();
+                reload();
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Icons.dp(this, 8);
+            tabRow.addView(t, clp);
+            chips.add(t);
+        }
         hs.addView(tabRow);
         root.addView(hs);
 
-        // ── 网格 ──
+        // ── 三列瀑布流 ──
         FrameLayout body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         rv = new RecyclerView(this);
         rv.setClipToPadding(false);
-        rv.setPadding(Icons.dp(this, 6), Icons.dp(this, 6), Icons.dp(this, 6), Icons.dp(this, 12));
-        rv.setLayoutManager(new GridLayoutManager(this, 3));
+        rv.setPadding(Icons.dp(this, 16), Icons.dp(this, 8), Icons.dp(this, 16), Icons.dp(this, 24));
         rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        StaggeredGridLayoutManager lm =
+                new StaggeredGridLayoutManager(3, StaggeredGridLayoutManager.VERTICAL);
+        lm.setGapStrategy(StaggeredGridLayoutManager.GAP_HANDLING_MOVE_ITEMS_BETWEEN_SPANS);
+        rv.setLayoutManager(lm);
         adapter = new Adapter();
         rv.setAdapter(adapter);
-        body.addView(rv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(body, rlp);
-
         rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView r, int dx, int dy) {
                 if (dy <= 0 || loading || ended) return;
-                GridLayoutManager lm = (GridLayoutManager) r.getLayoutManager();
-                if (lm == null) return;
-                int last = lm.findLastVisibleItemPosition();
-                if (last >= adapter.getItemCount() - 6 || !r.canScrollVertically(1)) loadPage();
+                StaggeredGridLayoutManager g = (StaggeredGridLayoutManager) r.getLayoutManager();
+                if (g == null) return;
+                int[] last = g.findLastVisibleItemPositions(null);
+                int max = 0;
+                for (int v : last) max = Math.max(max, v);
+                if (max >= adapter.getItemCount() - 6 || !r.canScrollVertically(1)) loadMore();
             }
         });
+        body.addView(rv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        empty = Icons.label(this, "", 13f, SUB);
+        empty = Icons.label(this, "正在取片单…", 13f, SUB);
         empty.setGravity(Gravity.CENTER);
-        empty.setVisibility(View.GONE);
         body.addView(empty, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
 
         setContentView(root);
-
-        loadTypes();
+        paintChips();
+        load();
     }
 
-    private void doSearch() {
-        keyword = input.getText().toString().trim();
-        Haptics.tap(this);
-        if (!keyword.isEmpty()) input.clearFocus();
-        loadPageReset();
+    private void paintChips() {
+        for (int i = 0; i < chips.size(); i++) {
+            TextView t = chips.get(i);
+            boolean on = i == tab;
+            t.setTextColor(on ? 0xFF10240F : SUB);
+            t.getPaint().setFakeBoldText(on);
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(Icons.dp(this, 18));
+            if (on) {
+                g.setColor(GREEN);
+            } else {
+                g.setColor(CARD);
+                g.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x1FFFFFFF);
+            }
+            t.setBackground(g);
+        }
     }
 
     private void reload() {
-        keyword = "";
-        input.setText("");
-        loadPageReset();
-    }
-
-    private void loadPageReset() {
-        page = 0;
-        ended = false;
-        loading = false;
         data.clear();
         adapter.notifyDataSetChanged();
-        empty.setVisibility(View.GONE);
-        loadPage();
+        pageStart = 0;
+        ended = false;
+        loading = false;
+        rv.scrollToPosition(0);
+        empty.setText("正在取片单…");
+        empty.setVisibility(View.VISIBLE);
+        load();
     }
 
-    // ── 分类 ──
-    private void loadTypes() {
-        Src.get(API + "?ac=list", new Src.Cb() {
-            @Override
-            public void ok(String s) {
-                try {
-                    JSONObject o = new JSONObject(s);
-                    JSONArray cl = o.optJSONArray("class");
-                    if (cl != null) {
-                        for (int i = 0; i < cl.length(); i++) {
-                            JSONObject c = cl.getJSONObject(i);
-                            types.add(new String[]{c.optString("type_id"), c.optString("type_name")});
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-                paintTabs();
-                typeId = types.isEmpty() ? "" : types.get(0)[0];
-                paintTabs();
-                loadPageReset();
-            }
-
-            @Override
-            public void fail(String m) {
-                paintTabs();
-                loadPageReset();
-            }
-        });
-    }
-
-    private void paintTabs() {
-        tabRow.removeAllViews();
-        List<String[]> all = new ArrayList<>();
-        all.add(new String[]{"", "全部"});
-        all.addAll(types);
-        for (String[] t : all) {
-            final String id = t[0];
-            boolean on = id.equals(typeId);
-            LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(Icons.dp(this, 10), Icons.dp(this, 8), Icons.dp(this, 10), Icons.dp(this, 6));
-
-            TextView tv = Icons.label(this, t[1], 15f, on ? GREEN : SUB);
-            if (on) Icons.bold(tv);
-            cell.addView(tv);
-
-            View line = new View(this);
-            GradientDrawable lg = new GradientDrawable();
-            lg.setColor(GREEN);
-            lg.setCornerRadius(Icons.dp(this, 2));
-            line.setBackground(lg);
-            line.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    Icons.dp(this, 18), Icons.dp(this, 3));
-            lp.topMargin = Icons.dp(this, 5);
-            cell.addView(line, lp);
-
-            Icons.press(cell);
-            cell.setOnClickListener(v -> {
-                if (id.equals(typeId) && keyword.isEmpty()) return;
-                typeId = id;
-                keyword = "";
-                input.setText("");
-                paintTabs();
-                loadPageReset();
-            });
-            tabRow.addView(cell);
-        }
-    }
-
-    // ── 列表 ──
-    private void loadPage() {
+    private void loadMore() {
         if (loading || ended) return;
+        load();
+    }
+
+    /** 照原版 MovieFragment：page_start 每页 +30 */
+    private void load() {
+        if (loading) return;
         loading = true;
-        int next = page + 1;
-        StringBuilder u = new StringBuilder(API).append("?ac=detail&pg=").append(next);
-        if (!typeId.isEmpty()) u.append("&t=").append(typeId);
-        if (!keyword.isEmpty()) {
+        final int start = pageStart;
+        final int tabAt = tab;
+        new Thread(() -> {
+            List<MovieApi.Poster> got = null;
+            String err = null;
             try {
-                u.append("&wd=").append(URLEncoder.encode(keyword, "UTF-8"));
-            } catch (Exception ignored) {
+                got = MovieApi.douban(tabAt, start);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "网络错误" : e.getMessage();
             }
-        }
-        final String url = u.toString();
-
-        Src.get(url, new Src.Cb() {
-            @Override
-            public void ok(String s) {
+            final List<MovieApi.Poster> list = got;
+            final String why = err;
+            Src.UI.post(() -> {
+                if (isFinishing()) return;
                 loading = false;
-                try {
-                    JSONObject o = new JSONObject(s);
-                    JSONArray list = o.optJSONArray("list");
-                    int n = 0;
-                    if (list != null) {
-                        for (int i = 0; i < list.length(); i++) {
-                            data.add(list.getJSONObject(i));
-                            n++;
-                        }
-                    }
-                    page = next;
-                    if (n == 0) ended = true;
-                    adapter.notifyDataSetChanged();
+                if (tabAt != tab) return;          // 切了 tab，旧结果丢掉
+                if (list == null) {
+                    empty.setText("片单没拉下来：" + why);
+                    empty.setVisibility(data.isEmpty() ? View.VISIBLE : View.GONE);
+                    return;
+                }
+                if (list.isEmpty()) {
+                    ended = true;
                     if (data.isEmpty()) {
-                        empty.setText("没搜到，换个词或者换个分类");
-                        empty.setVisibility(View.VISIBLE);
-                    } else {
-                        empty.setVisibility(View.GONE);
-                    }
-                } catch (Exception e) {
-                    if (data.isEmpty()) {
-                        empty.setText("接口没返回内容，点右上角刷新试试");
+                        empty.setText("这个分类暂时没有片");
                         empty.setVisibility(View.VISIBLE);
                     }
+                    return;
                 }
-            }
+                pageStart = start + 30;
+                int from = data.size();
+                data.addAll(list);
+                adapter.notifyItemRangeInserted(from, list.size());
+                empty.setVisibility(View.GONE);
+            });
+        }).start();
+    }
 
+    static GlideUrl doubanImage(String url) {
+        return new GlideUrl(url, new Headers() {
             @Override
-            public void fail(String m) {
-                loading = false;
-                if (data.isEmpty()) {
-                    empty.setText("接口连不上：" + m);
-                    empty.setVisibility(View.VISIBLE);
-                }
+            public Map<String, String> getHeaders() {
+                Map<String, String> m = new HashMap<>();
+                m.put("Referer", MovieApi.referer());
+                m.put("User-Agent", MovieApi.ua());
+                return m;
             }
         });
     }
 
-    /** 苹果CMS 的播放串：来源用 $$$ 分开，集数用 # 分开，名字和地址用 $ 分开。 */
-    static String firstM3u8(String play) {
-        if (play == null || play.isEmpty()) return null;
-        String fallback = null;
-        String[] sources = play.split("\\$\\$\\$");
-        for (String src : sources) {
-            String[] eps = src.split("#");
-            for (String ep : eps) {
-                int i = ep.indexOf('$');
-                if (i <= 0) continue;
-                String u = ep.substring(i + 1).trim();
-                if (u.startsWith("http")) {
-                    if (u.contains(".m3u8")) return u;
-                    if (fallback == null) fallback = u;
-                }
-            }
-        }
-        return fallback;
-    }
-
-    private void play(JSONObject item) {
-        final String name = item.optString("vod_name", "播放");
-        String u = firstM3u8(item.optString("vod_play_url"));
-        if (u != null) {
-            open(name, u);
-            return;
-        }
-        // 列表里没带播放地址就按 id 再问一次
-        String id = item.optString("vod_id");
-        Toast.makeText(this, "正在取片源…", Toast.LENGTH_SHORT).show();
-        Src.get(API + "?ac=detail&ids=" + id, new Src.Cb() {
-            @Override
-            public void ok(String s) {
-                try {
-                    JSONObject o = new JSONObject(s);
-                    JSONArray list = o.optJSONArray("list");
-                    if (list != null && list.length() > 0) {
-                        String u2 = firstM3u8(list.getJSONObject(0).optString("vod_play_url"));
-                        if (u2 != null) {
-                            open(name, u2);
-                            return;
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-                Toast.makeText(MovieActivity.this, "这部暂时没有可播的源", Toast.LENGTH_SHORT).show();
-            }
-
-            @Override
-            public void fail(String m) {
-                Toast.makeText(MovieActivity.this, "取片源失败：" + m, Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
-
-    private void open(String name, String url) {
-        Intent i = new Intent(this, VideoActivity.class);
-        i.putExtra(VideoActivity.EXTRA_URL, url);
-        i.putExtra(VideoActivity.EXTRA_TITLE, name);
-        startActivity(i);
-    }
-
-    // ── 网格 ──
-    class Adapter extends RecyclerView.Adapter<Cell> {
+    // ── 三列海报 ──
+    class Adapter extends RecyclerView.Adapter<VH> {
         @NonNull
         @Override
-        public Cell onCreateViewHolder(@NonNull ViewGroup p, int t) {
-            return new Cell();
+        public VH onCreateViewHolder(@NonNull ViewGroup p, int t) {
+            VH h = new VH();
+            StaggeredGridLayoutManager.LayoutParams lp =
+                    new StaggeredGridLayoutManager.LayoutParams(cellW,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(gap, 0, gap, Icons.dp(MovieActivity.this, 12));
+            h.itemView.setLayoutParams(lp);
+            return h;
         }
 
         @Override
-        public void onBindViewHolder(@NonNull Cell h, int pos) {
-            JSONObject o = data.get(pos);
-            h.name.setText(o.optString("vod_name"));
-            String remark = o.optString("vod_remarks");
-            if (TextUtils.isEmpty(remark)) remark = o.optString("type_name");
-            h.badge.setText(remark);
-            h.badge.setVisibility(TextUtils.isEmpty(remark) ? View.GONE : View.VISIBLE);
-            Glide.with(MovieActivity.this)
-                    .load(o.optString("vod_pic"))
-                    .apply(new RequestOptions()
-                            .transform(new CenterCrop(), new RoundedCorners(Icons.dp(MovieActivity.this, 8)))
-                            .placeholder(0xFFE8E8E8))
-                    .into(h.img);
+        public void onBindViewHolder(@NonNull VH h, int pos) {
+            MovieApi.Poster it = data.get(pos);
+            h.name.setText(it.title);
+
+            float ratio = 1.42f;
+            if (it.coverW > 0 && it.coverH > 0) {
+                ratio = (float) it.coverH / (float) it.coverW;
+            }
+            ratio = Math.max(1.18f, Math.min(1.72f, ratio));
+            int coverH = (int) (cellW * ratio);
+            ViewGroup.LayoutParams ilp = h.cover.getLayoutParams();
+            ilp.height = coverH;
+            h.cover.setLayoutParams(ilp);
+            FrameLayout.LayoutParams nlp = (FrameLayout.LayoutParams) h.name.getLayoutParams();
+            nlp.topMargin = coverH + Icons.dp(MovieActivity.this, 6);
+            h.name.setLayoutParams(nlp);
+
+            String badge = "";
+            if (it.episodes != null && !it.episodes.isEmpty()) badge = it.episodes;
+            else if (it.rate != null && !it.rate.isEmpty()) badge = it.rate + "分";
+            if (badge.isEmpty()) {
+                h.badge.setVisibility(View.GONE);
+            } else {
+                h.badge.setVisibility(View.VISIBLE);
+                h.badge.setText(badge);
+            }
+
+            h.cover.setImageDrawable(null);
+            if (!it.cover.isEmpty()) {
+                Glide.with(MovieActivity.this)
+                        .load(doubanImage(it.cover))
+                        .apply(new RequestOptions().centerCrop())
+                        .into(h.cover);
+            }
+
             h.itemView.setOnClickListener(v -> {
                 Haptics.tap(MovieActivity.this);
-                play(data.get(h.getAdapterPosition()));
+                Intent i = new Intent(MovieActivity.this, MovieSearchActivity.class);
+                i.putExtra(MovieSearchActivity.EXTRA_KEYWORD, it.title);
+                startActivity(i);
             });
         }
 
@@ -452,52 +332,54 @@ public class MovieActivity extends Activity {
         }
     }
 
-    class Cell extends RecyclerView.ViewHolder {
-        final ImageView img;
-        final TextView badge;
+    class VH extends RecyclerView.ViewHolder {
+        final ImageView cover;
         final TextView name;
+        final TextView badge;
 
-        Cell() {
+        VH() {
             super(new FrameLayout(MovieActivity.this));
-            LinearLayout col = new LinearLayout(MovieActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(Icons.dp(MovieActivity.this, 4), Icons.dp(MovieActivity.this, 4),
-                    Icons.dp(MovieActivity.this, 4), Icons.dp(MovieActivity.this, 6));
+            FrameLayout card = (FrameLayout) itemView;
 
-            FrameLayout box = new FrameLayout(MovieActivity.this);
-            img = new ImageView(MovieActivity.this);
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            box.addView(img, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            cover = new ImageView(MovieActivity.this);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable cg = new GradientDrawable();
+            cg.setColor(0x1AFFFFFF);
+            cg.setCornerRadius(Icons.dp(MovieActivity.this, 14));
+            cover.setBackground(cg);
+            cover.setClipToOutline(true);
+            cover.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(),
+                            Icons.dp(MovieActivity.this, 14));
+                }
+            });
+            card.addView(cover, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(MovieActivity.this, 150)));
 
-            badge = Icons.label(MovieActivity.this, "", 10f, 0xFFFFFFFF);
-            GradientDrawable bd = new GradientDrawable();
-            bd.setColor(0xB3000000);
-            bd.setCornerRadius(Icons.dp(MovieActivity.this, 4));
-            badge.setBackground(bd);
-            badge.setPadding(Icons.dp(MovieActivity.this, 5), Icons.dp(MovieActivity.this, 2),
-                    Icons.dp(MovieActivity.this, 5), Icons.dp(MovieActivity.this, 2));
+            badge = Icons.label(MovieActivity.this, "", 9.5f, 0xFFFFFFFF);
+            badge.setPadding(Icons.dp(MovieActivity.this, 6), Icons.dp(MovieActivity.this, 2),
+                    Icons.dp(MovieActivity.this, 6), Icons.dp(MovieActivity.this, 2));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xB3000000);
+            bg.setCornerRadius(Icons.dp(MovieActivity.this, 8));
+            badge.setBackground(bg);
             FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.gravity = Gravity.TOP | Gravity.START;
-            blp.leftMargin = Icons.dp(MovieActivity.this, 5);
-            blp.topMargin = Icons.dp(MovieActivity.this, 5);
-            box.addView(badge, blp);
+            blp.gravity = Gravity.START | Gravity.TOP;
+            blp.topMargin = Icons.dp(MovieActivity.this, 6);
+            blp.leftMargin = Icons.dp(MovieActivity.this, 6);
+            card.addView(badge, blp);
 
-            col.addView(box, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, cellH - Icons.dp(MovieActivity.this, 8)));
-
-            name = Icons.label(MovieActivity.this, "", 12f, TEXT);
-            name.setSingleLine(true);
+            name = Icons.label(MovieActivity.this, "", 11.5f, 0xE6FFFFFF);
+            name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+            name.setLineSpacing(Icons.dp(MovieActivity.this, 1.2f), 1f);
+            FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nlp.topMargin = Icons.dp(MovieActivity.this, 6);
-            nlp.leftMargin = Icons.dp(MovieActivity.this, 2);
-            col.addView(name, nlp);
-
-            ((FrameLayout) itemView).addView(col, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            nlp.topMargin = Icons.dp(MovieActivity.this, 156);
+            card.addView(name, nlp);
         }
     }
 }

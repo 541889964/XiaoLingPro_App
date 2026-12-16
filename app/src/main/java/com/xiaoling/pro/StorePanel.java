@@ -319,6 +319,25 @@ public final class StorePanel {
         reload();
     }
 
+    static boolean isCloudUrl(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase();
+        return u.contains("lanzou") || u.contains("lanzn.com") || u.contains("lanpv.com");
+    }
+
+    static String nameOf(String url) {
+        try {
+            String path = url.split("\\?")[0];
+            int at = path.lastIndexOf('/');
+            String n = at >= 0 ? path.substring(at + 1) : path;
+            if (n.isEmpty()) n = "xiaoling_" + System.currentTimeMillis() + ".apk";
+            if (!n.contains(".")) n = n + ".apk";
+            return n;
+        } catch (Exception e) {
+            return "xiaoling_" + System.currentTimeMillis() + ".apk";
+        }
+    }
+
     private JSONObject findCat(int id) {
         if (cacheSort == null) return null;
         for (int i = 0; i < cacheSort.length(); i++) {
@@ -729,15 +748,29 @@ public final class StorePanel {
                 btn.setLayoutParams(blp);
                 btn.setOnClickListener(v -> {
                     dlg.dismiss();
-                    Intent i = new Intent(act, WebViewActivity.class);
-                    i.putExtra(WebViewActivity.EXTRA_URL, l[1]);
-                    i.putExtra(WebViewActivity.EXTRA_TITLE, d.optString("name"));
-                    act.startActivity(i);
+                    String url = cleanUrl(l[1]);
+                    // 蓝奏分享页直接进原生的资料列表（能复制链接、能看下载进度），不再套网页
+                    if (isCloudUrl(url)) {
+                        Intent i = new Intent(act, CloudFolderActivity.class);
+                        i.putExtra(CloudFolderActivity.EXTRA_URL, url);
+                        i.putExtra(CloudFolderActivity.EXTRA_TITLE, d.optString("name"));
+                        act.startActivity(i);
+                    } else if (url.matches("https?://.+(\\.apk|\\.zip|\\.mp4|\\.mp3)(\\?.*)?$")) {
+                        // 已经是直链的，走 App 自己的下载中心，进度看得见
+                        DownloadUtil.download(act, url, nameOf(url),
+                                "application/vnd.android.package-archive", null);
+                        act.startActivity(new Intent(act, DownloadsActivity.class));
+                    } else {
+                        Intent i = new Intent(act, WebViewActivity.class);
+                        i.putExtra(WebViewActivity.EXTRA_URL, url);
+                        i.putExtra(WebViewActivity.EXTRA_TITLE, d.optString("name"));
+                        act.startActivity(i);
+                    }
                 });
                 box.addView(btn);
             }
             TextView hint = new TextView(act);
-            hint.setText("进去后点页面里的「下载」，系统下载器才接手");
+            hint.setText("蓝奏线路会开成原生列表，能复制下载链接、能看实时进度");
             hint.setTextSize(9.5f);
             hint.setTextColor(TEXT3);
             hint.setPadding(0, dp(8), 0, 0);

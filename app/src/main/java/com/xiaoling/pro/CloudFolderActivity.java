@@ -387,15 +387,38 @@ public class CloudFolderActivity extends Activity {
         @NonNull
         @Override
         public VH onCreateViewHolder(@NonNull ViewGroup p, int t) {
-            return new VH();
+            VH h = new VH();
+            // 关键：item 要铺满整行，不然玻璃卡只占左边一条
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            h.itemView.setLayoutParams(lp);
+            return h;
         }
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             Lanzou.Item it = data.get(pos);
-            h.name.setText(it.name);
-            h.meta.setText((it.folder ? "文件夹" : (TextUtils.isEmpty(it.size) ? "未知大小" : it.size))
-                    + (TextUtils.isEmpty(it.time) ? "" : " · " + it.time));
+            String[] parsed = splitName(it.name);
+            h.name.setText(parsed[0]);
+            if (parsed[1].isEmpty()) {
+                h.tag.setVisibility(View.GONE);
+            } else {
+                h.tag.setVisibility(View.VISIBLE);
+                h.tag.setText(parsed[1]);
+            }
+            StringBuilder meta = new StringBuilder();
+            if (!it.folder) {
+                meta.append(TextUtils.isEmpty(it.size) ? "未知大小" : it.size);
+            }
+            if (!TextUtils.isEmpty(it.time)) {
+                if (meta.length() > 0) meta.append(" · ");
+                meta.append(it.time);
+            }
+            if (!parsed[2].isEmpty()) {
+                if (meta.length() > 0) meta.append(" · ");
+                meta.append(parsed[2]);
+            }
+            h.meta.setText(meta.toString());
             h.act.setText(it.folder ? "打开" : "下载");
             h.copy.setVisibility(it.folder ? View.GONE : View.VISIBLE);
             paintIcon(h.icon, it);
@@ -433,6 +456,7 @@ public class CloudFolderActivity extends Activity {
         final TextView icon;
         final TextView name;
         final TextView meta;
+        final TextView tag;
         final TextView act;
         final LinearLayout copy;
 
@@ -472,11 +496,33 @@ public class CloudFolderActivity extends Activity {
             name.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(name);
 
+            // 名称下面一行：红色「推荐 / 教程」小标 + 大小 · 时间 · 括号里的说明，和原版一条条对得上
+            LinearLayout metaRow = new LinearLayout(CloudFolderActivity.this);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mrlp.topMargin = Icons.dp(CloudFolderActivity.this, 4);
+            col.addView(metaRow, mrlp);
+
+            tag = Icons.label(CloudFolderActivity.this, "", 8.5f, 0xFFFFFFFF);
+            tag.setPadding(Icons.dp(CloudFolderActivity.this, 5), Icons.dp(CloudFolderActivity.this, 1),
+                    Icons.dp(CloudFolderActivity.this, 5), Icons.dp(CloudFolderActivity.this, 1));
+            tag.setIncludeFontPadding(false);
+            GradientDrawable tbg = new GradientDrawable();
+            tbg.setColor(0xFFE53935);
+            tbg.setCornerRadius(Icons.dp(CloudFolderActivity.this, 5));
+            tag.setBackground(tbg);
+            metaRow.addView(tag, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
             meta = Icons.label(CloudFolderActivity.this, "", 10.5f, SUB);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mlp.topMargin = Icons.dp(CloudFolderActivity.this, 4);
-            col.addView(meta, mlp);
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            mlp.leftMargin = Icons.dp(CloudFolderActivity.this, 6);
+            metaRow.addView(meta, mlp);
 
             // 复制下载链接：小圆玻璃钮，里面一个链环图标
             copy = new LinearLayout(CloudFolderActivity.this);
@@ -513,6 +559,35 @@ public class CloudFolderActivity extends Activity {
             wrap.addView(card, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+    }
+
+    /** 「妖姬社_1.0（强烈推荐）.apk」→ 名称「妖姬社_1.0」+ 红标「推荐」+ 说明「」 */
+    static String[] splitName(String raw) {
+        String src = raw == null ? "" : raw.trim();
+        String s = src;
+        int dot = s.lastIndexOf('.');
+        if (dot > 0 && s.length() - dot <= 6) s = s.substring(0, dot);
+        String tag = "";
+        StringBuilder note = new StringBuilder();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("[（(]([^）)]*)[）)]").matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String inner = m.group(1) == null ? "" : m.group(1).trim();
+            if (inner.contains("推荐")) {
+                if (tag.isEmpty()) tag = "推荐";
+            } else if (inner.contains("教程") || inner.contains("说明")) {
+                if (tag.isEmpty()) tag = "教程";
+            } else if (!inner.isEmpty()) {
+                if (note.length() > 0) note.append(" · ");
+                note.append(inner);
+            }
+            m.appendReplacement(sb, "");
+        }
+        m.appendTail(sb);
+        String title = sb.toString().trim();
+        if (title.isEmpty()) title = src;
+        return new String[]{title, tag, note.toString()};
     }
 
     private void paintIcon(TextView v, Lanzou.Item it) {
