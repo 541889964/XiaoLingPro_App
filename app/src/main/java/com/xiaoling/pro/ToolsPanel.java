@@ -212,13 +212,13 @@ public final class ToolsPanel {
                 a.startActivity(new android.content.Intent(a, NewsActivity.class));
                 break;
             case "kugou":
-                openMusicApp(a, "com.kugou.android", "酷狗音乐");
+                openChannel(a, "酷狗音乐");
                 break;
             case "netease":
-                openMusicApp(a, "com.netease.cloudmusic", "网易云音乐");
+                openChannel(a, "网易云音乐");
                 break;
             case "qq":
-                openMusicApp(a, "com.tencent.qqmusic", "QQ音乐");
+                openChannel(a, "QQ音乐");
                 break;
             case "qr":
                 qrDialog(a);
@@ -251,6 +251,13 @@ public final class ToolsPanel {
     }
 
     /** 三个音乐平台都不碰别人的曲库接口，只把你送进 App */
+    /** 进内置音乐频道页：自己能搜能放，不是拿 Intent 甩给别的 App */
+    public static void openChannel(Activity a, String name) {
+        android.content.Intent i = new android.content.Intent(a, MusicChannelActivity.class);
+        i.putExtra(MusicChannelActivity.EXTRA_PLATFORM, name);
+        a.startActivity(i);
+    }
+
     public static boolean openMusicApp(Activity a, String pkg, String name) {
         try {
             android.content.Intent i = a.getPackageManager().getLaunchIntentForPackage(pkg);

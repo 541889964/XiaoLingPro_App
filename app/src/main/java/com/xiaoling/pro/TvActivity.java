@@ -47,6 +47,7 @@ public class TvActivity extends Activity {
         super.onCreate(b);
         Adaptive.edgeToEdge(this);
         buildUi();
+        loadBuiltin();
     }
 
     private void buildUi() {
@@ -102,7 +103,7 @@ public class TvActivity extends Activity {
         stage.addView(playerView);
 
         TextView empty = new TextView(this);
-        empty.setText("还没有频道\n\n点右上角「导入 m3u」，选中你手上的直播源文件（.m3u / .m3u8 列表）\n选完会按频道名排在这里，点一个就开始播");
+        empty.setText("点下面的台就能播\n\n自带一批 CCTV 和卫视源，播不动就换一个\n想加自己的台，点右上角「导入 m3u」选中直播源文件");
         empty.setTextColor(0x8CF7F0EB);
         empty.setTextSize(12f);
         empty.setGravity(Gravity.CENTER);
@@ -120,6 +121,33 @@ public class TvActivity extends Activity {
         listScroll.addView(listBox);
         root.addView(listScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 150)));
+    }
+
+    /** 内置频道表：assets/cn_tv.m3u，打开就有台，不用用户自己找源 */
+    private void loadBuiltin() {
+        if (!channels.isEmpty()) return;
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(getAssets().open("cn_tv.m3u"), "UTF-8"));
+            String line;
+            String name = null;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (line.startsWith("#EXTINF")) {
+                    int c = line.lastIndexOf(',');
+                    name = c >= 0 ? line.substring(c + 1).trim() : "";
+                } else if (!line.isEmpty() && !line.startsWith("#") && name != null) {
+                    channels.add(new String[]{name, line});
+                    name = null;
+                }
+            }
+            br.close();
+        } catch (Throwable ignore) {
+        }
+        if (!channels.isEmpty()) {
+            tvNow.setText("电视直播 · " + channels.size() + " 个台");
+            renderList();
+        }
     }
 
     private void pickM3u() {

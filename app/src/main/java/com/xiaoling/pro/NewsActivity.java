@@ -27,9 +27,10 @@ import java.util.List;
 public class NewsActivity extends Activity {
 
     private static final String[][] FEEDS = {
-            {"36氪", "https://36kr.com/feed"},
+            {"cnBeta", "https://www.cnbeta.com.tw/backend.php"},
             {"IT之家", "https://www.ithome.com/rss/"},
             {"少数派", "https://sspai.com/feed"},
+            {"Solidot", "https://www.solidot.org/index.rss"},
     };
 
     private final List<String[]> items = new ArrayList<>();
