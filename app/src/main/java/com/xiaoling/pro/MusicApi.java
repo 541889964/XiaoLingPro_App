@@ -725,17 +725,43 @@ public class MusicApi {
         return false;
     }
 
-    /** 解酷狗 KRC：base64 → 前 4 字节异或 → zlib 解压 → UTF-8 文本 */
+    /**
+     * 解酷狗 KRC：base64 → 跳过 krc1 魔数 → 16 字节密钥 XOR → zlib 解压 → UTF-8 文本。
+     *
+     * 之前这里写成了「只异或魔数 4 字节 + 4 字节旧密钥」，实际线上 KRC 用的是 16 字节密钥
+     * （40 47 61 77 5e 32 74 47 51 36 31 2d ce d2 6e 69），导致 zlib 解压必失败 → 静默退回
+     * 无逐字时间的普通 LRC → 歌词只能按字数均速估算，逐字跟拍永远对不齐。
+     */
     private static String decodeKrc(String b64) {
         try {
             byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
             if (data == null || data.length < 8) return null;
             if (data[0] == 'k' && data[1] == 'r' && data[2] == 'c' && data[3] == '1') {
-                byte[] key = {0x6c, 0x4a, 0x66, 0x54};
-                for (int i = 0; i < 4; i++) data[i] ^= key[i];
+                String s = inflateKrc(data, 4, true);
+                if (s != null && !s.isEmpty()) return s;
+                // 少数老歌的 krc 内容就是裸 zlib，不带 XOR，兜底再试一次
+                return inflateKrc(data, 4, false);
+            }
+            String s = inflateKrc(data, 0, false);
+            if (s != null && !s.isEmpty()) return s;
+            return inflateKrc(data, 0, true);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String inflateKrc(byte[] src, int off, boolean xor) {
+        if (src == null || src.length <= off) return null;
+        try {
+            byte[] key = {0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47,
+                    0x51, 0x36, 0x31, 0x2d, (byte) 0xce, (byte) 0xd2, 0x6e, 0x69};
+            byte[] body = new byte[src.length - off];
+            for (int i = 0; i < body.length; i++) {
+                byte b = src[off + i];
+                body[i] = xor ? (byte) (b ^ key[i % key.length]) : b;
             }
             java.util.zip.Inflater inf = new java.util.zip.Inflater();
-            inf.setInput(data, 4, data.length - 4);
+            inf.setInput(body);
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int guard = 0;
@@ -745,7 +771,8 @@ public class MusicApi {
                 else if (inf.needsInput() || inf.needsDictionary()) break;
             }
             inf.end();
-            return new String(bos.toByteArray(), "UTF-8");
+            String out = new String(bos.toByteArray(), "UTF-8");
+            return out.isEmpty() ? null : out;
         } catch (Exception e) {
             return null;
         }

@@ -436,6 +436,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
         foliaLyric.setOnTapListener(() -> send("TOGGLE"));
         foliaLyric.setOnSeekListener(ms -> seekTo(ms));
+        foliaLyric.setSongInfo(currentName, currentSinger);
 
         TextView wordmark = new TextView(this);
         wordmark.setText("F O L I A");
@@ -1298,6 +1299,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (foliaLyric != null) foliaLyric.setPosition(uiPos, playing, atEff);
                     if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
                     if (foliaSinger != null) foliaSinger.setText(currentSinger);
+                    if (foliaLyric != null) foliaLyric.setSongInfo(currentName, currentSinger);
                     if (foliaPlay != null) Icons.set(foliaPlay, want ? "pause" : "play", 0xFF5A2A34);
                     if (foliaToggle != null) Icons.set(foliaToggle, want ? "pause" : "play", 0xE6FFFFFF);
                     if (foliaLyric != null) foliaLyric.setDuration(dur);

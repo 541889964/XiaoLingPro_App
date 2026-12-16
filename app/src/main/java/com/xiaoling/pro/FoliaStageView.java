@@ -2,6 +2,7 @@ package com.xiaoling.pro;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -107,12 +108,20 @@ public class FoliaStageView extends View implements SensorEventListener {
     // ── Folia 式空间层次（12.26.2 极简 3D 重做）：
     //    只留「底光 → 空气尘埃 → 向内凹的 3D 邻句墙 → 前景立体主句（5 层字厚挤出 + 真透视）」四层。
     //    12.26.1 的漂浮几何 / 轨道光环 / 镜面倒影 / 进度光条全部拿掉——太多线压着字，画面乱、反而看不出 3D。──
-    private static final int DUST_N = 20;
+    private static final int DUST_N = 34;
     private final float[] dustX = new float[DUST_N], dustY = new float[DUST_N];
     private final float[] dustD = new float[DUST_N], dustR = new float[DUST_N], dustP = new float[DUST_N];
     private Bitmap dotBmp;
     private final Paint depthPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private static final int EXTRUDE_LAYERS = 5;
+
+    // ── 12.26.4 补齐构图：顶部悬浮玻璃专辑卡 + 歌名/歌手 + 环绕光轨 + 底部声波 ──
+    private Bitmap coverCardBmp;
+    private String songTitle = "";
+    private String songArtist = "";
+    private final Paint artPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float orbitPhase = 0f;           // 自动环绕镜头相位（播放时累积）
     private float scrollPos = -1f;           // 整列歌词滑动位置（向 curIdx 平滑逼近）
     private float dragYaw = 0f, dragPitch = 0f, dragVelYaw = 0f, dragVelPitch = 0f;
@@ -185,9 +194,45 @@ public class FoliaStageView extends View implements SensorEventListener {
         invalidate();
     }
 
-    /** 封面只做整屏底图了（播放页自己铺的模糊封面），舞台层不再画它 */
+    /** 封面做成圆角玻璃卡（顶部悬浮展示，不再是整屏唯一元素） */
     public void setCover(Bitmap b) {
+        coverCardBmp = null;
+        if (b != null && !b.isRecycled()) {
+            try {
+                int size = 256;
+                Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas cv = new Canvas(out);
+                BitmapShader sh = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                float sc = Math.max(size / (float) b.getWidth(), size / (float) b.getHeight());
+                Matrix m = new Matrix();
+                m.setScale(sc, sc);
+                m.postTranslate((size - b.getWidth() * sc) / 2f, (size - b.getHeight() * sc) / 2f);
+                sh.setLocalMatrix(m);
+                artPaint.setShader(sh);
+                Path clip = new Path();
+                RectF rr = new RectF(0.5f, 0.5f, size - 0.5f, size - 0.5f);
+                clip.addRoundRect(rr, size * 0.21f, size * 0.21f, Path.Direction.CW);
+                cv.save();
+                cv.clipPath(clip);
+                cv.drawRect(0, 0, size, size, artPaint);
+                cv.restore();
+                artPaint.setShader(null);
+                coverCardBmp = out;
+            } catch (Throwable ignore) {
+            }
+        }
         invalidate();
+    }
+
+    /** 顶部专辑卡下方显示歌名/歌手，补足画面信息量 */
+    public void setSongInfo(String title, String artist) {
+        String t = title == null ? "" : title;
+        String a = artist == null ? "" : artist;
+        if (!t.equals(songTitle) || !a.equals(songArtist)) {
+            songTitle = t;
+            songArtist = a;
+            invalidate();
+        }
     }
 
     public void setDuration(long d) {
@@ -518,7 +563,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             dustX[i] = rnd.nextFloat();
             dustY[i] = rnd.nextFloat();
             dustD[i] = 0.35f + rnd.nextFloat() * 1.05f;
-            dustR[i] = 0.0035f + rnd.nextFloat() * 0.010f;
+            dustR[i] = 0.0045f + rnd.nextFloat() * 0.013f;
             dustP[i] = rnd.nextFloat();
         }
     }
@@ -537,13 +582,148 @@ public class FoliaStageView extends View implements SensorEventListener {
                     + shiftX * d * 1.1f;
             float py = fy * h + shiftY * d * 1.1f;
             float r = dustR[i] * mn * (0.7f + 0.5f * d);
-            int a = (int) (255 * (0.07f + 0.15f * (0.5f + 0.5f * (float) Math.sin(
+            int a = (int) (255 * (0.10f + 0.20f * (0.5f + 0.5f * (float) Math.sin(
                     tsec * (0.45f + dustP[i] * 0.9f) + dustP[i] * 20f))));
             bmpPaint.setAlpha(a);
             tmpRect.set(px - r, py - r, px + r, py + r);
             c.drawBitmap(dotBmp, tmpSrc, tmpRect, bmpPaint);
         }
         bmpPaint.setAlpha(255);
+    }
+
+    /**
+     * 顶部悬浮玻璃专辑卡 + 歌名/歌手 + 环绕光轨。
+     * 解决「太空」：把上方原本空着的一大块做成有纵深的悬浮主体，跟着 yaw/pitch 一起做反向视差，
+     * 与下方歌词共用同一套镜头，3D 感更完整；同时不压到歌词。
+     */
+    private void drawAmbientScene(Canvas c, float w, float h, long sys, boolean playing,
+                                  float yawDeg, float pitchDeg, float shiftX, float shiftY) {
+        if (w <= 0 || h <= 0) return;
+        float coverSize = Math.min(w * 0.27f, h * 0.215f);
+        if (coverSize < 10f) return;
+        float ccx = w / 2f;
+        float ccy = h * 0.165f;
+
+        // 专辑卡背后的柔和光晕（跟舞台底光同一张预渲染贴图，零分配）
+        if (stageGlowBmp != null) {
+            float gr = coverSize * 1.65f;
+            tmpSrc.set(0, 0, stageGlowBmp.getWidth(), stageGlowBmp.getHeight());
+            float gx = ccx + shiftX * 0.30f, gy = ccy + shiftY * 0.30f;
+            tmpRect.set(gx - gr, gy - gr, gx + gr, gy + gr);
+            bmpPaint.setAlpha(255);
+            c.drawBitmap(stageGlowBmp, tmpSrc, tmpRect, bmpPaint);
+        }
+
+        // 整张专辑卡与光轨放进 3D 摄像机：与歌词同向透视 + 陀螺仪反向视差
+        c.save();
+        apply3d(c, w / 2f, ccy, yawDeg * 0.86f, pitchDeg * 0.86f, shiftX * 0.58f, shiftY * 0.58f);
+
+        float half = coverSize / 2f;
+        tmpRect.set(ccx - half, ccy - half, ccx + half, ccy + half);
+        float rr = coverSize * 0.21f;
+        if (coverCardBmp != null && !coverCardBmp.isRecycled()) {
+            artPaint.setShader(null);
+            artPaint.setAlpha(255);
+            c.drawBitmap(coverCardBmp, null, tmpRect, artPaint);
+        } else {
+            strokePaint.setStyle(Paint.Style.FILL);
+            strokePaint.setColor(0x26FFFFFF);
+            c.drawRoundRect(tmpRect, rr, rr, strokePaint);
+            text.setShader(null);
+            text.setFakeBoldText(true);
+            text.setTextSize(coverSize * 0.42f);
+            text.setColor(0xCCFFF1E6);
+            text.setAlpha(210);
+            c.drawText("♪", ccx, ccy + coverSize * 0.15f, text);
+            text.setAlpha(255);
+        }
+
+        // 玻璃描边
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeWidth(1.1f * density);
+        strokePaint.setColor(0x73FFFFFF);
+        c.drawRoundRect(tmpRect, rr, rr, strokePaint);
+
+        // 环绕光轨：一圈极细玻璃环 + 两段反向旋转的暖色弧，视觉上像悬浮唱片
+        strokePaint.setStyle(Paint.Style.STROKE);
+        float ringR = coverSize * 0.80f;
+        strokePaint.setStrokeWidth(0.9f * density);
+        strokePaint.setColor(0x24FFFFFF);
+        c.drawCircle(ccx, ccy, ringR, strokePaint);
+        float outerR = coverSize * 0.96f;
+        strokePaint.setStrokeWidth(0.8f * density);
+        strokePaint.setColor(0x14FFFFFF);
+        c.drawCircle(ccx, ccy, outerR, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeWidth(1.7f * density);
+        int arcCol = (accent & 0x00FFFFFF) | 0x99000000;
+        strokePaint.setColor(arcCol);
+        float sweep = (orbitPhase * 0.050f) % 360f;
+        tmpRect.set(ccx - ringR, ccy - ringR, ccx + ringR, ccy + ringR);
+        c.drawArc(tmpRect, sweep, 62f, false, strokePaint);
+        tmpRect.set(ccx - outerR, ccy - outerR, ccx + outerR, ccy + outerR);
+        strokePaint.setColor((accent & 0x00FFFFFF) | 0x55000000);
+        c.drawArc(tmpRect, -sweep * 0.7f + 130f, 34f, false, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        c.restore();
+
+        // 歌名 / 歌手：轻微视差，别跟着卡一起大幅倾斜，保证好读
+        float tx = ccx + shiftX * 0.40f;
+        float titleBase = ccy + half + 20f * density + shiftY * 0.40f;
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setShader(null);
+        String title = songTitle == null ? "" : songTitle.trim();
+        if (title.isEmpty()) title = "未在播放";
+        if (title.length() > 16) title = title.substring(0, 15) + "…";
+        text.setFakeBoldText(true);
+        text.setTextSize(Math.max(13f * density, Math.min(16.5f * density, w * 0.044f)));
+        text.setColor(0xF2FFFFFF);
+        text.setAlpha(238);
+        c.drawText(title, tx, titleBase, text);
+        String artist = songArtist == null ? "" : songArtist.trim();
+        if (!artist.isEmpty() && !"本地".equals(artist)) {
+            if (artist.length() > 20) artist = artist.substring(0, 19) + "…";
+            text.setFakeBoldText(false);
+            text.setTextSize(Math.max(10.5f * density, Math.min(12.5f * density, w * 0.033f)));
+            text.setColor((accent & 0x00FFFFFF) | 0xCC000000);
+            text.setAlpha(205);
+            c.drawText(artist, tx, titleBase + 17.5f * density, text);
+        }
+        text.setAlpha(255);
+    }
+
+    /** 底部细声波：随播放位置起伏，填补歌词与播控之间的大片空白，不抢字 */
+    private void drawSpectrum(Canvas c, float w, float h, float cy, long sys, boolean playing, long t) {
+        int n = 27;
+        float barW = 2.0f * density;
+        float gap = 4.2f * density;
+        float totalW = n * barW + (n - 1) * gap;
+        if (totalW > w * 0.72f) {
+            float k = (w * 0.72f) / totalW;
+            barW *= k; gap *= k; totalW = n * barW + (n - 1) * gap;
+        }
+        float x0 = (w - totalW) / 2f + barW / 2f;
+        float baseY = cy + h * 0.205f;
+        if (baseY > h - 12f * density) baseY = h - 12f * density;
+        float mid = (n - 1) / 2f;
+        wavePaint.setStyle(Paint.Style.STROKE);
+        wavePaint.setStrokeCap(Paint.Cap.ROUND);
+        wavePaint.setStrokeWidth(barW);
+        int rgb = accent & 0x00FFFFFF;
+        for (int i = 0; i < n; i++) {
+            float ph = i * 0.56f;
+            float a1 = (float) Math.sin(t * 0.0042f + ph * 1.7f);
+            float a2 = (float) Math.sin(t * 0.0071f - ph * 0.9f + 1.3f);
+            float wv = 0.38f + 0.62f * Math.abs(a1 * 0.55f + a2 * 0.45f);
+            if (!playing) wv = 0.20f + 0.10f * (float) Math.sin(i * 0.95f + sys * 0f);
+            float fade = 1f - Math.abs(i - mid) / Math.max(1f, mid) * 0.72f;
+            float hgt = (2.4f + 10.5f * wv) * density * (0.55f + 0.45f * fade);
+            float x = x0 + i * (barW + gap);
+            int col = mix(rgb | 0xFF000000, 0xFFFFFFFF, 0.20f);
+            wavePaint.setColor(col);
+            wavePaint.setAlpha((int) (255 * (0.14f + 0.34f * wv) * (0.45f + 0.55f * fade)));
+            c.drawLine(x, baseY - hgt / 2f, x, baseY + hgt / 2f, wavePaint);
+        }
     }
 
     // ==================== 传感器：陀螺仪 / 姿态 / 重力倾角 ====================
@@ -724,7 +904,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         frameAt = sys;
 
         float cx = w / 2f;
-        float cy = h * 0.470f;               // 歌词舞台中线
+        float cy = h * 0.585f;               // 歌词舞台中线（下移给顶部专辑卡留位置）
 
         // 换句零位移：新句已在行首那一帧落到舞台正中，不做整列滑动（原来 τ=110ms 的滑入会让新句中心晚到 200~300ms）
         float blockH = cur.blockH;
@@ -798,6 +978,9 @@ public class FoliaStageView extends View implements SensorEventListener {
         // ── 2. 远景：空气尘埃（只留细小光点，近大远小、近快远慢）──
         drawDust(c, w, h, sys, shiftX, shiftY);
 
+        // ── 2.5 顶部悬浮专辑卡 + 歌名/歌手 + 环绕光轨（同镜头反向视差，补足上方构图）──
+        drawAmbientScene(c, w, h, sys, playing, yawDeg, pitchDeg, shiftX, shiftY);
+
         // ── 3. 中景：邻句按句距向后退，整列像贴在一个向内凹的 3D 歌词弧面上 ──
         float gap1 = base * 0.42f;
         float gap2 = base * 0.34f;
@@ -839,6 +1022,9 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
         }
         c.restore();
+
+        // ── 底部细声波：补足歌词与播控之间的空白，随播放位置轻微起伏 ──
+        drawSpectrum(c, w, h, cy, sys, playing, t);
 
         // 播放中 / 入场 / 余光 / 滑动未停 / 视差或拖拽回弹未停 → 继续逐帧；静止后不空转
         boolean settling = scrollPos != idx || curX != tgtX || curY != tgtY
