@@ -33,8 +33,20 @@ public final class Lanzou {
         public String name;
         public String size;
         public String time;
-        public String icon;
+        public String icon;      // 文件类型（apk / zip / …），蓝奏自己的分类字段
+        public String ico;       // 真实图标路径，形如 2026/12/16/337400671-16.png
         public boolean folder;   // t=1 是子文件夹
+
+        /** 拼出真图标地址；没有图标就返回空，交给上层退回文字块 */
+        public String iconUrl() {
+            if (ico == null) return "";
+            String s = ico.trim();
+            if (s.isEmpty()) return "";
+            if (s.startsWith("http")) return s;
+            if (s.indexOf('.') < 0) return "";
+            if (s.startsWith("/")) s = s.substring(1);
+            return "https://image.dmpdmp.com/image/ico/" + s;
+        }
     }
 
     /** 一个分享页的固定参数 */
@@ -181,6 +193,9 @@ public final class Lanzou {
                 it.size = f.optString("size");
                 it.time = f.optString("time");
                 it.icon = f.optString("icon");
+                // p_ico=1 说明蓝奏那边存过这只包的图标，ico 就是它在图床上的路径
+                if (f.optInt("p_ico", 0) == 1) it.ico = f.optString("ico");
+                if (it.ico == null || it.ico.isEmpty()) it.ico = f.optString("ico");
                 it.folder = f.optInt("t", 0) == 1;
                 if (!it.id.isEmpty()) out.add(it);
             }

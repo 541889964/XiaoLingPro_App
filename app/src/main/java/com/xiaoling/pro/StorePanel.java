@@ -66,6 +66,8 @@ public final class StorePanel {
     private RecyclerView rv;
     private Adapter adapter;
     private TextView subtitle;
+    private FrameLayout body;
+    private CloudView cloud;
 
     private final List<JSONObject> rows = new ArrayList<>();
     private final List<Chip> chips = new ArrayList<>();
@@ -142,7 +144,23 @@ public final class StorePanel {
         });
         adapter = new Adapter();
         rv.setAdapter(adapter);
-        root.addView(rv, new LinearLayout.LayoutParams(
+
+        // 蓝奏分类的列表不用再跳新页面：同一颗 CloudView 叠在列表位置，
+        // 选到云盘分类就把 rv 藏起来、把它亮出来 —— 跟原版一样，列表就在这个页面里
+        body = new FrameLayout(act);
+        body.addView(rv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        cloud = new CloudView(act);
+        cloud.setVisibility(View.GONE);
+        cloud.setOnMeta((name, count) -> {
+            if (subtitle == null) return;
+            String line = TextUtils.isEmpty(name) ? "蓝奏云" : "蓝奏云 · " + name;
+            if (count > 0) line += " · " + count + " 个文件";
+            subtitle.setText(line);
+        });
+        body.addView(cloud, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(body, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         loadSort();
@@ -245,7 +263,12 @@ public final class StorePanel {
                     subtitle.setText(s);
                 }
                 fillChips(a);
-                reload();
+                // 原版进软件页默认落在第一个分类上，不是「全部」；第一次自动选一次
+                if (catId == 0 && chips.size() > 1) {
+                    onChip(chips.get(1).id);
+                } else {
+                    reload();
+                }
             });
         }).start();
     }
@@ -291,9 +314,9 @@ public final class StorePanel {
 
     private void onChip(int cid) {
         JSONObject cat = findCat(cid);
-        boolean cloud = cat != null && cat.optBoolean("isCloudDisk");
+        boolean isCloud = cat != null && cat.optBoolean("isCloudDisk");
         boolean ranking = cat != null && cat.optBoolean("rankingEnabled");
-        if (cloud && !ranking) {
+        if (isCloud && !ranking) {
             java.util.ArrayList<String> lines = new java.util.ArrayList<>();
             JSONArray urls = cat.optJSONArray("urls");
             if (urls != null) {
@@ -305,18 +328,30 @@ public final class StorePanel {
             String u = cleanUrl(cat.optString("url"));
             if (!u.isEmpty() && !lines.contains(u)) lines.add(u);
             if (!lines.isEmpty()) {
-                // 蓝奏云分享页也走原生列表，不再开网页；几条线路一起带过去，第一条挂了自动换
-                Intent i = new Intent(act, CloudFolderActivity.class);
-                i.putExtra(CloudFolderActivity.EXTRA_URL, lines.get(0));
-                i.putStringArrayListExtra(CloudFolderActivity.EXTRA_URLS, lines);
-                i.putExtra(CloudFolderActivity.EXTRA_TITLE, cat.optString("title"));
-                act.startActivity(i);
+                catId = cid;
+                paintChips();
+                showCloud(lines, cat.optString("title"));
                 return;
             }
         }
+        hideCloud();
         catId = cid;
         paintChips();
         reload();
+    }
+
+    /** 把云盘分类铺在当前页；多条线路一起给，第一条挂了 CloudView 会自己换 */
+    private void showCloud(java.util.ArrayList<String> lines, String title) {
+        if (cloud == null || lines == null || lines.isEmpty()) return;
+        rv.setVisibility(View.GONE);
+        cloud.setVisibility(View.VISIBLE);
+        if (subtitle != null) subtitle.setText("蓝奏云 · " + (title == null ? "" : title));
+        cloud.open(lines.get(0), lines, title);
+    }
+
+    private void hideCloud() {
+        if (cloud != null) cloud.setVisibility(View.GONE);
+        rv.setVisibility(View.VISIBLE);
     }
 
     static boolean isCloudUrl(String url) {
