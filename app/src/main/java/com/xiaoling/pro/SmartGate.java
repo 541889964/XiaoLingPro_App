@@ -244,19 +244,13 @@ public final class SmartGate {
     /** 只把「别的应用在用麦克风」当录音；排除自己、排除系统内录/投屏采集，避免误暂停 */
     private boolean isRealRecording(List<AudioRecordingConfiguration> list) {
         if (list == null || list.isEmpty()) return false;
-        String self = ctx.getPackageName();
         for (AudioRecordingConfiguration cfg : list) {
             if (cfg == null) continue;
-            String pkg = null;
             int source = -1;
             try {
-                if (Build.VERSION.SDK_INT >= 24) {
-                    pkg = cfg.getClientPackageName();
-                    source = cfg.getClientAudioSource();
-                }
-            } catch (Exception ignored) {
+                source = cfg.getClientAudioSource();
+            } catch (Throwable ignored) {
             }
-            if (pkg != null && pkg.equals(self)) continue;
             // 音频回放采集（录屏内录、投屏）不是麦克风录音，不打断音乐
             if (source == MediaRecorder.AudioSource.REMOTE_SUBMIX) continue;
             if (source >= 1998) continue;   // FM_TUNER / ECHO_REFERENCE 等系统源
