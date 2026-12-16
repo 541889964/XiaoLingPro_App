@@ -201,33 +201,48 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     // ---------------- 生命周期 & 重力 ----------------
 
+    private boolean attached = false;
+
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (sensorOn) return;
-        try {
-            sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
-            if (sm != null) {
-                Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-                if (acc != null) {
-                    sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI);
-                    sensorOn = true;
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        attached = true;
+        syncSensor();
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        if (sm != null && sensorOn) {
-            try {
-                sm.unregisterListener(this);
-            } catch (Exception ignored) {
-            }
-        }
-        sensorOn = false;
+        attached = false;
+        syncSensor();
         super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        syncSensor();
+    }
+
+    /** 只有 Folia 真显示在屏幕上时才监听重力，切回普通播放器就关掉，不白耗电 */
+    private void syncSensor() {
+        boolean need = attached && getVisibility() == View.VISIBLE && isShown();
+        if (need == sensorOn) return;
+        try {
+            if (need) {
+                sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
+                if (sm != null) {
+                    Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                    if (acc != null) {
+                        sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI);
+                        sensorOn = true;
+                    }
+                }
+            } else if (sm != null) {
+                sm.unregisterListener(this);
+                sensorOn = false;
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
