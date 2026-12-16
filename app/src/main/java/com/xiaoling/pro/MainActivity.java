@@ -1718,6 +1718,17 @@ public class MainActivity extends AppCompatActivity {
             Icons.set(navIcons[i], TAB_ICON[i], on ? Icons.CYAN : Icons.DIM);
             navLabels[i].setTextColor(on ? Icons.CYAN : 0x8CA9BDD1);
         }
+        // 选中的那格整体托起来一点，图标再弹一下，比只换颜色有"按下去"的手感
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (navIcons[i] == null) continue;
+            View item = (View) navIcons[i].getParent();
+            if (item != null) {
+                item.animate().translationY(i == t ? -Icons.dp(this, 2) : 0f)
+                        .setDuration(260)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                        .start();
+            }
+        }
         if (t >= 0 && t < TAB_COUNT && navIcons[t] != null) {
             View iconSel = navIcons[t];
             iconSel.setScaleX(0.72f);

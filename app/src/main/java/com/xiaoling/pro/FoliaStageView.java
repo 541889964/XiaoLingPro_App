@@ -119,6 +119,16 @@ public class FoliaStageView extends View implements SensorEventListener {
     private final PorterDuffXfermode dstOut = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
     private LinearGradient reflGrad;
     private float reflTop = -1f, reflBottom = -1f;
+    /** 倒影预渲染缓存：只有尺寸变了才重做 */
+    private Bitmap reflBmp;
+    private float reflKey = -1f;
+    /** 板面三个渐变按尺寸/位置缓存，避免每帧 new */
+    private LinearGradient shineGrad, shadeGrad, edgeGrad;
+    private float gradKey = -1f, gradCx = -1f, gradCy = -1f;
+    private int gradAccent = 0;
+    /** 背景柔光缓存 */
+    private RadialGradient auraGrad1, auraGrad2;
+    private int auraW = -1, auraH = -1, auraAccent = 0;
     private final Rect srcRect = new Rect();
 
     public interface OnSeekListener {
@@ -394,7 +404,6 @@ public class FoliaStageView extends View implements SensorEventListener {
         float cyLine = h * 0.685f;
 
         drawAurora(c, cx, w, h, an, yaw, pitch);
-        drawDust(c, cx, w, h, an, yaw, pitch, false);
 
         int idx = 0;
         if (state == STATE_READY) {
@@ -426,7 +435,6 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         if (state != STATE_READY) {
             drawHint(c, w, h);
-            drawDust(c, cx, w, h, an, yaw, pitch, true);
             if (isShown()) postInvalidateOnAnimation();
             return;
         }
@@ -521,6 +529,32 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     // ---------------- 唱片板 / 光环 ----------------
 
+    /** 把封面压成一张「越往下越淡」的倒影小图，一次做好反复用 */
+    private Bitmap buildReflection(Bitmap src, int w) {
+        try {
+            int h = Math.max(12, Math.round(w * 0.42f));
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas cc = new Canvas(out);
+            int vw = src.getWidth(), vh = src.getHeight();
+            int side = Math.min(vw, vh);
+            android.graphics.Rect s = new android.graphics.Rect(
+                    (vw - side) / 2, (vh - side) / 2, (vw + side) / 2, (vh + side) / 2);
+            android.graphics.RectF dst = new android.graphics.RectF(0, 0, w, w);
+            bmpPaint.setAlpha(104);
+            cc.drawBitmap(src, s, dst, bmpPaint);
+            bmpPaint.setAlpha(255);
+            Paint fade = new Paint();
+            fade.setShader(new LinearGradient(0, 0, 0, h, 0x00FFFFFF, 0xFFFFFFFF,
+                    Shader.TileMode.CLAMP));
+            fade.setXfermode(dstOut);
+            cc.drawRect(0, 0, w, h, fade);
+            fade.setXfermode(null);
+            return out;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private void drawSlabStage(Canvas c, float cx, float cy, float size, float yaw, float pitch,
                                long sys, long an, long pos, float beat) {
         size *= 1f + 0.018f * beat;
@@ -571,37 +605,18 @@ public class FoliaStageView extends View implements SensorEventListener {
         matrix.postTranslate(cx, cy);
         matrix.postScale(scaleIn, scaleIn, cx, cy);
 
-        // 台面倒影：把唱片板镜像铺在下方，越往下越淡（DST_OUT 渐变遮罩），有「搁在玻璃台面上」的纵深
-        if (cover != null && !cover.isRecycled() && cover.getWidth() > 0 && cover.getHeight() > 0) {
-            float ry0 = cy + half * 1.10f;
-            float rh = size * 0.44f;
-            tmpRect.set(cx - size * 0.60f, ry0, cx + size * 0.60f, ry0 + rh);
-            int layer = c.saveLayer(tmpRect, null);
-            c.save();
-            c.translate(0f, 2f * ry0 + size * 0.02f);
-            c.scale(1f, -1f);
-            c.concat(matrix);
-            int vw = cover.getWidth();
-            int vh = cover.getHeight();
-            int side = Math.min(vw, vh);
-            srcRect.set((vw - side) / 2, (vh - side) / 2, (vw + side) / 2, (vh + side) / 2);
-            tmpRect.set(cx - half, cy - half, cx + half, cy + half);
-            bmpPaint.setAlpha(64);
-            c.drawBitmap(cover, srcRect, tmpRect, bmpPaint);
-            bmpPaint.setAlpha(255);
-            c.restore();
-            if (reflGrad == null || Math.abs(reflTop - ry0) > 0.5f || Math.abs(reflBottom - (ry0 + rh)) > 0.5f) {
-                reflTop = ry0;
-                reflBottom = ry0 + rh;
-                reflGrad = new LinearGradient(0f, reflTop, 0f, reflBottom,
-                        0x00000000, 0xFF000000, Shader.TileMode.CLAMP);
+        // 台面倒影：预渲染成一张小图，别再每帧 saveLayer + DST_OUT。
+        // 一次离屏合成差不多等于画二十遍封面，低端机上那点「小卡」就是它。
+        if (cover != null && !cover.isRecycled() && cover.getWidth() > 0) {
+            int rw = Math.max(24, Math.round(size));
+            if (reflBmp == null || reflKey != size) {
+                reflBmp = buildReflection(cover, rw);
+                reflKey = size;
             }
-            fadePaint.setShader(reflGrad);
-            fadePaint.setXfermode(dstOut);
-            c.drawRect(cx - size * 0.60f, ry0, cx + size * 0.60f, ry0 + rh, fadePaint);
-            fadePaint.setXfermode(null);
-            fadePaint.setShader(null);
-            c.restoreToCount(layer);
+            if (reflBmp != null && !reflBmp.isRecycled()) {
+                bmpPaint.setAlpha(255);
+                c.drawBitmap(reflBmp, cx - rw / 2f, cy + half * 1.06f, bmpPaint);
+            }
         }
 
         int save = c.save();
@@ -650,31 +665,38 @@ public class FoliaStageView extends View implements SensorEventListener {
             c.drawCircle(cx, cy, half * 0.30f, deco);
         }
 
-        // 玻璃眩光：一条斜着慢慢扫过去的高光带
-        float sweep = (float) Math.sin(an / 2600.0) * 0.55f;
-        int hi = mix(accent, 0xFFFFFFFF, 0.55f);
-        LinearGradient sh = new LinearGradient(
-                cx + half * (-1.3f + sweep * 1.4f), cy - half,
-                cx + half * (-0.3f + sweep * 1.4f), cy + half,
-                new int[]{0x00FFFFFF, (hi & 0x00FFFFFF) | 0x33000000, 0x00FFFFFF},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
-        deco.setShader(sh);
-        c.drawRect(cx - half, cy - half, cx + half, cy + half, deco);
-        deco.setShader(null);
-
-        // 下缘暗角，压出立体感
-        LinearGradient shade = new LinearGradient(0, cy + half * 0.25f, 0, cy + half,
-                0x00000000, 0x66000000, Shader.TileMode.CLAMP);
-        deco.setShader(shade);
-        c.drawRect(cx - half, cy + half * 0.25f, cx + half, cy + half, deco);
+        // 眩光 / 暗角 / 描边：三个渐变都按尺寸缓存，别每帧 new。
+        // 每帧新建三四个 LinearGradient 会一直喂 GC，帧率就是这么掉下来的。
+        if (gradKey != size || gradCx != cx || gradCy != cy || gradAccent != accent) {
+            gradKey = size;
+            gradCx = cx;
+            gradCy = cy;
+            gradAccent = accent;
+            int hi = mix(accent, 0xFFFFFFFF, 0.55f);
+            shineGrad = new LinearGradient(cx - half * 1.3f, cy - half,
+                    cx - half * 0.3f, cy + half,
+                    new int[]{0x00FFFFFF, (hi & 0x00FFFFFF) | 0x2A000000, 0x00FFFFFF},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+            shadeGrad = new LinearGradient(0, cy + half * 0.25f, 0, cy + half,
+                    0x00000000, 0x5A000000, Shader.TileMode.CLAMP);
+            edgeGrad = new LinearGradient(cx, cy - half, cx, cy + half,
+                    0x88FFFFFF, 0x1EFFFFFF, Shader.TileMode.CLAMP);
+        }
+        if (shineGrad != null) {
+            deco.setShader(shineGrad);
+            c.drawRect(cx - half, cy - half, cx + half, cy + half, deco);
+        }
+        if (shadeGrad != null) {
+            deco.setShader(shadeGrad);
+            c.drawRect(cx - half, cy + half * 0.25f, cx + half, cy + half, deco);
+        }
         deco.setShader(null);
         c.restore();
 
         // 玻璃描边（上亮下暗）
         deco.setStyle(Paint.Style.STROKE);
         deco.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1.1f)));
-        deco.setShader(new LinearGradient(cx, cy - half, cx, cy + half,
-                0x88FFFFFF, 0x1EFFFFFF, Shader.TileMode.CLAMP));
+        deco.setShader(edgeGrad);
         c.drawPath(clipPath, deco);
         deco.setShader(null);
         deco.setStyle(Paint.Style.FILL);
@@ -727,20 +749,21 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     /** 背后缓慢游走的两团极光，给空间一个「远处」的参照 */
     private void drawAurora(Canvas c, float cx, int w, int h, long sys, float yaw, float pitch) {
-        float a1x = cx + (float) Math.sin(sys / 7300.0) * w * 0.20f - yaw * w * 0.0022f;
-        float a1y = h * 0.26f + (float) Math.cos(sys / 9100.0) * h * 0.06f + pitch * h * 0.001f;
-        float r1 = w * 0.62f;
-        deco.setShader(new RadialGradient(a1x, a1y, r1,
-                (accent & 0x00FFFFFF) | 0x2E000000, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawCircle(a1x, a1y, r1, deco);
-        deco.setShader(null);
-
-        float a2x = cx + (float) Math.cos(sys / 8600.0 + 1.4) * w * 0.24f - yaw * w * 0.0014f;
-        float a2y = h * 0.70f + (float) Math.sin(sys / 7900.0) * h * 0.07f;
-        float r2 = w * 0.70f;
-        deco.setShader(new RadialGradient(a2x, a2y, r2,
-                0x1E9BC8FF, 0x00000000, Shader.TileMode.CLAMP));
-        c.drawCircle(a2x, a2y, r2, deco);
+        // 两团光原来跟着 sin 慢慢漂，每秒都在重写整屏渐变——帧率吃掉一截，
+        // 定格看还像一层脏雾。现在固定成摄影棚那两盏背景灯，静着反而更干净。
+        if (auraGrad1 == null || auraW != w || auraH != h || auraAccent != accent) {
+            auraW = w;
+            auraH = h;
+            auraAccent = accent;
+            auraGrad1 = new RadialGradient(cx, h * 0.26f, w * 0.62f,
+                    (accent & 0x00FFFFFF) | 0x30000000, 0x00000000, Shader.TileMode.CLAMP);
+            auraGrad2 = new RadialGradient(cx, h * 0.72f, w * 0.70f,
+                    0x1E9BC8FF, 0x00000000, Shader.TileMode.CLAMP);
+        }
+        deco.setShader(auraGrad1);
+        c.drawCircle(cx, h * 0.26f, w * 0.62f, deco);
+        deco.setShader(auraGrad2);
+        c.drawCircle(cx, h * 0.72f, w * 0.70f, deco);
         deco.setShader(null);
     }
 

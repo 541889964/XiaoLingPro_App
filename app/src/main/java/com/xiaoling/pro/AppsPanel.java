@@ -65,11 +65,11 @@ public final class AppsPanel {
         final List<Entry> shown = new ArrayList<>();
         LinearLayout listBox;
         TextView countTv;
-        TextView chipUser, chipAll, sortName, sortSize, sortTime;
+        final java.util.List<TextView> chips = new ArrayList<>();
         String query = "";
-        boolean withSystem = false;
-        int sort = 0;
+        int cat = 0;
         boolean loaded = false;
+        static final String[] CATS = {"全部", "用户应用", "系统应用", "最近更新", "占最大"};
 
         Impl(Activity a, Host host) {
             this.a = a;
@@ -109,53 +109,31 @@ public final class AppsPanel {
             search.setLayoutParams(slp);
             box.addView(search);
 
-            LinearLayout row1 = new LinearLayout(a);
-            row1.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams r1 = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            r1.topMargin = Icons.dp(a, 12);
-            row1.setLayoutParams(r1);
-            chipUser = chip("用户应用", true, () -> {
-                withSystem = false;
+            // 分类条：横向能滑，跟商店那种一排档位一样
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Icons.dp(a, 12);
+        hs.setLayoutParams(hlp);
+        LinearLayout row1 = new LinearLayout(a);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(row1);
+        box.addView(hs);
+        chips.clear();
+        for (int i = 0; i < CATS.length; i++) {
+            final int k = i;
+            TextView c = chip(CATS[i], i == 0, () -> {
+                cat = k;
                 syncChips();
                 render();
             });
-            chipAll = chip("全部应用", false, () -> {
-                withSystem = true;
-                syncChips();
-                render();
-            });
-            row1.addView(chipUser);
-            row1.addView(chipAll);
-            box.addView(row1);
+            chips.add(c);
+            row1.addView(c);
+        }
 
-            LinearLayout row2 = new LinearLayout(a);
-            row2.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams r2 = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            r2.topMargin = Icons.dp(a, 8);
-            row2.setLayoutParams(r2);
-            sortName = chip("名称", true, () -> {
-                sort = 0;
-                syncChips();
-                render();
-            });
-            sortSize = chip("大小", false, () -> {
-                sort = 1;
-                syncChips();
-                render();
-            });
-            sortTime = chip("最近安装", false, () -> {
-                sort = 2;
-                syncChips();
-                render();
-            });
-            row2.addView(sortName);
-            row2.addView(sortSize);
-            row2.addView(sortTime);
-            box.addView(row2);
-
-            countTv = Icons.label(a, "正在读取应用列表…", 10.5f, 0x66F7F0EB);
+        countTv = Icons.label(a, "正在读取应用列表…", 10.5f, 0x66F7F0EB);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             clp.topMargin = Icons.dp(a, 12);
@@ -202,11 +180,7 @@ public final class AppsPanel {
         }
 
         private void syncChips() {
-            paint(chipUser, !withSystem);
-            paint(chipAll, withSystem);
-            paint(sortName, sort == 0);
-            paint(sortSize, sort == 1);
-            paint(sortTime, sort == 2);
+            for (int i = 0; i < chips.size(); i++) paint(chips.get(i), i == cat);
         }
 
         private void load() {
@@ -263,7 +237,8 @@ public final class AppsPanel {
             if (listBox == null) return;
             shown.clear();
             for (Entry e : all) {
-                if (!withSystem && e.system) continue;
+                if (cat == 1 && e.system) continue;
+                if (cat == 2 && !e.system) continue;
                 if (!query.isEmpty()) {
                     String l = e.label == null ? "" : e.label.toLowerCase(Locale.ROOT);
                     String p = e.pkg == null ? "" : e.pkg.toLowerCase(Locale.ROOT);
@@ -271,10 +246,10 @@ public final class AppsPanel {
                 }
                 shown.add(e);
             }
-            if (sort == 1) {
+            if (cat == 3) {
+                Collections.sort(shown, (x, y) -> Long.compare(y.updatedAt, x.updatedAt));
+            } else if (cat == 4) {
                 Collections.sort(shown, (x, y) -> Long.compare(y.size, x.size));
-            } else if (sort == 2) {
-                Collections.sort(shown, (x, y) -> Long.compare(y.installedAt, x.installedAt));
             } else {
                 Collections.sort(shown, (x, y) -> {
                     String lx = x.label == null ? "" : x.label;
@@ -286,18 +261,18 @@ public final class AppsPanel {
                 long total = 0;
                 for (Entry e : shown) total += e.size;
                 countTv.setText(loaded
-                        ? (shown.size() + " 个应用　·　安装包合计 " + mb(total))
+                        ? (shown.size() + " 个 · 安装包合计 " + mb(total))
                         : "正在读取应用列表…");
             }
             listBox.removeAllViews();
-            int limit = Math.min(shown.size(), 300);
+            int limit = Math.min(shown.size(), 260);
             for (int i = 0; i < limit; i++) {
                 listBox.addView(row(shown.get(i)));
             }
             if (shown.isEmpty() && loaded) {
-                TextView empty = Icons.label(a, "没有匹配的应用", 11.5f, 0x66F7F0EB);
+                TextView empty = Icons.label(a, "这里还没有应用", 11.5f, 0x66F7F0EB);
                 empty.setGravity(Gravity.CENTER);
-                empty.setPadding(0, Icons.dp(a, 30), 0, Icons.dp(a, 30));
+                empty.setPadding(0, Icons.dp(a, 32), 0, Icons.dp(a, 32));
                 listBox.addView(empty);
             }
         }
@@ -306,16 +281,16 @@ public final class AppsPanel {
             LinearLayout r = new LinearLayout(a);
             r.setOrientation(LinearLayout.HORIZONTAL);
             r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(Icons.dp(a, 12), Icons.dp(a, 10), Icons.dp(a, 12), Icons.dp(a, 10));
+            r.setPadding(Icons.dp(a, 12), Icons.dp(a, 12), Icons.dp(a, 12), Icons.dp(a, 12));
             r.setBackground(new GlassDrawable(r, Icons.dp(a, 18)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = Icons.dp(a, 8);
+            lp.bottomMargin = Icons.dp(a, 9);
             r.setLayoutParams(lp);
 
             ImageView icon = new ImageView(a);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    Icons.dp(a, 38), Icons.dp(a, 38));
+                    Icons.dp(a, 44), Icons.dp(a, 44));
             ilp.rightMargin = Icons.dp(a, 12);
             icon.setLayoutParams(ilp);
             if (e.icon != null) icon.setImageDrawable(e.icon);
@@ -324,38 +299,53 @@ public final class AppsPanel {
 
             LinearLayout mid = new LinearLayout(a);
             mid.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            mid.setLayoutParams(mlp);
-            TextView name = Icons.label(a, e.label == null ? e.pkg : e.label, 13.5f, 0xFFF7F0EB);
+            mid.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            LinearLayout titleLine = new LinearLayout(a);
+            titleLine.setOrientation(LinearLayout.HORIZONTAL);
+            titleLine.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = Icons.label(a, e.label == null ? e.pkg : e.label, 14f, 0xFFF7F0EB);
             Icons.bold(name);
             name.setMaxLines(1);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            mid.addView(name);
-            TextView sub = Icons.label(a, e.pkg + (e.version.isEmpty() ? "" : "  ·  " + e.version),
-                    9.5f, 0x73F7F0EB);
+            titleLine.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView tag = Icons.label(a, e.system ? "系统" : "已安装", 9f,
+                    e.system ? 0xCCB9A6FF : 0xFF7BE3A8);
+            GradientDrawable tg = new GradientDrawable();
+            tg.setCornerRadius(Icons.dp(a, 4));
+            tg.setColor(e.system ? 0x1FB9A6FF : 0x1F7BE3A8);
+            tag.setBackground(tg);
+            tag.setPadding(Icons.dp(a, 5), Icons.dp(a, 1), Icons.dp(a, 5), Icons.dp(a, 1));
+            LinearLayout.LayoutParams tgl = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tgl.leftMargin = Icons.dp(a, 7);
+            titleLine.addView(tag, tgl);
+            mid.addView(titleLine);
+
+            TextView sub = Icons.label(a, mb(e.size) + " · " + date(e.updatedAt > 0 ? e.updatedAt : e.installedAt)
+                    + (e.version.isEmpty() ? "" : " · v" + e.version), 9.8f, 0x73F7F0EB);
             sub.setMaxLines(1);
             sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp2.topMargin = Icons.dp(a, 4);
+            slp2.topMargin = Icons.dp(a, 5);
             sub.setLayoutParams(slp2);
             mid.addView(sub);
             r.addView(mid);
 
-            TextView size = Icons.label(a, mb(e.size), 10.5f, 0x99F7F0EB);
-            LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            zlp.rightMargin = Icons.dp(a, 10);
-            size.setLayoutParams(zlp);
-            r.addView(size);
-
-            ImageView more = new ImageView(a);
-            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
-                    Icons.dp(a, 22), Icons.dp(a, 22));
-            more.setLayoutParams(olp);
-            Icons.set(more, "more", 0x8CF7F0EB);
-            r.addView(more);
+            TextView btn = Icons.label(a, "管理", 11.5f, 0xFFFFC9A5);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(a, 15));
+            bg.setColor(0x24FFC9A5);
+            bg.setStroke(Math.max(1, Icons.dp(a, 0.8f)), 0x66FFC9A5);
+            btn.setBackground(bg);
+            btn.setPadding(Icons.dp(a, 14), Icons.dp(a, 6), Icons.dp(a, 14), Icons.dp(a, 6));
+            Icons.press(btn);
+            btn.setOnClickListener(v -> detail(e));
+            r.addView(btn);
 
             Icons.press(r);
             r.setOnClickListener(v -> detail(e));

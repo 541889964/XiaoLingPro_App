@@ -6,6 +6,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.InputType;
@@ -41,22 +47,39 @@ public final class ToolsPanel {
     }
 
     private static final String[][] TOOLS = {
-            {"video", "视频解析", "抖音 / 快手去水印"},
-            {"grid", "二维码", "文字链接变二维码"},
-            {"list", "单位换算", "长度重量温度存储"},
-            {"spark", "随机抽签", "选择困难症救星"},
-            {"lock", "密码生成", "随机强密码"},
-            {"edit", "文本统计", "字数·行数·字符"},
-            {"wave", "节拍器", "练琴卡点"},
-            {"layers", "屏幕信息", "分辨率·DPI·内存"},
+            {"video", "视频解析", "抖音 / 快手 / B站", "贴链接，去水印存本地"},
+            {"grid", "二维码", "文字 · 链接 · 名片", "离线生成，能存能分享"},
+            {"list", "单位换算", "长度 重量 温度 存储", "边打边算，不用切 App"},
+            {"spark", "随机抽签", "吃什么 · 谁去 · 选哪个", "转一圈停在哪就是哪"},
+            {"lock", "密码生成", "12 位随机强密码", "大小写数字符号各一颗"},
+            {"edit", "文本统计", "字数 · 汉字 · 行数", "粘贴就出数，不上传"},
+            {"wave", "节拍器", "30 - 240 BPM", "四拍指示灯，练琴卡点"},
+            {"layers", "屏幕信息", "分辨率 · DPI · 内存", "装机参数一眼看全"},
+            {"user", "头像生成", "渐变几何头像", "八个候选，能存相册"},
+            {"clock", "每日一句", "一句 + 历史上的今天", "每天换一条，离线可用"},
+    };
+
+    /** 每张卡一套渐变：从左上到右下，压一点亮度，白字才立得住 */
+    private static final int[][] TINT = {
+            {0xFF7A5AA8, 0xFF4A3568},
+            {0xFF2F7D74, 0xFF1D4F49},
+            {0xFF3F6296, 0xFF263D60},
+            {0xFF9A5640, 0xFF66362A},
+            {0xFF3D7357, 0xFF254B39},
+            {0xFF55607A, 0xFF353D50},
+            {0xFF96456A, 0xFF662C47},
+            {0xFF53448C, 0xFF352B5C},
+            {0xFF8C6B3B, 0xFF5C4626},
+            {0xFF2E6E7E, 0xFF1C4954},
     };
 
     public static void build(final Activity a, final LinearLayout box, final Host host) {
         box.removeAllViews();
         if (a == null || box == null) return;
 
+        // 两列：手机上再窄也看得清三行字，平板才铺三列
         int wDp = Adaptive.widthDp(a);
-        int cols = wDp >= 900 ? 4 : (wDp >= 560 ? 3 : 2);
+        int cols = wDp >= 760 ? 3 : 2;
         int gap = Icons.dp(a, 10);
 
         LinearLayout row = null;
@@ -68,19 +91,19 @@ public final class ToolsPanel {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 rlp.topMargin = i == 0 ? 0 : gap;
                 row.setLayoutParams(rlp);
+                row.setBaselineAligned(false);
                 box.addView(row);
             }
             final int idx = i;
-            View card = card(a, TOOLS[i][0], TOOLS[i][1], TOOLS[i][2]);
+            View card = card(a, idx);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             lp.rightMargin = (i % cols == cols - 1) ? 0 : gap;
             card.setLayoutParams(lp);
             Icons.press(card);
             card.setOnClickListener(v -> open(a, idx, host));
             row.addView(card);
         }
-        // 最后一行没填满时补空位，别让卡片拉成一条
         if (row != null) {
             int filled = TOOLS.length % cols;
             if (filled != 0) {
@@ -95,7 +118,7 @@ public final class ToolsPanel {
             }
         }
 
-        TextView tip = Icons.label(a, "工具都在本地跑，不上传任何内容", 10.5f, 0x59F7F0EB);
+        TextView tip = Icons.label(a, "工具全部在本地跑，不上传任何内容", 10.5f, 0x59F7F0EB);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.topMargin = Icons.dp(a, 16);
@@ -104,35 +127,54 @@ public final class ToolsPanel {
         box.addView(tip);
     }
 
-    private static View card(Context c, String icon, String name, String desc) {
+    /** 一张彩色渐变工具卡：左边标题 + 两行说明，右边一枚大图标 */
+    private static View card(Context c, int idx) {
+        int[] tint = TINT[idx % TINT.length];
         LinearLayout v = new LinearLayout(c);
-        v.setOrientation(LinearLayout.VERTICAL);
-        v.setGravity(Gravity.CENTER_HORIZONTAL);
-        v.setPadding(Icons.dp(c, 12), Icons.dp(c, 16), Icons.dp(c, 12), Icons.dp(c, 15));
-        v.setBackground(new GlassDrawable(v, Icons.dp(c, 20)));
+        v.setOrientation(LinearLayout.HORIZONTAL);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setMinimumHeight(Icons.dp(c, 88));
+        v.setPadding(Icons.dp(c, 15), Icons.dp(c, 15), Icons.dp(c, 12), Icons.dp(c, 15));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{tint[0], tint[1]});
+        bg.setCornerRadius(Icons.dp(c, 18));
+        bg.setStroke(Math.max(1, Icons.dp(c, 0.8f)), 0x22FFFFFF);
+        v.setBackground(bg);
         v.setClickable(true);
 
-        ImageView iv = new ImageView(c);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(Icons.dp(c, 27), Icons.dp(c, 27)));
-        Icons.set(iv, icon, 0xFFFFC9A5);
-        v.addView(iv);
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView t = Icons.label(c, name, 13f, 0xFFF7F0EB);
+        TextView t = Icons.label(c, TOOLS[idx][1], 14.5f, 0xFFFFFFFF);
         Icons.bold(t);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Icons.dp(c, 10);
-        t.setLayoutParams(lp);
-        v.addView(t);
+        col.addView(t);
 
-        TextView d = Icons.label(c, desc, 9.5f, 0x73F7F0EB);
-        d.setGravity(Gravity.CENTER);
-        d.setMaxLines(2);
-        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(
+        TextView d1 = Icons.label(c, TOOLS[idx][2], 9.8f, 0xCCFFFFFF);
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dp.topMargin = Icons.dp(c, 4);
-        d.setLayoutParams(dp);
-        v.addView(d);
+        l1.topMargin = Icons.dp(c, 7);
+        d1.setLayoutParams(l1);
+        d1.setMaxLines(1);
+        col.addView(d1);
+
+        TextView d2 = Icons.label(c, TOOLS[idx][3], 9.8f, 0x8AFFFFFF);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        l2.topMargin = Icons.dp(c, 3);
+        d2.setLayoutParams(l2);
+        d2.setMaxLines(1);
+        col.addView(d2);
+        v.addView(col);
+
+        ImageView iv = new ImageView(c);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                Icons.dp(c, 36), Icons.dp(c, 36));
+        ilp.leftMargin = Icons.dp(c, 8);
+        iv.setLayoutParams(ilp);
+        Icons.set(iv, TOOLS[idx][0], 0xE6FFFFFF, 1.7f);
+        v.addView(iv);
         return v;
     }
 
@@ -159,8 +201,14 @@ public final class ToolsPanel {
             case 6:
                 a.startActivity(new android.content.Intent(a, MetronomeActivity.class));
                 break;
-            default:
+            case 7:
                 screenDialog(a);
+                break;
+            case 8:
+                avatarDialog(a);
+                break;
+            default:
+                dailyDialog(a);
                 break;
         }
     }
@@ -595,6 +643,213 @@ public final class ToolsPanel {
         GlassDialog.make(a).title("文本统计").icon("edit").content(box)
                 .primary("复制文本", d -> copy(a, et.getText().toString()))
                 .secondary("关闭", null).show();
+    }
+
+    // ---------------- 头像生成 ----------------
+
+    private static void avatarDialog(final Activity a) {
+        final LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        final ImageView big = new ImageView(a);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(a, 168));
+        big.setLayoutParams(blp);
+        big.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        box.addView(big);
+
+        final Bitmap[] picked = new Bitmap[1];
+        final int[] seed = {new Random().nextInt(9999) + 1};
+
+        final LinearLayout grid = new LinearLayout(a);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = Icons.dp(a, 14);
+        grid.setLayoutParams(glp);
+        box.addView(grid);
+
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            Bitmap b = avatarArt(seed[0], 512);
+            picked[0] = b;
+            big.setImageBitmap(b);
+            grid.removeAllViews();
+            for (int r = 0; r < 2; r++) {
+                LinearLayout line = new LinearLayout(a);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                llp.topMargin = r == 0 ? 0 : Icons.dp(a, 10);
+                line.setLayoutParams(llp);
+                for (int k = 0; k < 4; k++) {
+                    final int sd = seed[0] + r * 4 + k + 1;
+                    ImageView iv = new ImageView(a);
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0,
+                            Icons.dp(a, 60), 1f);
+                    ilp.rightMargin = k == 3 ? 0 : Icons.dp(a, 8);
+                    iv.setLayoutParams(ilp);
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    iv.setImageBitmap(avatarArt(sd, 180));
+                    Icons.press(iv);
+                    iv.setOnClickListener(v -> {
+                        seed[0] = sd;
+                        picked[0] = avatarArt(sd, 512);
+                        big.setImageBitmap(picked[0]);
+                        Haptics.tick(a);
+                    });
+                    line.addView(iv);
+                }
+                grid.addView(line);
+            }
+        };
+        refresh[0].run();
+
+        GlassDialog.make(a).title("头像生成").icon("user").content(box)
+                .primary("再摇一批", d -> {
+                    seed[0] = new Random().nextInt(9999) + 1;
+                    refresh[0].run();
+                    Haptics.tick(a);
+                })
+                .secondary("保存到相册", d -> {
+                    if (picked[0] == null) return;
+                    String path = SaveUtil.saveImage(a, picked[0], "avatar_" + System.currentTimeMillis());
+                    Toast.makeText(a, path == null ? "保存失败" : "已保存到相册", Toast.LENGTH_SHORT).show();
+                    if (path != null) Haptics.done(a);
+                })
+                .tertiary("分享", d -> {
+                    if (picked[0] != null) SaveUtil.shareImage(a, picked[0], "头像");
+                })
+                .show();
+    }
+
+    /** 程序化头像：渐变底 + 三块对称几何，同一个种子永远同一张 */
+    static Bitmap avatarArt(int seed, int px) {
+        Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Random r = new Random(seed * 7919L + 17L);
+
+        float h1 = r.nextFloat() * 360f;
+        float h2 = (h1 + 35f + r.nextFloat() * 90f) % 360f;
+        int c1 = Color.HSVToColor(new float[]{h1, 0.42f, 0.96f});
+        int c2 = Color.HSVToColor(new float[]{h2, 0.58f, 0.80f});
+        p.setShader(new LinearGradient(0, 0, px, px, c1, c2, Shader.TileMode.CLAMP));
+        cv.drawRect(0, 0, px, px, p);
+        p.setShader(null);
+
+        for (int i = 0; i < 3; i++) {
+            p.setColor(i == 0 ? 0x30FFFFFF : (i == 1 ? 0x22FFFFFF : 0x16FFFFFF));
+            float sz = px * (0.22f + r.nextFloat() * 0.26f);
+            float x = px * (0.16f + r.nextFloat() * 0.68f);
+            float y = px * (0.16f + r.nextFloat() * 0.68f);
+            int type = r.nextInt(4);
+            if (type == 0) {
+                cv.drawCircle(x, y, sz, p);
+            } else if (type == 1) {
+                cv.drawRect(x - sz * 0.72f, y - sz * 0.72f, x + sz * 0.72f, y + sz * 0.72f, p);
+            } else if (type == 2) {
+                Path path = new Path();
+                path.moveTo(x, y - sz);
+                path.lineTo(x + sz, y + sz * 0.8f);
+                path.lineTo(x - sz, y + sz * 0.8f);
+                path.close();
+                cv.drawPath(path, p);
+            } else {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(2f, px * 0.028f));
+                cv.drawCircle(x, y, sz, p);
+                p.setStyle(Paint.Style.FILL);
+            }
+        }
+
+        // 中心留一枚环，缩成小图时也有辨识度
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(2f, px * 0.022f));
+        p.setColor(0x66FFFFFF);
+        cv.drawCircle(px * 0.5f, px * 0.5f, px * 0.20f, p);
+        p.setStyle(Paint.Style.FILL);
+        return b;
+    }
+
+    // ---------------- 每日一句 ----------------
+
+    private static final String[] DAILY = {
+            "把事情做完，比把事情做完美更接近结果。",
+            "你不需要每天都厉害，你只需要每天都来。",
+            "慢一点没关系，方向对了就不算绕路。",
+            "大部分焦虑，来自想得太远、做得太少。",
+            "真正的自由，是能对不重要的事说不。",
+            "今天能做完的事，别留给明天的自己。",
+            "好听的话记不住，好听的声音能记一辈子。",
+            "把喜欢的事做久一点，它就会变成你的样子。",
+            "情绪来了先别做决定，等它走。",
+            "别急着证明自己，先把手上这件事做好。",
+            "有些答案要走着走着才出现。",
+            "休息不是偷懒，是为了下一段更稳。",
+            "别人跑多快跟你的终点没关系。",
+            "能被替代的东西，不值得你熬夜。",
+            "认真听完一首歌，也是一种休息。",
+            "清醒地选择，比努力地随波逐流重要。",
+            "允许自己偶尔没有状态。",
+            "今天少刷十分钟，多做一件小事。",
+            "所有熟练，都是重复堆出来的。",
+            "不用把每段关系都留住。",
+    };
+
+    private static final String[] TODAY_IN_HISTORY = {
+            "1949 年的今天，中华人民共和国中央人民政府成立。",
+            "1903 年的今天，莱特兄弟完成人类首次动力飞行。",
+            "1969 年的今天，人类第一次踏上月球表面。",
+            "1991 年的今天，万维网向公众开放。",
+            "2008 年的今天，北京奥运会开幕。",
+            "1879 年的今天，爱迪生点亮第一盏实用白炽灯。",
+            "1984 年的今天，第一台 Macintosh 电脑发布。",
+            "1953 年的今天，DNA 双螺旋结构论文发表。",
+            "1997 年的今天，深蓝战胜国际象棋世界冠军。",
+            "2007 年的今天，第一代 iPhone 开始销售。",
+    };
+
+    private static void dailyDialog(final Activity a) {
+        final LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        final java.util.Calendar cal = java.util.Calendar.getInstance();
+        int doy = cal.get(java.util.Calendar.DAY_OF_YEAR);
+        final int[] step = {0};
+
+        final TextView quote = Icons.label(a, "", 17f, 0xFFF7F0EB);
+        Icons.bold(quote);
+        quote.setLineSpacing(Icons.dp(a, 6), 1f);
+        quote.setPadding(0, Icons.dp(a, 8), 0, Icons.dp(a, 8));
+        box.addView(quote);
+
+        final TextView meta = Icons.label(a, "", 10f, 0x66F7F0EB);
+        box.addView(meta);
+
+        addDivider(box, a);
+
+        final TextView hist = Icons.label(a, "", 12f, 0xCCF7F0EB);
+        hist.setLineSpacing(Icons.dp(a, 4), 1f);
+        box.addView(hist);
+
+        final Runnable show = () -> {
+            int idx = (doy + step[0]) % DAILY.length;
+            quote.setText(DAILY[idx]);
+            meta.setText(cal.get(java.util.Calendar.MONTH) + 1 + " 月 "
+                    + cal.get(java.util.Calendar.DAY_OF_MONTH) + " 日 · 第 " + (idx + 1) + " 句");
+            hist.setText(TODAY_IN_HISTORY[(doy + step[0]) % TODAY_IN_HISTORY.length]);
+        };
+        show.run();
+
+        GlassDialog.make(a).title("每日一句").icon("clock").content(box)
+                .primary("换一句", d -> {
+                    step[0]++;
+                    show.run();
+                    Haptics.tick(a);
+                })
+                .secondary("复制", d -> copy(a, quote.getText().toString()))
+                .tertiary("关闭", null).show();
     }
 
     // ---------------- 屏幕信息 ----------------
