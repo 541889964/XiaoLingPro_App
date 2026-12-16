@@ -39,6 +39,22 @@ public final class WeatherService {
         public int rainProb;
         public int code;
         public String text = "—";
+        public double uv;
+        public String sunrise = "";
+        public String sunset = "";
+        public long updatedAt = 0;
+
+        /** 未来三天：label / 文本 / code / 最高 / 最低 / 降水概率 */
+        public final java.util.List<Day> days = new java.util.ArrayList<>();
+
+        public static final class Day {
+            public String label = "";
+            public String text = "";
+            public int code;
+            public double max;
+            public double min;
+            public int rain;
+        }
 
         /** 一句话穿衣建议：按体感温度分档，再叠降雨和大风 */
         public String clothing() {
@@ -114,8 +130,9 @@ public final class WeatherService {
             String url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat
                     + "&longitude=" + lon
                     + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
-                    + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-                    + "&timezone=auto&forecast_days=1";
+                    + "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
+                    + "precipitation_probability_max,uv_index_max,sunrise,sunset"
+                    + "&timezone=auto&forecast_days=4";
             JSONObject o = new JSONObject(get(url));
             JSONObject cur = o.optJSONObject("current");
             if (cur == null) return null;
@@ -129,11 +146,31 @@ public final class WeatherService {
             info.code = cur.optInt("weather_code", 0);
             info.text = describe(info.code);
 
+            info.updatedAt = System.currentTimeMillis();
+
             JSONObject daily = o.optJSONObject("daily");
             if (daily != null) {
                 info.tempMax = first(daily.optJSONArray("temperature_2m_max"), info.temp);
                 info.tempMin = first(daily.optJSONArray("temperature_2m_min"), info.temp);
                 info.rainProb = (int) first(daily.optJSONArray("precipitation_probability_max"), 0);
+                info.uv = first(daily.optJSONArray("uv_index_max"), 0);
+                info.sunrise = clock(firstStr(daily.optJSONArray("sunrise")));
+                info.sunset = clock(firstStr(daily.optJSONArray("sunset")));
+
+                // 今天之后的 3 天（第 0 天就是今天，已用在主区）
+                for (int i = 1; i <= 3; i++) {
+                    double mx = num(daily.optJSONArray("temperature_2m_max"), i);
+                    double mn = num(daily.optJSONArray("temperature_2m_min"), i);
+                    if (mx == Double.MIN_VALUE) break;
+                    Day d = new Day();
+                    d.label = i == 1 ? "明天" : i == 2 ? "后天" : "第 " + (i + 1) + " 天";
+                    d.code = (int) num(daily.optJSONArray("weather_code"), i);
+                    d.text = describe(d.code);
+                    d.max = mx;
+                    d.min = mn;
+                    d.rain = (int) num(daily.optJSONArray("precipitation_probability_max"), i);
+                    info.days.add(d);
+                }
             }
 
             SharedPreferences.Editor e = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit();
@@ -149,6 +186,25 @@ public final class WeatherService {
     private static double first(org.json.JSONArray a, double def) {
         if (a == null || a.length() == 0) return def;
         return a.optDouble(0, def);
+    }
+
+    /** 取数组第 i 个；缺失返回 MIN_VALUE 当哨兵 */
+    private static double num(org.json.JSONArray a, int i) {
+        if (a == null || i < 0 || i >= a.length()) return Double.MIN_VALUE;
+        return a.optDouble(i, Double.MIN_VALUE);
+    }
+
+    private static String firstStr(org.json.JSONArray a) {
+        if (a == null || a.length() == 0) return "";
+        return a.optString(0, "");
+    }
+
+    /** "2026-12-16T06:58" → "06:58" */
+    private static String clock(String iso) {
+        if (iso == null) return "";
+        int p = iso.indexOf('T');
+        if (p < 0 || p + 6 > iso.length()) return "";
+        return iso.substring(p + 1, p + 6);
     }
 
     private static String describe(int code) {
@@ -192,6 +248,22 @@ public final class WeatherService {
             o.put("rain", i.rainProb);
             o.put("code", i.code);
             o.put("text", i.text);
+            o.put("uv", i.uv);
+            o.put("sunrise", i.sunrise);
+            o.put("sunset", i.sunset);
+            o.put("ts", i.updatedAt);
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (Info.Day d : i.days) {
+                JSONObject x = new JSONObject();
+                x.put("l", d.label);
+                x.put("t", d.text);
+                x.put("c", d.code);
+                x.put("mx", d.max);
+                x.put("mn", d.min);
+                x.put("r", d.rain);
+                arr.put(x);
+            }
+            o.put("days", arr);
             return o.toString();
         } catch (Exception e) {
             return "";
@@ -212,6 +284,25 @@ public final class WeatherService {
             i.rainProb = o.optInt("rain", 0);
             i.code = o.optInt("code", 0);
             i.text = o.optString("text", describe(i.code));
+            i.uv = o.optDouble("uv", 0);
+            i.sunrise = o.optString("sunrise", "");
+            i.sunset = o.optString("sunset", "");
+            i.updatedAt = o.optLong("ts", 0);
+            org.json.JSONArray arr = o.optJSONArray("days");
+            if (arr != null) {
+                for (int k = 0; k < arr.length(); k++) {
+                    JSONObject x = arr.optJSONObject(k);
+                    if (x == null) continue;
+                    Info.Day d = new Info.Day();
+                    d.label = x.optString("l", "");
+                    d.text = x.optString("t", "");
+                    d.code = x.optInt("c", 0);
+                    d.max = x.optDouble("mx", 0);
+                    d.min = x.optDouble("mn", 0);
+                    d.rain = x.optInt("r", 0);
+                    i.days.add(d);
+                }
+            }
             return i;
         } catch (Exception e) {
             return null;

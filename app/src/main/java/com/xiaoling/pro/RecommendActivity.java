@@ -40,7 +40,9 @@ public class RecommendActivity extends AppCompatActivity {
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         findViewById(R.id.btnPlayAll).setOnClickListener(v -> playAll());
 
-        rv.setLayoutManager(new LinearLayoutManager(this));
+        rv.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(
+                this, Adaptive.listColumns(this)));
+        Adaptive.indentPage(this, 18);
         Touches.polish(rv);
         adapter = new Adapter();
         rv.setAdapter(adapter);

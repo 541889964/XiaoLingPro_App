@@ -69,6 +69,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_music_player);
+        fitScreen();
         edgeToEdge();
         Backdrop.apply(this);
 
@@ -214,6 +215,20 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
 
     // ==================== Folia 视频播放器 ====================
+
+    /** 平板：内容收窄，封面按屏高放大，别在一整块屏幕中间飘个小方块 */
+    private void fitScreen() {
+        View content = findViewById(R.id.playerContent);
+        Adaptive.apply(this, content, 24);
+
+        View cover = findViewById(R.id.coverFrame);
+        if (cover == null || !Adaptive.isTablet(this)) return;
+        int size = Icons.dp(this, Math.min(360, Adaptive.heightDp(this) / 3));
+        android.view.ViewGroup.LayoutParams lp = cover.getLayoutParams();
+        lp.width = size;
+        lp.height = size;
+        cover.setLayoutParams(lp);
+    }
 
     private SharedPreferences prefs() {
         return getSharedPreferences("player_prefs", MODE_PRIVATE);

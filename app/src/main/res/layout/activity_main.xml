@@ -33,6 +33,7 @@
         android:background="#000000" />
 
     <LinearLayout
+        android:id="@+id/content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -213,6 +214,12 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
+                            <com.xiaoling.pro.WxIconView
+                                android:id="@+id/wxIcon"
+                                android:layout_width="46dp"
+                                android:layout_height="46dp"
+                                android:layout_marginEnd="6dp" />
+
                             <TextView
                                 android:id="@+id/tvWeatherTemp"
                                 android:layout_width="wrap_content"
@@ -276,6 +283,24 @@
                             android:letterSpacing="0.06"
                             android:text=""
                             android:textColor="#8FD9BFAE"
+                            android:textSize="10sp" />
+
+                        <LinearLayout
+                            android:id="@+id/forecastRow"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal" />
+
+                        <TextView
+                            android:id="@+id/tvSunInfo"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.04"
+                            android:text=""
+                            android:textColor="#7A9BB0C4"
                             android:textSize="10sp" />
                     </LinearLayout>
 

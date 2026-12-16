@@ -211,7 +211,7 @@ public class MainActivity extends AppCompatActivity {
         Icons.space(tvSongSinger, 0.06f);
 
         adapter = new SongAdapter();
-        rv.setLayoutManager(new LinearLayoutManager(this));
+        applyColumns();
         rv.setAdapter(adapter);
         rv.setItemAnimator(null);
         rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -231,6 +231,47 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(this, AuthorActivity.class)));
 
         bindHomeHero();
+        fitScreen();
+    }
+
+    /** 平板：内容居中限宽；列表按屏宽分列 */
+    private void fitScreen() {
+        Adaptive.apply(this, findViewById(R.id.content), 18);
+        Adaptive.applyBar(this, navBar, 440);
+    }
+
+    /** 列表列数随屏宽变化，手机 1 列、平板 2 列 */
+    private void applyColumns() {
+        int cols = Adaptive.listColumns(this);
+        if (cols <= 1) {
+            rv.setLayoutManager(new LinearLayoutManager(this));
+            while (rv.getItemDecorationCount() > 0) {
+                rv.removeItemDecorationAt(0);
+            }
+            return;
+        }
+        androidx.recyclerview.widget.GridLayoutManager gm =
+                new androidx.recyclerview.widget.GridLayoutManager(this, cols);
+        rv.setLayoutManager(gm);
+        // 两列之间留 8dp 缝，贴着排会糊成一片
+        final int gap = dp(8);
+        rv.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override
+            public void getItemOffsets(android.graphics.Rect out, View view,
+                                       RecyclerView parent, RecyclerView.State state) {
+                int pos = parent.getChildAdapterPosition(view);
+                if (pos < 0) return;
+                out.left = (pos % cols == 0) ? 0 : gap / 2;
+                out.right = (pos % cols == 0) ? gap / 2 : 0;
+            }
+        });
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        fitScreen();
+        applyColumns();
     }
 
     // ==================== 音乐主页 ====================
@@ -328,6 +369,117 @@ public class MainActivity extends AppCompatActivity {
             tag.setText(t.toString());
             tag.setVisibility(t.length() == 0 ? View.GONE : View.VISIBLE);
         }
+
+        WxIconView icon = findViewById(R.id.wxIcon);
+        if (icon != null) icon.setCode(w.code);
+
+        bindForecast(w);
+    }
+
+    /** 未来三天：一格一天，图标 + 最高最低 + 降水 */
+    private void bindForecast(WeatherService.Info w) {
+        LinearLayout row = findViewById(R.id.forecastRow);
+        TextView sun = findViewById(R.id.tvSunInfo);
+
+        if (row != null) {
+            row.removeAllViews();
+            if (w.days.isEmpty()) {
+                row.setVisibility(View.GONE);
+            } else {
+                row.setVisibility(View.VISIBLE);
+                int n = w.days.size();
+                for (int i = 0; i < n; i++) {
+                    WeatherService.Info.Day d = w.days.get(i);
+                    LinearLayout col = new LinearLayout(this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    if (i > 0) lp.leftMargin = dp(6);
+                    col.setLayoutParams(lp);
+
+                    TextView lab = new TextView(this);
+                    lab.setText(d.label);
+                    lab.setTextSize(10);
+                    lab.setTextColor(0x8CD9BFAE);
+                    lab.setLetterSpacing(0.08f);
+                    lab.setIncludeFontPadding(false);
+                    lab.setGravity(android.view.Gravity.CENTER);
+                    col.addView(lab);
+
+                    WxIconView ic = new WxIconView(this);
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
+                    ilp.topMargin = dp(5);
+                    ic.setLayoutParams(ilp);
+                    ic.setCode(d.code);
+                    col.addView(ic);
+
+                    TextView tmp = new TextView(this);
+                    tmp.setText(Math.round(d.max) + "° / " + Math.round(d.min) + "°");
+                    tmp.setTextSize(11);
+                    tmp.setTextColor(0xD9FFFFFF);
+                    tmp.setIncludeFontPadding(false);
+                    tmp.setGravity(android.view.Gravity.CENTER);
+                    tmp.setLayoutParams(new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+                    ((LinearLayout.LayoutParams) tmp.getLayoutParams()).topMargin = dp(4);
+                    col.addView(tmp);
+
+                    if (d.rain > 0) {
+                        TextView r = new TextView(this);
+                        r.setText("降水 " + d.rain + "%");
+                        r.setTextSize(9);
+                        r.setTextColor(d.rain >= 60 ? 0xCC8FD3FF : 0x668FD3FF);
+                        r.setIncludeFontPadding(false);
+                        r.setGravity(android.view.Gravity.CENTER);
+                        r.setLayoutParams(new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT));
+                        ((LinearLayout.LayoutParams) r.getLayoutParams()).topMargin = dp(2);
+                        col.addView(r);
+                    }
+
+                    if (i < n - 1) {
+                        col.setBackgroundColor(0x00000000);
+                    }
+                    row.addView(col);
+                }
+            }
+        }
+
+        if (sun != null) {
+            StringBuilder sb = new StringBuilder();
+            if (!w.sunrise.isEmpty()) sb.append("日出 ").append(w.sunrise);
+            if (!w.sunset.isEmpty()) {
+                if (sb.length() > 0) sb.append("　·　");
+                sb.append("日落 ").append(w.sunset);
+            }
+            if (w.uv > 0) {
+                if (sb.length() > 0) sb.append("　·　");
+                sb.append("紫外线 ").append(Math.round(w.uv)).append(uvWord(w.uv));
+            }
+            if (w.updatedAt > 0) {
+                if (sb.length() > 0) sb.append("　·　");
+                sb.append("更新 ").append(ago(w.updatedAt));
+            }
+            sun.setText(sb.toString());
+            sun.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private static String uvWord(double uv) {
+        if (uv >= 8) return " 很强，防晒别省";
+        if (uv >= 6) return " 强，涂防晒";
+        if (uv >= 3) return " 中等";
+        return " 弱";
+    }
+
+    private static String ago(long ts) {
+        long m = (System.currentTimeMillis() - ts) / 60000L;
+        if (m < 1) return "刚刚";
+        if (m < 60) return m + " 分钟前";
+        return (m / 60) + " 小时前";
     }
 
     /** 独家算法推荐卡 */

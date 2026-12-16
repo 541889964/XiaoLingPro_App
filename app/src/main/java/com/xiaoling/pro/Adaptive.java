@@ -1,0 +1,145 @@
+package com.xiaoling.pro;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+
+/**
+ * 大屏（平板 / 折叠屏展开）适配。
+ * 手机上一行信息铺满屏宽看着刚好，平板上一拉就散；
+ * 所以这里做两件事：内容居中限宽、列表按屏宽分列。
+ */
+public final class Adaptive {
+
+    /** 各页面原始左右内边距，避免转屏后反复叠加 */
+    private static final java.util.WeakHashMap<View, int[]> ORIGINAL = new java.util.WeakHashMap<>();
+
+    /** 平板判定线：600dp 是 Material 的 sw600dp 起点 */
+    public static final int TABLET_DP = 600;
+
+    private Adaptive() {
+    }
+
+    public static int widthDp(Context c) {
+        Configuration cf = c.getResources().getConfiguration();
+        return cf.screenWidthDp;
+    }
+
+    public static int heightDp(Context c) {
+        Configuration cf = c.getResources().getConfiguration();
+        return cf.screenHeightDp;
+    }
+
+    public static boolean isTablet(Context c) {
+        return widthDp(c) >= TABLET_DP;
+    }
+
+    public static boolean isWide(Context c) {
+        return widthDp(c) >= 720;
+    }
+
+    public static boolean isLandscape(Context c) {
+        return c.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /** 正文最大宽度：手机铺满，平板收到 760dp 左右，一行别超 40 个字 */
+    public static int contentMaxDp(Context c) {
+        int w = widthDp(c);
+        if (w >= 1100) return 820;
+        if (w >= 840) return 760;
+        if (w >= 600) return 680;
+        return w;
+    }
+
+    /** 给容器算出居中所需的左右留白（dp） */
+    public static int gutterDp(Context c, int baseDp) {
+        int w = widthDp(c);
+        int max = contentMaxDp(c);
+        if (w <= max) return baseDp;
+        return baseDp + (w - max) / 2;
+    }
+
+    /**
+     * 主入口：把整页内容收窄居中。
+     * 只动 padding，不动任何布局层级，所以不会影响已有的显示/隐藏逻辑。
+     */
+    public static void apply(Activity a, View content, int baseDp) {
+        if (content == null) return;
+        // 原始左右内边距只记一次，转屏复算时不能层层叠加
+        int[] orig = ORIGINAL.get(content);
+        if (orig == null) {
+            orig = new int[]{content.getPaddingStart(), content.getPaddingEnd()};
+            ORIGINAL.put(content, orig);
+        }
+        int origStart = orig[0];
+        int origEnd = orig[1];
+
+        int w = widthDp(a);
+        int max = contentMaxDp(a);
+        int extra = w <= max ? 0 : Icons.dp(a, (w - max) / 2);
+
+        content.setPadding(origStart + extra, content.getPaddingTop(),
+                origEnd + extra, content.getPaddingBottom());
+    }
+
+    /** 找不到具体容器时，退一步用整页根视图收窄 */
+    public static void indentPage(Activity a, int baseDp) {
+        ViewGroup root = a.findViewById(android.R.id.content);
+        if (root == null || root.getChildCount() == 0) return;
+        apply(a, root.getChildAt(0), baseDp);
+    }
+
+    /** 大屏时把底部导航也收窄，避免四个图标隔着半个屏幕 */
+    public static void applyBar(Activity a, View bar, int barWidthDp) {
+        if (bar == null) return;
+        ViewGroup.LayoutParams lp = bar.getLayoutParams();
+        if (!isTablet(a)) {
+            if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                bar.setLayoutParams(lp);
+            }
+            return;
+        }
+        lp.width = Icons.dp(a, Math.min(barWidthDp, contentMaxDp(a)));
+        bar.setLayoutParams(lp);
+    }
+
+    /** 弹窗宽度：手机 90% 屏宽 / 上限 400dp；平板按内容宽度上限放大，但不超 92% */
+    public static int dialogWidth(Context c) {
+        int screen = c.getResources().getDisplayMetrics().widthPixels;
+        int cap = Icons.dp(c, isTablet(c) ? 560 : 400);
+        int maxByScreen = (int) (screen * (isTablet(c) ? 0.62f : 0.92f));
+        return Math.min(cap, maxByScreen);
+    }
+
+    /** 列表列数：手机 1 列，平板 2 列，超宽横屏 2 列（歌曲条再切就挤了） */
+    public static int listColumns(Context c) {
+        int w = widthDp(c);
+        if (w >= 1000) return 2;
+        if (w >= 600) return 2;
+        return 1;
+    }
+
+    /** 沉浸式：把状态栏 / 导航栏色透下去，平板横屏时左右刘海也要让开 */
+    public static void edgeToEdge(Activity a) {
+        Window w = a.getWindow();
+        if (w == null) return;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+}

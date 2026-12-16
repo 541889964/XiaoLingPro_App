@@ -187,7 +187,9 @@ public class FoliaStageView extends View {
         int idx = indexAt(t);
         if (idx < 0) idx = 0;
 
-        float base = Math.min(w * 0.118f, h * 0.078f) * scaleMul;
+        // 平板屏宽翻几倍，纯按比例算字会大得离谱，所以加一个 dp 上限
+        float cap = Icons.dp(getContext(), 48);
+        float base = Math.min(Math.min(w * 0.118f, h * 0.078f), cap) * scaleMul;
         float cx = w / 2f;
         float cy = h * 0.47f;
         float breath = 1f + 0.006f * (float) Math.sin(t / 1400.0);
@@ -434,7 +436,7 @@ public class FoliaStageView extends View {
             width[i] = paint.measureText(String.valueOf(text.charAt(i)));
         }
 
-        float maxW = w - Icons.dp(getContext(), 44);
+        float maxW = Math.min(w - Icons.dp(getContext(), 44), Icons.dp(getContext(), 720));
         int split = -1;
         if (rowWidth(width, 0, n, gap) > maxW && n >= 4) {
             float best = Float.MAX_VALUE;

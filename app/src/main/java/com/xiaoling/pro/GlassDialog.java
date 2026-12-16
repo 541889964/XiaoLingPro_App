@@ -219,8 +219,7 @@ public final class GlassDialog {
             Window w = d.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                int width = Math.min((int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.9f),
-                        Icons.dp(ctx, 400));
+                int width = Adaptive.dialogWidth(ctx);
                 w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.CENTER);
                 w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);

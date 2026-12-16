@@ -46,7 +46,9 @@ public class LocalMusicActivity extends AppCompatActivity {
         tvCount = findViewById(R.id.tvCount);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        rv.setLayoutManager(new LinearLayoutManager(this));
+        rv.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(
+                this, Adaptive.listColumns(this)));
+        Adaptive.indentPage(this, 18);
         Touches.polish(rv);
         adapter = new Adapter();
         rv.setAdapter(adapter);
