@@ -696,7 +696,7 @@ public class LyricService extends Service {
                 android.graphics.Color.rgb((int) (r / n), (int) (g / n), (int) (bl / n)), hsv);
         hsv[1] = Math.min(0.80f, Math.max(0.42f, hsv[1] * 1.45f));
         hsv[2] = Math.min(0.99f, Math.max(0.70f, hsv[2]));
-        return android.graphics.Color.HSVtoColor(hsv);
+        return android.graphics.Color.HSVToColor(hsv);
     }
 
     private String sourceOf(MusicMeta.Info info) {
