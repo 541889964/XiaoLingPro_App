@@ -708,8 +708,8 @@
             android:layout_marginEnd="14dp"
             android:visibility="gone" />
 
-        <!-- 底栏 -->
-        <LinearLayout
+        <!-- 底栏：选中胶囊由 NavBarView 画，切换时滑动过去 -->
+        <com.xiaoling.pro.NavBarView
             android:id="@+id/navBar"
             android:layout_width="match_parent"
             android:layout_height="64dp"
@@ -816,6 +816,6 @@
                     android:textColor="#8CA9BDD1"
                     android:textSize="9sp" />
             </LinearLayout>
-        </LinearLayout>
+        </com.xiaoling.pro.NavBarView>
     </LinearLayout>
 </FrameLayout>

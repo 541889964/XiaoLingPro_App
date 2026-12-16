@@ -355,7 +355,9 @@ public class LyricView extends View {
             // 当前句下面一条细进度线，一句话唱到哪儿一眼看得出来
             if (isCurrent) {
                 long start = time(i);
-                long end = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                // 按估算的真唱时长走，间奏里进度条不会变成慢慢爬
+                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1]);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.42f, p.measureText(lines.get(i)[1]));
@@ -429,7 +431,8 @@ public class LyricView extends View {
 
             if (isCur) {
                 long start = time(i);
-                long end = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
+                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1]);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.34f, p.getTextSize() * 7.2f);

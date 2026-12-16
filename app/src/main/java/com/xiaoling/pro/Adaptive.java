@@ -121,6 +121,11 @@ public final class Adaptive {
             return;
         }
         lp.width = Icons.dp(a, Math.min(barWidthDp, contentMaxDp(a)));
+        // 收窄之后要居中，不然平板上底栏会孤零零挂在左边
+        if (lp instanceof android.widget.LinearLayout.LayoutParams) {
+            ((android.widget.LinearLayout.LayoutParams) lp).gravity =
+                    android.view.Gravity.CENTER_HORIZONTAL;
+        }
         bar.setLayoutParams(lp);
     }
 

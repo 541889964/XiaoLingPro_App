@@ -69,7 +69,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvEmpty, tvSongName, tvSongSinger, tvAvatarLetter;
     private TextView tvNavHome, tvNavFav, tvNavDou, tvNavMe;
     private ImageView ivAvatar, ivCoverIcon, btnPlayMini;
-    private View emptyBox, loading, playerBar, meArea, douArea, listArea, avatarBox, searchBox, navBar;
+    private View emptyBox, loading, playerBar, meArea, douArea, listArea, avatarBox, searchBox;
+    private NavBarView navBar;
     private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
     private LinearLayout meList, douList;
 
@@ -185,6 +186,16 @@ public class MainActivity extends AppCompatActivity {
         Glass.apply(searchBox, 27);
         Glass.apply(playerBar, 22);
         Glass.apply(navBar, 27);
+
+        // 搜索栏是固定悬浮的：列表滚到它下面时用渐隐收边，不要一刀切掉半张卡片
+        if (emptyBox != null) {
+            emptyBox.setVerticalFadingEdgeEnabled(true);
+            emptyBox.setFadingEdgeLength(Icons.dp(this, 30));
+        }
+        if (rv != null) {
+            rv.setVerticalFadingEdgeEnabled(true);
+            rv.setFadingEdgeLength(Icons.dp(this, 30));
+        }
 
         // 头像是渐变光环 + 玻璃底
         GradientDrawable ring = new GradientDrawable();
@@ -1495,35 +1506,48 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 导航 ====================
-    private void applyNavPill(View sel) {
-        int[] ids = {R.id.navHome, R.id.navFav, R.id.navDou, R.id.navMe};
-        for (int id : ids) {
-            View v = findViewById(id);
-            if (v == null) continue;
-            if (v == sel) {
-                android.graphics.drawable.GradientDrawable g =
-                        new android.graphics.drawable.GradientDrawable();
-                g.setCornerRadius(Icons.dp(this, 18));
-                g.setColor(0x18FFC49B);
-                g.setStroke(Icons.dp(this, 0.8f), 0x26FFC49B);
-                v.setBackground(g);
-                v.setAlpha(1f);
-            } else {
-                v.setBackground(null);
-                v.setAlpha(0.82f);
-            }
-        }
-    }
-
     private void initNav() {
         findViewById(R.id.navHome).setContentDescription("主页");
         findViewById(R.id.navFav).setContentDescription("收藏");
         findViewById(R.id.navDou).setContentDescription("解析");
         findViewById(R.id.navMe).setContentDescription("我的");
-        findViewById(R.id.navHome).setOnClickListener(v -> setTab(TAB_HOME));
-        findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
-        findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));
-        findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
+        findViewById(R.id.navHome).setOnClickListener(v -> onNavClick(TAB_HOME));
+        findViewById(R.id.navFav).setOnClickListener(v -> onNavClick(TAB_FAV));
+        findViewById(R.id.navDou).setOnClickListener(v -> onNavClick(TAB_DOU));
+        findViewById(R.id.navMe).setOnClickListener(v -> onNavClick(TAB_ME));
+    }
+
+    /** 底栏点击：点别的页正常切；再点一次当前页 → 把它平滑滚回顶部（并给一下轻震） */
+    private void onNavClick(int t) {
+        if (t == tab) {
+            scrollTabTop(t);
+            Haptics.tap(this);
+            return;
+        }
+        Haptics.tap(this);
+        setTab(t);
+    }
+
+    private void scrollTabTop(int t) {
+        if (t == TAB_DOU) {
+            if (douArea instanceof androidx.core.widget.NestedScrollView) {
+                ((androidx.core.widget.NestedScrollView) douArea).smoothScrollTo(0, 0);
+            }
+            return;
+        }
+        if (t == TAB_ME) {
+            if (meArea instanceof androidx.core.widget.NestedScrollView) {
+                ((androidx.core.widget.NestedScrollView) meArea).smoothScrollTo(0, 0);
+            }
+            return;
+        }
+        if (rv != null && rv.getVisibility() == View.VISIBLE) {
+            rv.smoothScrollToPosition(0);
+        }
+        if (emptyBox instanceof android.widget.ScrollView
+                && emptyBox.getVisibility() == View.VISIBLE) {
+            ((android.widget.ScrollView) emptyBox).smoothScrollTo(0, 0);
+        }
     }
 
     /** 平板上把字号整体放大一点，手机上原样不动 */
@@ -1551,11 +1575,8 @@ public class MainActivity extends AppCompatActivity {
         iconSel.setScaleY(0.72f);
         iconSel.animate().scaleX(1f).scaleY(1f).setDuration(320)
                 .setInterpolator(new OvershootInterpolator(2.2f)).start();
-        // 选中的那一格垫一层暖色胶囊，四格并排时一眼能看出在哪
-        View selTab = t == TAB_HOME ? findViewById(R.id.navHome)
-                : t == TAB_FAV ? findViewById(R.id.navFav)
-                : t == TAB_DOU ? findViewById(R.id.navDou) : findViewById(R.id.navMe);
-        applyNavPill(selTab);
+        // 选中胶囊由 NavBarView 统一画，切换时会滑过去
+        if (navBar != null) navBar.setSelectedIndex(t, true);
 
         final View in;
         if (t == TAB_DOU) in = douArea;

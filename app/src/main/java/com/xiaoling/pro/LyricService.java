@@ -595,8 +595,11 @@ public class LyricService extends Service {
             else break;
         }
         long start = idx >= 0 ? timeOf(idx) : 0;
-        long end = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
-        if (end <= start) end = start + 6000;
+        long nextT = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
+        // 逐字染色只按「这一句大概唱多久」走：碰到间奏不再把一句字拖十几秒才染完
+        String curText = idx >= 0 ? lines.get(idx)[1] : "";
+        long end = LyricTiming.vocalEnd(start, nextT, curText);
+        if (end <= start) end = start + 1500;
 
         if (lyricCard != null) {
             lyricCard.setTiming(start, end, pos, isPlaying);

@@ -203,6 +203,11 @@ public class MusicApi {
 
         final java.util.concurrent.ArrayBlockingQueue<List<String[]>> box =
                 new java.util.concurrent.ArrayBlockingQueue<>(4);
+        // 酷我原版歌词单独留一份：我们放的就是酷我直链，同一版本的歌词时间轴才严丝合缝
+        final java.util.concurrent.ArrayBlockingQueue<List<String[]>> kwBox =
+                new java.util.concurrent.ArrayBlockingQueue<>(4);
+        final java.util.concurrent.atomic.AtomicReference<String> winSrc =
+                new java.util.concurrent.atomic.AtomicReference<>("");
         final java.util.concurrent.atomic.AtomicBoolean won =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
 
@@ -211,7 +216,9 @@ public class MusicApi {
                 for (int round = 0; round < 3 && !won.get(); round++) {
                     List<String[]> r = race(rid, 5, 1100);
                     if (r != null && !r.isEmpty()) {
+                        kwBox.offer(r);
                         if (won.compareAndSet(false, true)) {
+                            winSrc.set("酷我");
                             lastSource = "酷我";
                             box.offer(r);
                         }
@@ -228,6 +235,7 @@ public class MusicApi {
                 List<String[]> r = kugou(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
+                        winSrc.set("酷狗");
                         lastSource = "酷狗";
                         box.offer(r);
                     }
@@ -240,6 +248,7 @@ public class MusicApi {
                 List<String[]> r = netease(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
+                        winSrc.set("网易云");
                         lastSource = "网易云";
                         box.offer(r);
                     }
@@ -252,6 +261,7 @@ public class MusicApi {
                 List<String[]> r = kuwoVariants(name, ar, rid);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
+                        winSrc.set("酷我(其他版本)");
                         lastSource = "酷我(其他版本)";
                         box.offer(r);
                     }
@@ -264,6 +274,7 @@ public class MusicApi {
                 List<String[]> r = lrclib(name, ar);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
+                        winSrc.set("lrclib");
                         lastSource = "lrclib";
                         box.offer(r);
                     }
@@ -275,7 +286,22 @@ public class MusicApi {
 
         try {
             List<String[]> r = box.poll(12, java.util.concurrent.TimeUnit.SECONDS);
-            if (r != null) return r;
+            if (r == null) return empty;
+            String src = winSrc.get();
+            // 先赢的是别家歌词？给酷我原版多等 420ms——别的版本可能和这条音源差半秒到几秒
+            if (hasRid && !"酷我".equals(src)) {
+                try {
+                    List<String[]> k = kwBox.poll(420, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (k != null && !k.isEmpty()) {
+                        winSrc.set("酷我");
+                        src = "酷我";
+                        r = k;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (src != null && !src.isEmpty()) lastSource = src;
+            return r;
         } catch (Exception ignored) {
         }
         return empty;
@@ -534,28 +560,67 @@ public class MusicApi {
     }
 
     private static void parseLrc(String lrc, List<String[]> out) {
+        if (lrc == null || lrc.isEmpty()) return;
+        // [offset:+500] 表示时间戳整体偏移（单位毫秒），以前直接无视 → 整首歌词差一截
+        long offset = 0;
+        try {
+            java.util.regex.Matcher om = java.util.regex.Pattern
+                    .compile("\\[offset\\s*[:=]\\s*([+-]?\\d+)\\]", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(lrc);
+            if (om.find()) offset = Long.parseLong(om.group(1));
+        } catch (Exception ignored) {
+        }
+        java.util.regex.Pattern tp = java.util.regex.Pattern
+                .compile("\\[(\\d{1,3}):(\\d{1,2})(?:[\\.:](\\d{1,3}))?\\]");
         String[] rows = lrc.split("\r?\n");
+        List<String[]> tmp = new ArrayList<>();
         for (String row : rows) {
             String line = row.trim();
             if (line.isEmpty()) continue;
-            int end = line.lastIndexOf(']');
-            if (!line.startsWith("[") || end < 0) continue;
-            String stamp = line.substring(1, end);
-            String text = line.substring(end + 1).trim();
-            if (text.isEmpty()) continue;
-            long ms = -1;
-            try {
-                String[] m = stamp.split(":");
-                if (m.length >= 2) {
-                    double min = Double.parseDouble(m[0]);
-                    double sec = Double.parseDouble(m[1]);
-                    ms = (long) (min * 60000 + sec * 1000);
+            java.util.regex.Matcher tm = tp.matcher(line);
+            List<Long> times = new ArrayList<>();
+            int lastEnd = 0;
+            while (tm.find()) {
+                lastEnd = tm.end();
+                try {
+                    long min = Long.parseLong(tm.group(1));
+                    long sec = Long.parseLong(tm.group(2));
+                    long frac = 0;
+                    String f = tm.group(3);
+                    if (f != null) {
+                        frac = Long.parseLong(f);
+                        if (f.length() == 1) frac *= 100;
+                        else if (f.length() == 2) frac *= 10;
+                    }
+                    long ms = min * 60000 + sec * 1000 + frac - offset;
+                    if (ms >= 0) times.add(ms);
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
             }
-            if (ms < 0) continue;
+            if (times.isEmpty()) continue;
+            String text = line.substring(lastEnd).trim();
+            if (text.isEmpty()) continue;
             if (isMeta(text)) continue;
-            out.add(new String[]{String.valueOf(ms), text});
+            for (long ms : times) tmp.add(new String[]{String.valueOf(ms), text});
+        }
+        // 多时间戳行（副歌复用）会把时间打乱，排一下序；顺便把同一时间的重复行去掉
+        if (tmp.size() > 1) {
+            tmp.sort((a, b) -> Long.compare(parseTimeSafe(a[0]), parseTimeSafe(b[0])));
+        }
+        String lastKey = "";
+        for (String[] l : tmp) {
+            String k = l[0] + "\t" + l[1];
+            if (k.equals(lastKey)) continue;
+            lastKey = k;
+            out.add(l);
+        }
+    }
+
+    private static long parseTimeSafe(String s) {
+        try {
+            return Long.parseLong(s);
+        } catch (Exception e) {
+            return 0;
         }
     }
 

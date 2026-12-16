@@ -52,6 +52,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private ImageView foliaThumb;
     private TextView foliaTitle, foliaSinger, foliaPos, foliaDur;
     private SeekBar foliaSeek;
+    private boolean foliaDragging = false;
     private android.animation.ObjectAnimator squareAnim;
     private boolean foliaOn = false;
     private BackdropVideo backdrop;
@@ -550,10 +551,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
+                foliaDragging = true;
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
+                foliaDragging = false;
                 Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
                 i.setAction("SEEK");
                 i.putExtra("pos", (long) sb.getProgress());
@@ -717,12 +720,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
         if (folia == null) return;
         foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
         foliaSinger.setText(currentSinger);
-        if (currentCover != null && !currentCover.isEmpty()) {
+        if (currentCover == null || currentCover.isEmpty()) {
+            if (foliaLyric != null) foliaLyric.setCover(null);
+        } else {
             loadCoverBitmap(currentCover, bmp -> {
                 if (bmp == null) return;
                 if (normalDisc != null) normalDisc.setCover(bmp);
                 if (foliaThumb != null) foliaThumb.setImageBitmap(bmp);
-                if (foliaLyric != null) foliaLyric.setAccent(accentOf(bmp));
+                if (foliaLyric != null) {
+                    foliaLyric.setAccent(accentOf(bmp));
+                    foliaLyric.setCover(bmp);
+                }
                 if (foliaCover != null) {
                     new Thread(() -> {
                         final Bitmap soft = BlurUtil.blur(bmp, 34);
@@ -1253,7 +1261,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (!rid.equals(boundRid)) {
                         boundRid = rid;
                         lyricView.clear();          // 先清掉上一首，避免异步回调被覆盖
-                        if (foliaLyric != null) foliaLyric.clear();
+                        if (foliaLyric != null) {
+                            foliaLyric.clear();
+                            foliaLyric.setCover(null);
+                        }
                         ivBigCover.setImageDrawable(null); // 封面也先清空，避免串上一首封面
                         currentCover = "";
                         syncFolia();
@@ -1277,10 +1288,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     if (foliaSinger != null) foliaSinger.setText(currentSinger);
                     if (foliaPlay != null) Icons.set(foliaPlay, want ? "pause" : "play", 0xFF5A2A34);
                     if (foliaToggle != null) Icons.set(foliaToggle, want ? "pause" : "play", 0xE6FFFFFF);
+                    if (foliaLyric != null) foliaLyric.setDuration(dur);
                     if (foliaSeek != null) {
                         foliaSeek.setMax((int) Math.max(dur, 1));
-                        foliaSeek.setProgress((int) uiPos);
-                        foliaPos.setText(fmt(uiPos));
+                        if (!foliaDragging) {
+                            foliaSeek.setProgress((int) uiPos);
+                            foliaPos.setText(fmt(uiPos));
+                        }
                         foliaDur.setText(fmt(dur));
                     }
                     if (playing) startSquare();

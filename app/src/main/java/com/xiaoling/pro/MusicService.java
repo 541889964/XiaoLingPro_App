@@ -112,11 +112,11 @@ public class MusicService extends Service {
         @Override
         public void run() {
             n++;
-            // 接力判定要准，节奏跑快一点；广播还是 500ms 一档，UI 不抖
+            // 每拍都广播（170ms）：歌词换句、逐字染色、灵动岛进度都吃这个时间，500ms 一档会慢半拍
             checkHandoff();
             checkSleep();
+            broadcastState();
             if (n % 3 == 0) {
-                broadcastState();
                 syncSession();
                 checkRecording();
                 if (System.currentTimeMillis() - lastSave > 5000) {
