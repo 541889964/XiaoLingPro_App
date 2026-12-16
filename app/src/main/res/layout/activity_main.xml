@@ -159,6 +159,18 @@
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:padding="9dp" />
+
+            <TextView
+                android:id="@+id/tvSearchCancel"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:paddingStart="4dp"
+                android:paddingEnd="11dp"
+                android:text="取消"
+                android:textColor="#FFFFD9C7"
+                android:textSize="13sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- 列表区 -->

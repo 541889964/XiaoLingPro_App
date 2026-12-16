@@ -79,6 +79,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean headerCollapsed = false;
     private int headerFullH = 0;
     private int searchTopOrig = -1;
+    // 搜索态：点搜索框进入（顶栏收起 + 历史/热搜面板），搜索后返回键/取消回到主页每日推荐
+    private boolean searchMode = false;
+    private View searchPanel;
+    private LinearLayout searchPanelList;
     private NavBarView navBar;
     private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
     private ImageView[] navIcons = new ImageView[TAB_COUNT];
@@ -131,6 +135,22 @@ public class MainActivity extends AppCompatActivity {
         initLaunchers();
         initSearch();
         initNav();
+        // 返回键：搜索中 → 退出搜索回主页；其它 Tab → 回主页；主页 → 正常退出
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (searchMode || !curKey.isEmpty() || headerCollapsed) {
+                    exitSearch();
+                    return;
+                }
+                if (tab != TAB_HOME) {
+                    setTab(TAB_HOME);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        });
         initPlayer();
         initReceiver();
         initWallpaper();
@@ -1516,7 +1536,12 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onTextChanged(CharSequence s, int st, int b, int c) {
                     boolean has = s != null && s.toString().trim().length() > 0;
-                    setHeaderCollapsed(has);
+                    setHeaderCollapsed(searchMode || has);
+                    if (searchMode && !has && searchPanel != null
+                            && searchPanel.getVisibility() != View.VISIBLE) {
+                        refreshSearchPanel();
+                        switchArea(searchPanel);
+                    }
                 }
 
                 @Override
@@ -1532,6 +1557,20 @@ public class MainActivity extends AppCompatActivity {
             searchBox.setSelected(has);
             searchBox.invalidate();
         });
+        // 手指一碰搜索框就进入搜索态：顶栏收起、下面换成搜索历史 + 大家都在搜
+        etSearch.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_UP && !searchMode) enterSearchMode();
+            return false;
+        });
+        etSearch.setOnClickListener(v -> enterSearchMode());
+        View cancel = findViewById(R.id.tvSearchCancel);
+        if (cancel != null) {
+            cancel.setOnClickListener(v -> {
+                Haptics.tap(this);
+                exitSearch();
+            });
+            Icons.press(cancel);
+        }
         etSearch.setOnEditorActionListener((v, action, event) -> {
             if (action == EditorInfo.IME_ACTION_SEARCH) {
                 doSearch(etSearch.getText().toString());
@@ -1563,9 +1602,254 @@ public class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.btnClear).setOnClickListener(v -> {
             etSearch.setText("");
-            data.clear();
-            render();
+            if (searchMode) {
+                curKey = "";
+                data.clear();
+                if (loading != null) loading.setVisibility(View.GONE);
+                ensureSearchPanel();
+                refreshSearchPanel();
+                switchArea(searchPanel);
+                setHeaderCollapsed(true);
+                showKeyboard();
+            } else {
+                data.clear();
+                render();
+            }
         });
+    }
+
+    // ==================== 搜索态：历史 / 热搜 / 退出回主页 ====================
+    private void ensureSearchPanel() {
+        if (searchPanel != null) return;
+        android.view.ViewGroup content = findViewById(R.id.content);
+        int at = content.indexOfChild(playerBar);
+        if (at < 0) at = content.getChildCount();
+        searchPanel = makeArea();
+        searchPanelList = (LinearLayout) ((android.view.ViewGroup) searchPanel).getChildAt(0);
+        ((androidx.core.widget.NestedScrollView) searchPanel).setPadding(
+                Icons.dp(this, 2), Icons.dp(this, 10), Icons.dp(this, 2), Icons.dp(this, 10));
+        searchPanel.setVisibility(View.GONE);
+        content.addView(searchPanel, at, areaLp());
+    }
+
+    private void enterSearchMode() {
+        if (searchMode) return;
+        searchMode = true;
+        View cancel = findViewById(R.id.tvSearchCancel);
+        if (cancel != null) cancel.setVisibility(View.VISIBLE);
+        ensureSearchPanel();
+        refreshSearchPanel();
+        switchArea(searchPanel);
+        setHeaderCollapsed(true);
+        if (loading != null) loading.setVisibility(View.GONE);
+        etSearch.postDelayed(this::showKeyboard, 60);
+    }
+
+    /** 退出搜索态：清掉关键词与结果，回到主页（每日推荐首屏） */
+    private void exitSearch() {
+        searchMode = false;
+        if (etSearch != null) {
+            etSearch.setText("");
+            etSearch.clearFocus();
+        }
+        hideKeyboard();
+        curKey = "";
+        page = 0;
+        loadingMore = false;
+        hasMore = false;
+        data.clear();
+        searchCache.clear();
+        if (loading != null) loading.setVisibility(View.GONE);
+        if (emptyBox instanceof android.widget.ScrollView) {
+            ((android.widget.ScrollView) emptyBox).scrollTo(0, 0);
+        }
+        View cancel = findViewById(R.id.tvSearchCancel);
+        if (cancel != null) cancel.setVisibility(View.GONE);
+        if (searchPanel != null) searchPanel.setVisibility(View.GONE);
+        setTab(TAB_HOME);
+        setHeaderCollapsed(false);
+        render();
+    }
+
+    private void showKeyboard() {
+        try {
+            if (etSearch == null) return;
+            if (!etSearch.hasFocus()) etSearch.requestFocus();
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                    getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(etSearch,
+                    android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void hideKeyboard() {
+        try {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                    getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return;
+            View f = getCurrentFocus();
+            if (f != null) imm.hideSoftInputFromWindow(f.getWindowToken(), 0);
+            else if (etSearch != null) imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void refreshSearchPanel() {
+        if (searchPanelList == null) return;
+        searchPanelList.removeAllViews();
+        java.util.List<String> ks = MusicStore.keywords(this);
+
+        // 搜索历史
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Icons.dp(this, 4);
+        hlp.bottomMargin = Icons.dp(this, 10);
+        head.setLayoutParams(hlp);
+
+        TextView title = Icons.label(this, "搜索历史", 15f, 0xFFF7F0EB);
+        Icons.bold(title);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!ks.isEmpty()) {
+            TextView clear = Icons.label(this, "清空", 12f, 0xB3FFB387);
+            clear.setPadding(Icons.dp(this, 12), Icons.dp(this, 6),
+                    Icons.dp(this, 4), Icons.dp(this, 6));
+            clear.setOnClickListener(v -> {
+                Haptics.tap(this);
+                MusicStore.clearKeywords(this);
+                refreshSearchPanel();
+            });
+            Icons.press(clear);
+            head.addView(clear);
+        }
+        searchPanelList.addView(head);
+
+        if (ks.isEmpty()) {
+            TextView none = Icons.label(this, "还没有搜索记录 · 搜过的歌会留在这里", 12f, 0x73F7F0EB);
+            none.setPadding(Icons.dp(this, 2), Icons.dp(this, 2), 0, Icons.dp(this, 14));
+            searchPanelList.addView(none);
+        } else {
+            searchPanelList.addView(makeChipFlow(ks));
+        }
+
+        // 大家都在搜
+        TextView hotTitle = Icons.label(this, "大家都在搜", 15f, 0xFFF7F0EB);
+        Icons.bold(hotTitle);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Icons.dp(this, 14);
+        tlp.bottomMargin = Icons.dp(this, 10);
+        hotTitle.setLayoutParams(tlp);
+        searchPanelList.addView(hotTitle);
+
+        String[] hot = {"周杰伦", "晴天", "林俊杰", "邓紫棋", "陈奕迅",
+                "薛之谦", "孤勇者", "起风了", "稻香", "告白气球"};
+        searchPanelList.addView(makeHotList(hot));
+    }
+
+    /** 搜索历史标签：按宽度自动换行的小胶囊 */
+    private View makeChipFlow(java.util.List<String> words) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        float dpD = getResources().getDisplayMetrics().density;
+        int maxW = screenW - Math.round(dpD * (16 * 2 + 8));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int used = 0;
+        android.graphics.Paint pm = new android.graphics.Paint();
+        pm.setTextSize(android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f, getResources().getDisplayMetrics()));
+        for (int i = 0; i < words.size(); i++) {
+            final String w = words.get(i);
+            int chipW = Math.round(pm.measureText(w)) + Icons.dp(this, 28);
+            int chipW2 = chipW + Icons.dp(this, 8);
+            if (used > 0 && used + chipW2 > maxW) {
+                col.addView(row);
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                used = 0;
+            }
+            TextView chip = new TextView(this);
+            chip.setText(w);
+            chip.setSingleLine(true);
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setTextColor(0xE6F7F0EB);
+            chip.setIncludeFontPadding(false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(Icons.dp(this, 14), 0, Icons.dp(this, 14), 0);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Icons.dp(this, 18));
+            bg.setColor(0x14FFFFFF);
+            bg.setStroke(Icons.dp(this, 0.8f), 0x2EFFFFFF);
+            chip.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Icons.dp(this, 36));
+            lp.rightMargin = Icons.dp(this, 8);
+            lp.bottomMargin = Icons.dp(this, 8);
+            chip.setLayoutParams(lp);
+            Icons.press(chip);
+            chip.setOnClickListener(v -> {
+                Haptics.tap(this);
+                searchMode = true;
+                if (!w.equals(etSearch.getText().toString())) etSearch.setText(w);
+                if (etSearch.getText() != null) etSearch.setSelection(etSearch.getText().length());
+                doSearch(w);
+            });
+            row.addView(chip);
+            used += chipW2;
+        }
+        if (row.getChildCount() > 0) col.addView(row);
+        return col;
+    }
+
+    /** 热门搜索榜：编号 + 关键词 + 箭头，整行可点直接搜 */
+    private View makeHotList(String[] hot) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackground(new GlassDrawable(col, Icons.dp(this, 20)));
+        col.setPadding(Icons.dp(this, 14), Icons.dp(this, 6), Icons.dp(this, 14), Icons.dp(this, 6));
+        for (int i = 0; i < hot.length; i++) {
+            final int rank = i + 1;
+            final String kw = hot[i];
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, Icons.dp(this, 10), 0, Icons.dp(this, 10));
+            TextView num = Icons.label(this, String.valueOf(rank), 14f,
+                    rank <= 3 ? 0xFFFFB387 : 0x66F7F0EB);
+            Icons.bold(num);
+            num.setGravity(Gravity.CENTER);
+            r.addView(num, new LinearLayout.LayoutParams(Icons.dp(this, 26),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView t = Icons.label(this, kw, 14f, 0xE6F7F0EB);
+            r.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            ImageView arrow = new ImageView(this);
+            Icons.set(arrow, "play", 0x4DF7F0EB);
+            r.addView(arrow, new LinearLayout.LayoutParams(Icons.dp(this, 11), Icons.dp(this, 11)));
+            Icons.press(r);
+            r.setOnClickListener(v -> {
+                Haptics.tap(this);
+                searchMode = true;
+                if (!kw.equals(etSearch.getText().toString())) etSearch.setText(kw);
+                doSearch(kw);
+            });
+            col.addView(r);
+            if (i < hot.length - 1) {
+                View line = new View(this);
+                line.setBackgroundColor(0x14FFFFFF);
+                col.addView(line, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 0.7f)));
+            }
+        }
+        return col;
     }
 
     private void doSearch(String kw) {
@@ -1575,6 +1859,16 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         MusicStore.addKeyword(this, key);
+        searchMode = true;
+        View cancelBtn = findViewById(R.id.tvSearchCancel);
+        if (cancelBtn != null) cancelBtn.setVisibility(View.VISIBLE);
+        if (searchPanel != null) searchPanel.setVisibility(View.GONE);
+        searchCache.clear();
+        hideKeyboard();
+        if (etSearch != null && !key.equals(etSearch.getText().toString())) {
+            etSearch.setText(key);
+            etSearch.setSelection(etSearch.getText().length());
+        }
         setTab(TAB_HOME);
         curKey = key;
         page = 0;
@@ -1748,6 +2042,11 @@ public class MainActivity extends AppCompatActivity {
 
     /** 底栏点击：点别的页正常切；再点一次当前页 → 把它平滑滚回顶部（并给一下轻震） */
     private void onNavClick(int t) {
+        if (t == TAB_HOME && searchMode) {
+            Haptics.tap(this);
+            exitSearch();
+            return;
+        }
         if (t == tab) {
             scrollTabTop(t);
             Haptics.tap(this);
@@ -1798,6 +2097,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setTab(int t) {
+        if (t != TAB_HOME && searchMode) {
+            // 切去别的 Tab：搜索态静默收起，下次回主页是干净的首屏
+            searchMode = false;
+            curKey = "";
+            data.clear();
+            searchCache.clear();
+            if (etSearch != null) etSearch.setText("");
+            if (searchPanel != null) searchPanel.setVisibility(View.GONE);
+            View cb = findViewById(R.id.tvSearchCancel);
+            if (cb != null) cb.setVisibility(View.GONE);
+            hideKeyboard();
+        }
         tab = t;
         applyNavSkin(t);
         int navAcc = navBar != null ? navBar.accentColor() : Icons.CYAN;
@@ -1844,7 +2155,8 @@ public class MainActivity extends AppCompatActivity {
         if (headerBox != null) {
             if (home) {
                 headerBox.setVisibility(View.VISIBLE);
-                setHeaderCollapsed(false);
+                boolean hasQ = etSearch != null && etSearch.getText().toString().trim().length() > 0;
+                setHeaderCollapsed(searchMode || hasQ);
             } else {
                 headerBox.setVisibility(View.GONE);
             }
@@ -1977,9 +2289,9 @@ public class MainActivity extends AppCompatActivity {
 
     /** 三选一切换内容区：先收起其余，再淡入目标 */
     private void switchArea(View in) {
-        View[] all = {listArea, douArea, meArea, toolsArea, appsArea};
+        View[] all = {listArea, douArea, meArea, toolsArea, appsArea, searchPanel};
         for (View v : all) {
-            if (v == in) continue;
+            if (v == null || v == in) continue;
             if (v.getVisibility() == View.VISIBLE) {
                 v.animate().cancel();
                 v.setVisibility(View.GONE);
@@ -2026,6 +2338,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void render() {
+        if (searchPanel != null && searchPanel.getVisibility() == View.VISIBLE
+                && (tab != TAB_HOME || !data.isEmpty())) {
+            switchArea(listArea);
+        }
         if (tab == TAB_HOME && !data.isEmpty()) {
             searchCache.clear();
             searchCache.addAll(data);
@@ -2049,11 +2365,18 @@ public class MainActivity extends AppCompatActivity {
             if (!curKey.isEmpty()) {
                 Icons.set(findViewById(R.id.emptyIcon), "search", 0x99FFC1A3);
                 tvEmpty.setText("没有找到「" + curKey + "」\n换个关键词，或者只打歌手名");
-                setEmptyAction(emptyAction, "清空重搜", () -> {
+                setEmptyAction(emptyAction, "重新搜索", () -> {
                     etSearch.setText("");
                     curKey = "";
                     data.clear();
-                    render();
+                    searchMode = true;
+                    View cb2 = findViewById(R.id.tvSearchCancel);
+                    if (cb2 != null) cb2.setVisibility(View.VISIBLE);
+                    ensureSearchPanel();
+                    refreshSearchPanel();
+                    switchArea(searchPanel);
+                    setHeaderCollapsed(true);
+                    showKeyboard();
                 });
             } else {
                 setEmptyAction(emptyAction, null, null);
