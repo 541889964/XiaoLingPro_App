@@ -50,8 +50,7 @@ public final class ExclusiveAlgo {
     private static final int RRF_K = 12;
 
     /** 个人 / 大众各路的权重和，用来把累加分归一到 0-100 */
-    private static final double PERSONAL_W = 4.2;
-    private static final double PUBLIC_W = 4.0;
+    // 归一化已改为按本次池内最高分动态计算，这两个常量只留作日志参考
 
     private ExclusiveAlgo() {
     }
@@ -67,9 +66,17 @@ public final class ExclusiveAlgo {
 
     // ==================== 缓存读写 ====================
 
+    /** 算法版本：打分逻辑一变就 +1，当天的旧缓存直接作废重算 */
+    private static final int ALGO_VER = 4;
+
     public static Result cached(Context c) {
         SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        if (sp.getInt("ver", 0) != ALGO_VER) return null;
         if (!DailyRecommend.today().equals(sp.getString("date", ""))) return null;
+        // 早上一点数据都没有时算的那批，等你听了几首就该作废——否则一天都停在大众榜上
+        boolean wasCold = sp.getBoolean("cold", true);
+        boolean nowCold = MusicStore.history(c).isEmpty() && MusicStore.favorites(c).isEmpty();
+        if (wasCold && !nowCold) return null;
         Result r = new Result();
         String raw = sp.getString("list", "");
         if (raw == null || raw.isEmpty()) return null;
@@ -98,6 +105,9 @@ public final class ExclusiveAlgo {
                 }
                 SharedPreferences sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE);
                 sp.edit()
+                        .putInt("ver", ALGO_VER)
+                        .putBoolean("cold", MusicStore.history(ctx).isEmpty()
+                                && MusicStore.favorites(ctx).isEmpty())
                         .putString("date", DailyRecommend.today())
                         .putString("list", sb.toString())
                         .putString("reason", r.reason)
@@ -225,10 +235,10 @@ public final class ExclusiveAlgo {
         Map<String, Integer> fin = PlayLog.finishes(ctx);
         HashSet<String> exposed = readExposed(ctx);
 
-        // 冷启动：一次都没听过的人，先跟大众走
+        // 冷启动：一点数据都没有，先给个大众底子，但不至于全变热榜
         float ratio = getRatio(ctx);
         boolean coldStart = favs.isEmpty() && hist.isEmpty();
-        if (coldStart) ratio = Math.min(ratio, 0.25f);
+        if (coldStart) ratio = Math.min(ratio, 0.45f);
 
         // 最近 8 首听过的歌手冷却，避免刚听完又推同一批
         HashSet<String> coolDown = new HashSet<>();
@@ -246,32 +256,52 @@ public final class ExclusiveAlgo {
             if (e.getValue() >= 3) banned.add(e.getKey());
         }
 
+        // 单曲循环过的歌手：听完两次以上的歌，说明是真喜欢，权重再抬一次
+        Map<String, String> ridSinger = new HashMap<>();
+        for (String[] s : hist) if (s[2] != null && !s[2].isEmpty()) ridSinger.put(s[0], s[2]);
+        for (String[] s : favs) if (s[2] != null && !s[2].isEmpty()) ridSinger.put(s[0], s[2]);
+        for (Map.Entry<String, Integer> e : fin.entrySet()) {
+            if (e.getValue() < 2) continue;
+            String who = ridSinger.get(e.getKey());
+            if (who != null) bump(artistWeight, who, Math.min(3, e.getValue()));
+        }
+
         List<String> topArtists = new ArrayList<>();
         artistWeight.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
-                .limit(3)
+                .limit(5)
                 .forEach(e -> topArtists.add(e.getKey()));
+
+        // 收藏里的歌手是最硬的信号，单独给一条召回
+        HashSet<String> favArtists = new HashSet<>();
+        for (String[] s : favs) if (s[2] != null && !s[2].isEmpty()) favArtists.add(s[2]);
 
         // ---- 4. 多路召回 + RRF ----
         LinkedHashMap<String, Candidate> pool = new LinkedHashMap<>();
 
-        // 个人路
-        addRoute(pool, topArtists.isEmpty() ? new String[]{"华语"} : topArtists.toArray(new String[0]),
-                12, 1.4, true);
-        if (hourArtist != null && !hourArtist.isEmpty()) {
-            addRoute(pool, new String[]{hourArtist}, 10, 1.1, true);
+        // 个人路：真正的口味来源，权重给足
+        addRoute(pool, topArtists.isEmpty() ? new String[]{"华语 金曲"} : topArtists.toArray(new String[0]),
+                14, 1.6, true);
+        if (!favArtists.isEmpty()) {
+            addRoute(pool, favArtists.toArray(new String[0]), 10, 1.8, true);
         }
-        addRoute(pool, new String[]{timeKey}, 18, 1.0, true);
+        if (hourArtist != null && !hourArtist.isEmpty()
+                && !topArtists.contains(hourArtist)) {
+            addRoute(pool, new String[]{hourArtist}, 10, 1.25, true);
+        }
+        addRoute(pool, new String[]{timeKey}, 16, 1.0, true);
         if (!weatherKey.isEmpty()) {
-            addRoute(pool, new String[]{weatherKey}, 12, 0.7, true);
+            addRoute(pool, new String[]{weatherKey}, 10, 0.8, true);
         }
 
-        // 大众路
-        addRoute(pool, new String[]{"热歌榜"}, 18, 1.0, false);
-        addRoute(pool, new String[]{"飙升榜"}, 18, 0.9, false);
-        addRoute(pool, new String[]{"新歌榜"}, 18, 0.7, false);
-        addRoute(pool, new String[]{"抖音热歌"}, 14, 0.8, false);
-        addRoute(pool, new String[]{"流行"}, 14, 0.6, false);
+        // 大众路：留作参照系，不是主角。抖音热歌只在有数据时才掺一点
+        addRoute(pool, new String[]{"热歌榜"}, 16, 0.85, false);
+        addRoute(pool, new String[]{"飙升榜"}, 16, 0.75, false);
+        addRoute(pool, new String[]{"新歌榜"}, 14, 0.55, false);
+        addRoute(pool, new String[]{"流行 金曲"}, 14, 0.60, false);
+        if (!coldStart) {
+            addRoute(pool, new String[]{"抖音热歌"}, 10, 0.45, false);
+        }
 
         // 探索路：按天轮换，独立加分
         String[] explore = {"爵士 女声", "城市 民谣", "电影 原声", "独立 摇滚", "粤语 老歌", "古典 轻音乐"};
@@ -279,6 +309,24 @@ public final class ExclusiveAlgo {
         addExplore(pool, exploreKey, 10);
 
         // ---- 5. 精排 ----
+        // 归一化按「本次池子里的最高分」算，而不是拍一个固定常数。
+        // 之前固定除以 4.2 / 4.0，单路命中的歌只能拿到三十分，永远被多路命中的热榜压死，
+        // 等于 ratio 形同虚设。改成动态归一后，两路都真的是 0-100，才有得比。
+        double maxP = 1, maxU = 1;
+        for (Candidate c : pool.values()) {
+            if (banned.contains(c.song[0])) continue;
+            if (c.personalRaw > maxP) maxP = c.personalRaw;
+            if (c.publicRaw > maxU) maxU = c.publicRaw;
+        }
+
+        // 听过的歌：不是收藏就尽量别推。候选够多时直接出池，不够才留几个垫底
+        int unheard = 0;
+        for (Candidate c : pool.values()) {
+            if (banned.contains(c.song[0])) continue;
+            if (!heardRids.contains(c.song[0]) || favRids.contains(c.song[0])) unheard++;
+        }
+        boolean dropHeard = unheard >= TOP * 2;
+
         long seed = Long.parseLong(DailyRecommend.today());
         Random rnd = new Random(seed);
         List<Candidate> all = new ArrayList<>();
@@ -288,7 +336,9 @@ public final class ExclusiveAlgo {
             String rid = c.song[0];
             boolean isFav = favRids.contains(rid);
 
-            double personal = 100.0 * c.personalRaw / PERSONAL_W;
+            if (dropHeard && !isFav && heardRids.contains(rid)) continue;
+
+            double personal = 100.0 * c.personalRaw / maxP;
             if (isFav) personal += 32;
             int awv = aw(c.song, artistWeight);
             if (awv > 0) personal += Math.min(22, awv * 5);
@@ -303,6 +353,7 @@ public final class ExclusiveAlgo {
 
             if (heardRids.contains(rid)) personal -= 16;
             else if (heardNames.contains(c.song[1])) personal -= 6;
+            else personal += 4;   // 没听过的同歌手歌，比听过的高一线
 
             if (!isFav && coolDown.contains(c.song[2])) personal -= 10;
             if (!isFav && exposed.contains(rid) && !fin.containsKey(rid)) personal -= 8;
@@ -310,7 +361,7 @@ public final class ExclusiveAlgo {
             if (personal < 0) personal = 0;
             if (personal > 100) personal = 100;
 
-            double pub = 100.0 * c.publicRaw / PUBLIC_W;
+            double pub = 100.0 * c.publicRaw / maxU;
             if (pub < 0) pub = 0;
             if (pub > 100) pub = 100;
 
@@ -363,7 +414,8 @@ public final class ExclusiveAlgo {
         for (String[] s : hist) if (s[2] != null) knownSingers.add(s[2]);
         int fresh = 0;
         for (String[] s : picked) if (!knownSingers.contains(s[2])) fresh++;
-        if (fresh < 2) {
+        boolean canTellFresh = !knownSingers.isEmpty();
+        if (canTellFresh && fresh < 2) {
             for (Candidate c : all) {
                 if (fresh >= 2 || picked.size() >= TOP + 2) break;
                 if (taken.contains(c.song[0])) continue;
@@ -378,14 +430,21 @@ public final class ExclusiveAlgo {
 
         // ---- 8. 把理由写清楚 ----
         StringBuilder why = new StringBuilder();
-        why.append("双螺旋 ").append(Math.round(ratio * 100)).append("% 个人 / ")
-                .append(100 - Math.round(ratio * 100)).append("% 大众");
-        if (!topArtists.isEmpty()) why.append(" · 常听 ").append(join(topArtists));
+        if (!topArtists.isEmpty()) {
+            why.append(join(topArtists.subList(0, Math.min(3, topArtists.size()))))
+                    .append(" 这一路的歌为主");
+        } else if (coldStart) {
+            why.append("先按大众口味打底，听几首就会越来越像你");
+        } else {
+            why.append("按你最近听的推");
+        }
         why.append(" · ").append(timeWhy);
-        why.append(" · ").append(pool.size()).append(" 首候选按多路召回打分");
-        if (coldStart) why.append(" · 冷启动先跟大众");
-        if (!banned.isEmpty()) why.append(" · 剔除反复跳过的 ").append(banned.size()).append(" 首");
-        if (fresh > 0) why.append(" · 新声 ").append(fresh).append(" 首");
+        if (!topArtists.isEmpty()) {
+            why.append(" · 口味 ").append(Math.round(ratio * 100)).append("% 榜单 ")
+                    .append(100 - Math.round(ratio * 100)).append("%");
+        }
+        if (canTellFresh && fresh > 0) why.append(" · 其中 ").append(fresh).append(" 位是新面孔");
+        if (!banned.isEmpty()) why.append(" · 已避开你跳过的 ").append(banned.size()).append(" 首");
         out.reason = why.toString();
         return out;
     }

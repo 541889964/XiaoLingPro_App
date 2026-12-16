@@ -234,10 +234,70 @@ public class MainActivity extends AppCompatActivity {
         fitScreen();
     }
 
-    /** 平板：内容居中限宽；列表按屏宽分列 */
+    /** 平板：内容居中限宽；列表按屏宽分列；两张推荐卡并排 */
     private void fitScreen() {
         Adaptive.apply(this, findViewById(R.id.content), 18);
         Adaptive.applyBar(this, navBar, 440);
+        layoutHeroRow();
+    }
+
+    private LinearLayout heroRow;
+
+    /**
+     * 宽屏时「每日推荐」和「独家算法」并排放。
+     * 一列铺满 700dp 的话，每张卡只有一行字配一行图，屏幕下半截全是空的。
+     */
+    private void layoutHeroRow() {
+        LinearLayout hero = findViewById(R.id.homeHero);
+        View daily = findViewById(R.id.dailyCard);
+        View algo = findViewById(R.id.algoCard);
+        if (hero == null || daily == null || algo == null) return;
+        int match = LinearLayout.LayoutParams.MATCH_PARENT;
+        int wrap = LinearLayout.LayoutParams.WRAP_CONTENT;
+        try {
+            if (Adaptive.isWide(this)) {
+                if (heroRow == null) {
+                    heroRow = new LinearLayout(this);
+                    heroRow.setOrientation(LinearLayout.HORIZONTAL);
+                }
+                if (heroRow.getParent() == null) {
+                    int at = hero.indexOfChild(daily);
+                    if (at < 0) return;
+                    hero.addView(heroRow, at);
+                }
+                if (daily.getParent() == heroRow && algo.getParent() == heroRow) return;
+                hero.removeView(daily);
+                hero.removeView(algo);
+                heroRow.removeAllViews();
+
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, wrap, 1f);
+                l1.topMargin = Icons.dp(this, 20);
+                l1.rightMargin = Icons.dp(this, 6);
+                daily.setLayoutParams(l1);
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, wrap, 1f);
+                l2.topMargin = Icons.dp(this, 20);
+                l2.leftMargin = Icons.dp(this, 6);
+                algo.setLayoutParams(l2);
+
+                heroRow.addView(daily);
+                heroRow.addView(algo);
+            } else if (heroRow != null && heroRow.getParent() == hero) {
+                int at = hero.indexOfChild(heroRow);
+                hero.removeView(heroRow);
+                heroRow.removeAllViews();
+
+                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(match, wrap);
+                l1.topMargin = Icons.dp(this, 20);
+                daily.setLayoutParams(l1);
+                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(match, wrap);
+                l2.topMargin = Icons.dp(this, 14);
+                algo.setLayoutParams(l2);
+
+                hero.addView(daily, at);
+                hero.addView(algo, at + 1);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     /** 列表列数随屏宽变化，手机 1 列、平板 2 列 */
@@ -272,6 +332,8 @@ public class MainActivity extends AppCompatActivity {
         super.onConfigurationChanged(newConfig);
         fitScreen();
         applyColumns();
+        refreshDailyCard();
+        refreshAlgoCard();
     }
 
     // ==================== 音乐主页 ====================
@@ -383,6 +445,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (row != null) {
             row.removeAllViews();
+            row.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
             if (w.days.isEmpty()) {
                 row.setVisibility(View.GONE);
             } else {
@@ -393,9 +456,11 @@ public class MainActivity extends AppCompatActivity {
                     LinearLayout col = new LinearLayout(this);
                     col.setOrientation(LinearLayout.VERTICAL);
                     col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+                    // 每格固定宽度、整体居中。用 weight 平分的话，平板上一格能撑到 240dp，
+                    // 图标和温度散在中间，看着像没做完
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                    if (i > 0) lp.leftMargin = Icons.dp(this, 6);
+                            Icons.dp(this, 78), LinearLayout.LayoutParams.WRAP_CONTENT);
+                    if (i > 0) lp.leftMargin = Icons.dp(this, 10);
                     col.setLayoutParams(lp);
 
                     TextView lab = new TextView(this);
@@ -969,13 +1034,19 @@ public class MainActivity extends AppCompatActivity {
     private void bindDailyCovers(LinearLayout row, List<String[]> songs) {
         row.removeAllViews();
         if (songs == null || songs.isEmpty()) return;
-        int n = Math.min(3, songs.size());
+        // 封面固定方形。之前用 weight 平分，平板上每张会被拉成 200×84 的宽条，图全变形
+        int side = Icons.dp(this, 84);
+        int gap = Icons.dp(this, 8);
+        int avail = row.getWidth() > 0
+                ? row.getWidth()
+                : Icons.dp(this, Math.min(Adaptive.contentMaxDp(this) - 56, 700));
+        int fit = Math.max(2, (avail + gap) / (side + gap));
+        int n = Math.min(fit, songs.size());
         for (int i = 0; i < n; i++) {
             final String rid = songs.get(i)[0];
             ImageView iv = new ImageView(this);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-            lp.setMarginEnd(Icons.dp(this, 8));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
+            lp.setMarginEnd(gap);
             iv.setLayoutParams(lp);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             Glass.apply(iv, 16);

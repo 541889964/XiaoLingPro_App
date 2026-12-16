@@ -206,7 +206,9 @@ public class MusicMeta {
                 }
                 int p = line.indexOf('\t');
                 if (p <= 0) continue;
-                info.lyric.add(new String[]{line.substring(0, p), line.substring(p + 1)});
+                String body = line.substring(p + 1);
+                if (isMetaLine(body)) continue;
+                info.lyric.add(new String[]{line.substring(0, p), body});
             }
             r.close();
             if (info.lyric.isEmpty()) return null;
@@ -279,9 +281,71 @@ public class MusicMeta {
             String text = line.substring(lastEnd).trim();
             if (text.isEmpty() || text.startsWith("ti:") || text.startsWith("ar:")
                     || text.startsWith("al:") || text.startsWith("by:")) return;
+            if (isMetaLine(text)) return;
             for (long ms : times) out.add(new String[]{String.valueOf(ms), text});
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * 歌词里的制作人员 / 版权声明行。
+     * 平台给的 LRC 常把「作词 : xxx」「Vocal edited: 汝文博@SBMS Beijing」「SP: 百纳娱乐」
+     * 全塞在 [00:00] 后面，不滤掉的话歌词舞台会先滚一串名单，特别出戏。
+     */
+    private static final String[] META_KEYS = {
+            "作词", "作曲", "编曲", "编配", "制谱", "词曲", "词", "曲", "制作", "制作人",
+            "监制", "出品", "出品人", "录音", "录音师", "混音", "混音师", "母带", "母带工程师",
+            "和声", "和声编写", "和音", "吉他", "贝斯", "鼓", "弦乐", "键盘", "编程", "program",
+            "企划", "统筹", "发行", "音乐总监", "艺术总监", "封面", "设计", "插画", "摄影",
+            "导演", "剪辑", "配唱", "人声编辑", "人声", "伴唱", "演唱", "演奏", "钢琴",
+            "大提琴", "小提琴", "中提琴", "二胡", "古筝", "笛子", "笛", "箫", "萨克斯",
+            "op", "sp", "isrc", "upc", "厂牌", "版权", "声明", "特别鸣谢", "鸣谢", "感谢",
+            "赞助", "技术支持", "宣传", "经纪", "词作者", "曲作者"
+    };
+
+    private static final String[] SHORT_KEYS = {"词", "曲", "鼓", "笛", "箫", "琴"};
+
+    private static final String[] META_PHRASES = {
+            "未经许可", "请勿翻唱", "版权所有", "酷我音乐", "网易云音乐", "QQ音乐",
+            "千千音乐", "歌词制作", "歌词编辑", "lrc by", "by:", "vocal edited",
+            "mixed by", "mastered by", "produced by", "arranged by", "written by",
+            "composed by", "lyrics by", "recorded by", "℗", "©", "all rights reserved"
+    };
+
+    static boolean isMetaLine(String raw) {
+        if (raw == null) return true;
+        String t = raw.trim();
+        if (t.isEmpty()) return true;
+
+        String low = t.toLowerCase(java.util.Locale.ROOT);
+
+        // 版权与制作声明，命中即丢
+        for (String ph : META_PHRASES) {
+            if (low.contains(ph)) return true;
+        }
+        // 带邮箱/工号的行基本是署名
+        if (low.contains("@")) return true;
+
+        int cut = t.indexOf(':');
+        int cut2 = t.indexOf('：');
+        int p = cut < 0 ? cut2 : (cut2 < 0 ? cut : Math.min(cut, cut2));
+        if (p <= 0) return false;
+
+        String left = t.substring(0, p).trim();
+        // 左边太长就不是字段名，是歌词里带冒号的句子
+        if (left.length() > 12) return false;
+        String norm = left.toLowerCase(java.util.Locale.ROOT)
+                .replace(" ", "").replace("/", "").replace("、", "").replace("&", "");
+
+        // 单字字段名只认精确匹配，否则「副歌：…」这种正常句子会被吃掉
+        for (String k : SHORT_KEYS) {
+            if (norm.equals(k)) return true;
+        }
+        if (norm.length() < 2) return false;
+        for (String k : META_KEYS) {
+            if (k.length() >= 2 && (norm.equals(k) || norm.endsWith(k))) return true;
+        }
+        return false;
     }
 
     private static void writeDisk(Info info) {

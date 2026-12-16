@@ -2,7 +2,11 @@
     <style name="Theme.XiaoLing" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- 三键导航默认是白色底，跟深色界面拼在一起像贴了张纸；直接给深色底 + 亮图标 -->
+        <item name="android:navigationBarColor">#05070E</item>
+        <item name="android:navigationBarDividerColor">#00000000</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar">false</item>
         <!-- 暂不强制边缘到边缘，避免内容顶到状态栏/导航栏下面 -->
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>

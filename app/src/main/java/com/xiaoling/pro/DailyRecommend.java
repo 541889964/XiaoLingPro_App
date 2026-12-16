@@ -46,6 +46,10 @@ public final class DailyRecommend {
     public static List<String[]> cached(Context c) {
         SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
         if (!today().equals(sp.getString(K_DATE, ""))) return new ArrayList<>();
+        // 冷启动时排的列表不能一直用到晚上：一旦有了听歌记录就作废重排
+        boolean wasCold = sp.getBoolean("cold", true);
+        boolean nowCold = MusicStore.history(c).isEmpty() && MusicStore.favorites(c).isEmpty();
+        if (wasCold && !nowCold) return new ArrayList<>();
         return decode(sp.getString(K_LIST, ""));
     }
 
@@ -67,6 +71,8 @@ public final class DailyRecommend {
             List<String[]> list = build(ctx);
             if (!list.isEmpty()) {
                 SharedPreferences.Editor e = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit();
+                e.putBoolean("cold", MusicStore.history(ctx).isEmpty()
+                        && MusicStore.favorites(ctx).isEmpty());
                 e.putString(K_DATE, today());
                 e.putString(K_LIST, encode(list));
                 e.apply();
