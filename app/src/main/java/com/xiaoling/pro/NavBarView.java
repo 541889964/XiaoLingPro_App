@@ -50,11 +50,11 @@ public class NavBarView extends LinearLayout {
 
     private void init() {
         setWillNotDraw(false);
-        fill.setColor(0x354CAF50);
+        fill.setColor(0x474CAF50);
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 0.9f)));
-        stroke.setColor(0x664CAF50);
-        halo.setColor(0x1F4CAF50);
+        stroke.setColor(0x8A4CAF50);
+        halo.setColor(0x2B4CAF50);
     }
 
     public int getSelectedIndex() {
@@ -123,7 +123,7 @@ public class NavBarView extends LinearLayout {
         canvas.drawRoundRect(h, rad + dp(1.5f), rad + dp(1.5f), halo);
 
         fill.setShader(new LinearGradient(r.left, r.top, r.left, r.bottom,
-                0x404CAF50, 0x1A4CAF50, Shader.TileMode.CLAMP));
+                0x5A4CAF50, 0x1A4CAF50, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(r, rad, rad, fill);
         fill.setShader(null);
         canvas.drawRoundRect(r, rad, rad, stroke);

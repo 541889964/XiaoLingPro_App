@@ -253,6 +253,23 @@
                             android:orientation="horizontal" />
                     </HorizontalScrollView>
 
+                    <!-- 音源：酷我 / QQ音乐 / 网易云，切换后首页搜索和播放都走这一家 -->
+                    <HorizontalScrollView
+                        android:id="@+id/sourceScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:clipToPadding="false"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/sourceRow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+
                     <!-- 天气 + 穿衣卡 -->
                     <LinearLayout
                         android:id="@+id/weatherCard"

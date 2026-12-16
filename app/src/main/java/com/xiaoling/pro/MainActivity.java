@@ -242,7 +242,17 @@ public class MainActivity extends AppCompatActivity {
     private void initStyle() {
         Glass.apply(searchBox, 27);
         Glass.apply(playerBar, 22);
-        Glass.apply(navBar, 27);
+        // 底栏单独一层：深色磨砂渐变 + 一圈极细高光，比套通用玻璃更挺，也不跟页面底色糊在一起
+        if (navBar != null) {
+            GradientDrawable nav = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xF2222A35, 0xF210141B});
+            nav.setCornerRadius(Icons.dp(this, 27));
+            nav.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x1FFFFFFF);
+            navBar.setBackground(nav);
+            navBar.setClipToOutline(true);
+            navBar.setElevation(Icons.dp(this, 10));
+        }
 
         // 搜索栏是固定悬浮的：列表滚到它下面时用渐隐收边，不要一刀切掉半张卡片
         if (emptyBox != null) {
@@ -477,7 +487,51 @@ public class MainActivity extends AppCompatActivity {
         refreshDailyCard();
         refreshAlgoCard();
         bindSceneRow();
+        bindSourceRow();
         bindMemoryCard();
+    }
+
+    // ==================== 音源 ====================
+
+    private void bindSourceRow() {
+        LinearLayout row = findViewById(R.id.sourceRow);
+        if (row == null) return;
+        row.removeAllViews();
+        String cur = MusicSource.pref(this);
+
+        TextView tag = Icons.label(this, "音源", 10f, 0x8CFFFFFF);
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tagLp.rightMargin = Icons.dp(this, 8);
+        row.addView(tag, tagLp);
+
+        for (String s : MusicSource.ALL) {
+            TextView pill = new TextView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Icons.dp(this, 30));
+            lp.rightMargin = Icons.dp(this, 8);
+            pill.setLayoutParams(lp);
+            pill.setGravity(android.view.Gravity.CENTER);
+            pill.setPadding(Icons.dp(this, 14), 0, Icons.dp(this, 14), 0);
+            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            pill.setIncludeFontPadding(false);
+            boolean on = s.equals(cur);
+            pill.setText(s);
+            pill.setTextColor(on ? 0xFF0A0E18 : 0xB3FFFFFF);
+            pill.setBackgroundResource(on ? R.drawable.bg_pill_warm : R.drawable.bg_glass_pill);
+            Icons.press(pill);
+            pill.setOnClickListener(v -> {
+                if (s.equals(MusicSource.pref(this))) return;
+                Haptics.tap(this);
+                MusicSource.setPref(this, s);
+                bindSourceRow();
+                toast("音源换成" + s);
+                // 输入框里已经有词：直接按新源重搜一次，立刻能看到区别
+                String kw = etSearch == null ? "" : etSearch.getText().toString().trim();
+                if (!kw.isEmpty()) doSearch(kw);
+            });
+            row.addView(pill);
+        }
     }
 
     // ==================== 场景电台 ====================
@@ -1529,7 +1583,7 @@ public class MainActivity extends AppCompatActivity {
         setTab(TAB_HOME);
         curKey = key;
         page = 0;
-        hasMore = true;
+        hasMore = MusicSource.KUWO.equals(MusicSource.pref(this));
         loadingMore = false;
 
         loading.setVisibility(View.VISIBLE);
@@ -1539,7 +1593,10 @@ public class MainActivity extends AppCompatActivity {
             List<String[]> r = null;
             String err = null;
             try {
-                r = MusicApi.search(key, 0);
+                String src = MusicSource.pref(MainActivity.this);
+                r = MusicSource.KUWO.equals(src)
+                        ? MusicApi.search(key, 0)
+                        : MusicSource.search(src, key);
             } catch (Exception e) {
                 err = e.getMessage();
             }
@@ -1573,6 +1630,11 @@ public class MainActivity extends AppCompatActivity {
     /** 滚到底自动翻页，30 首一页，可以一直翻 */
     private void loadMore() {
         if (loadingMore || !hasMore || curKey.isEmpty() || tab != TAB_HOME) return;
+        // QQ / 网易云只用来找歌，翻页要回酷我按名匹配，成本太高，一页就够
+        if (!MusicSource.KUWO.equals(MusicSource.pref(this))) {
+            hasMore = false;
+            return;
+        }
         loadingMore = true;
         final int nextPage = page + 1;
         new Thread(() -> {
@@ -1638,15 +1700,15 @@ public class MainActivity extends AppCompatActivity {
 
             ImageView ic = new ImageView(this);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    Icons.dp(this, 21), Icons.dp(this, 21));
+                    Icons.dp(this, 22), Icons.dp(this, 22));
             ilp.gravity = Gravity.CENTER_HORIZONTAL;
             ic.setLayoutParams(ilp);
-            Icons.set(ic, TAB_ICON[i], i == 0 ? 0xFF4CAF50 : 0xFFFFFFFF);
+            Icons.set(ic, TAB_ICON[i], i == 0 ? 0xFF7BE495 : 0xCCFFFFFF);
             item.addView(ic);
 
-            TextView tv = Icons.label(this, TAB_TEXT[i], 14f,
-                    i == 0 ? 0xFF4CAF50 : 0xFFFFFFFF);
-            tv.setLetterSpacing(0f);
+            TextView tv = Icons.label(this, TAB_TEXT[i], 11.5f,
+                    i == 0 ? 0xFF7BE495 : 0xCCFFFFFF);
+            tv.setLetterSpacing(0.01f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tlp.topMargin = Icons.dp(this, 2);
@@ -1718,8 +1780,8 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < TAB_COUNT; i++) {
             if (navIcons[i] == null) continue;
             boolean on = i == t;
-            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFF4CAF50 : 0xFFFFFFFF);
-            navLabels[i].setTextColor(on ? 0xFF4CAF50 : 0xFFFFFFFF);
+            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFF7BE495 : 0xCCFFFFFF);
+            navLabels[i].setTextColor(on ? 0xFF7BE495 : 0xCCFFFFFF);
         }
         // 选中的那格整体托起来一点，图标再弹一下，比只换颜色有"按下去"的手感
         for (int i = 0; i < TAB_COUNT; i++) {

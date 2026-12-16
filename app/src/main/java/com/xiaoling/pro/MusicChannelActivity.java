@@ -61,7 +61,9 @@ public class MusicChannelActivity extends Activity {
         if (platform == null || platform.isEmpty()) platform = "音乐";
         if (platform.startsWith("QQ")) source = MusicSource.QQ;
         else if (platform.startsWith("网易")) source = MusicSource.NETEASE;
+        else if ("音乐".equals(platform)) source = MusicSource.pref(this);   // 从首页进来：跟着首页选的音源
         else source = MusicSource.KUWO;
+        MusicSource.setPref(this, source);
         buildUi();
         load("热歌榜");
     }

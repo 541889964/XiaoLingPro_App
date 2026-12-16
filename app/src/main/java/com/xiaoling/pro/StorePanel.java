@@ -295,9 +295,10 @@ public final class StorePanel {
         if (cloud && !ranking) {
             String u = firstUrl(cat);
             if (!u.isEmpty()) {
-                Intent i = new Intent(act, WebViewActivity.class);
-                i.putExtra(WebViewActivity.EXTRA_URL, u);
-                i.putExtra(WebViewActivity.EXTRA_TITLE, cat.optString("title"));
+                // 蓝奏云分享页也走原生列表，不再开网页
+                Intent i = new Intent(act, CloudFolderActivity.class);
+                i.putExtra(CloudFolderActivity.EXTRA_URL, u);
+                i.putExtra(CloudFolderActivity.EXTRA_TITLE, cat.optString("title"));
                 act.startActivity(i);
                 return;
             }

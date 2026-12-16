@@ -33,6 +33,18 @@ public final class MusicSource {
     private MusicSource() {
     }
 
+    /** 当前音源，首页和播放页共用一个偏好 */
+    public static String pref(android.content.Context c) {
+        String s = c.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("music_source", KUWO);
+        return QQ.equals(s) || NETEASE.equals(s) ? s : KUWO;
+    }
+
+    public static void setPref(android.content.Context c, String s) {
+        c.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+                .edit().putString("music_source", s).apply();
+    }
+
     /** 按源搜索，返回 [rid, name, artist]（rid 一律是酷我 rid，能直接播） */
     public static List<String[]> search(String source, String kw) {
         if (kw == null || kw.isEmpty()) kw = "热歌榜";
@@ -83,10 +95,9 @@ public final class MusicSource {
     private static List<String[]> qq(String kw) {
         List<String[]> out = new ArrayList<>();
         try {
-            String u = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298"
-                    + "&new_json=1&remoteplace=txt.yqq.song&searchid=0&t=0&aggr=1&cr=1"
-                    + "&catZhida=1&lossless=0&flag_qc=0&p=1&n=14&w="
-                    + URLEncoder.encode(kw, "UTF-8") + "&format=json";
+            // 只留必需参数：ct/qqmusic_ver/remoteplace 那一串会被接口判成空结果（返回 0 首）
+            String u = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?new_json=1"
+                    + "&p=1&n=14&w=" + URLEncoder.encode(kw, "UTF-8") + "&format=json";
             JSONObject root = new JSONObject(get(u, "https://y.qq.com/"));
             JSONObject data = root.optJSONObject("data");
             JSONObject song = data == null ? null : data.optJSONObject("song");
@@ -127,6 +138,10 @@ public final class MusicSource {
                 public String[] call() {
                     try {
                         List<String[]> hit = MusicApi.search(s[1] + " " + s[2]);
+                        if (hit == null || hit.isEmpty()) {
+                            // 带歌手搜不到就退回纯歌名，命中率高很多
+                            hit = MusicApi.search(s[1]);
+                        }
                         if (hit != null && !hit.isEmpty()) {
                             String[] f = hit.get(0);
                             return new String[]{f[0], s[1], s[2]};

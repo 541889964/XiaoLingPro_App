@@ -227,17 +227,29 @@ public class FoliaStageView extends View implements SensorEventListener {
     }
 
     public void setPosition(long ms, boolean isPlaying) {
-        long predicted = now();
-        if (playing && isPlaying && Math.abs(ms - predicted) < 1500) {
-            // 上报间隔约 170ms：小偏差按 58% 吸收，既不平滑到滞后，也不每帧硬跳；
-            // 偏差超过 260ms 说明真的 seek 或卡过，直接认上报值，不再慢慢追。
-            long diff = ms - predicted;
-            float k = Math.abs(diff) > 260 ? 1f : 0.58f;
-            ms = predicted + (long) (diff * k);
+        long nowAt = SystemClock.uptimeMillis();
+        long elapsed = playing ? nowAt - baseAt : 0;
+        long predicted = basePos + elapsed;   // 只跟「不含 offset 的播放位置」比
+        if (!isPlaying || !playing) {
+            // 暂停 / 刚从暂停恢复：直接认上报值
+            basePos = ms;
+            baseAt = nowAt;
+            playing = isPlaying;
+            invalidate();
+            return;
         }
-        basePos = ms;
-        baseAt = SystemClock.uptimeMillis();
-        playing = isPlaying;
+        long diff = ms - predicted;
+        if (diff > 420 || diff < -700) {
+            // 拖动、卡过、刚切歌：硬对齐
+            basePos = ms;
+        } else if (diff > 0) {
+            // 小偏差追 60%，两拍内收敛，又不会每 170ms 硬跳一下
+            basePos = predicted + (long) (diff * 0.6);
+        } else {
+            // 上报位置落到预测后面：先不退，等播放器追上来，歌词不回跳
+            basePos = predicted;
+        }
+        baseAt = nowAt;
         invalidate();
     }
 
