@@ -55,7 +55,7 @@ public final class SameWave {
     public static List<String[]> queue(Context c, String code, int size) {
         List<String[]> pool = new ArrayList<>();
         pool.addAll(DailyRecommend.cached(c));
-        List<String[]> algo = ExclusiveAlgo.cached(c);
+        ExclusiveAlgo.Result algo = ExclusiveAlgo.cached(c);
         if (algo != null) {
             for (String[] s : algo.songs) {
                 boolean dup = false;

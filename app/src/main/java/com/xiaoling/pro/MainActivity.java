@@ -514,15 +514,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void copyText(String s) {
-        try {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                    getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("同频", s));
-        } catch (Exception ignored) {
-        }
-    }
-
     // ==================== 音乐记忆 ====================
 
     private void bindMemoryCard() {
