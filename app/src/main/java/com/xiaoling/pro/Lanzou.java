@@ -155,12 +155,16 @@ public final class Lanzou {
                 .post(body)
                 .build();
         String json = exec(req);
-        JSONObject o = new JSONObject(json);
-        if (o.optInt("zt", 0) != 1) throw new IOException(o.optString("inf", "解析失败"));
-        String dom = o.optString("dom");
-        String path = o.optString("url");
-        if (path.startsWith("http")) return path;
-        return dom + path;
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.optInt("zt", 0) != 1) throw new IOException(o.optString("inf", "解析失败"));
+            String dom = o.optString("dom");
+            String path = o.optString("url");
+            if (path.startsWith("http")) return path;
+            return dom + path;
+        } catch (org.json.JSONException e) {
+            throw new IOException("直链接口回的不是 JSON");
+        }
     }
 
     // ── 小工具 ──
