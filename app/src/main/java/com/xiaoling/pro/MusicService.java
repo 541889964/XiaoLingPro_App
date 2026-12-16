@@ -66,8 +66,8 @@ public class MusicService extends Service {
 
     private AudioManager audio;
     private AudioFocusRequest focusReq;
-    private boolean pausedByFocus = false;
-    private boolean pausedByMic = false;
+    private SmartGate gate;
+    public static final String ACTION_SMART_PAUSE = "com.xiaoling.pro.SMART_PAUSE";
     private long lastSave = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -119,6 +119,24 @@ public class MusicService extends Service {
         createChannel();
         initSession();
         initAudioFocus();
+
+        gate = new SmartGate(this, new SmartGate.Host() {
+            @Override
+            public boolean playing() {
+                return player != null && player.isPlaying();
+            }
+
+            @Override
+            public void holdFor(String reason) {
+                MusicService.this.holdFor(reason);
+            }
+
+            @Override
+            public void release() {
+                releaseGate();
+            }
+        });
+        gate.attach();
     }
 
     private PlayerFactory playerFactory;
@@ -185,43 +203,47 @@ public class MusicService extends Service {
     }
 
     private void onFocusChange(int change) {
-        if (!smartPause()) return;
-        if (change == AudioManager.AUDIOFOCUS_LOSS
-                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            if (player != null && player.isPlaying()) {
-                pausedByFocus = true;
-                player.pause();
-                broadcastState();
-                updateNotification();
-            }
-        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            if (pausedByFocus && player != null) {
-                pausedByFocus = false;
-                player.play();
-                broadcastState();
-                updateNotification();
-            }
-        }
+        if (gate != null) gate.onFocus(change);
     }
 
-    /** 语音转文字、录音这类不会抢音频焦点，得单独看有没有活跃录音 */
+    /** 语音转文字、录音这类不抢焦点，交给 SmartGate 轮询判断 */
     private void checkRecording() {
-        if (!smartPause() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N || audio == null) return;
-        try {
-            boolean recording = !audio.getActiveRecordingConfigurations().isEmpty();
-            if (recording && player != null && player.isPlaying()) {
-                pausedByMic = true;
-                player.pause();
-                broadcastState();
-                updateNotification();
-            } else if (!recording && pausedByMic && player != null && !player.isPlaying()) {
-                pausedByMic = false;
-                player.play();
-                broadcastState();
-                updateNotification();
+        if (gate != null) gate.pollRecording();
+    }
+
+    /** 打断时淡出再停，比啪一下没声了体面得多 */
+    private void holdFor(final String reason) {
+        if (player == null) return;
+        // 记下当前这首：淡出的这半秒里如果用户已经切歌，就别再替他按暂停了
+        final String rid = currentRid;
+        float from = player.getVolume();
+        fadeVolume(player, from, 0f, 420);
+        handler.postDelayed(() -> {
+            try {
+                if (player != null && rid != null && rid.equals(currentRid)) {
+                    player.pause();
+                }
+                if (player != null) player.setVolume(1f);
+            } catch (Exception ignored) {
             }
+            broadcastState();
+            updateNotification();
+            Intent i = new Intent(ACTION_SMART_PAUSE);
+            i.putExtra("reason", reason);
+            sendBroadcast(i);
+        }, 440);
+    }
+
+    private void releaseGate() {
+        if (player == null) return;
+        try {
+            player.setVolume(0f);
+            player.play();
+            fadeVolume(player, 0f, 1f, 600);
         } catch (Exception ignored) {
         }
+        broadcastState();
+        updateNotification();
     }
 
     /** 系统级媒体会话：锁屏、通知、耳机线控、蓝牙全部走这里 */
@@ -339,6 +361,7 @@ public class MusicService extends Service {
                 break;
             }
             case "PAUSE": {
+                if (gate != null) gate.markUserPause();
                 if (player != null && player.isPlaying()) player.pause();
                 updateNotification();
                 broadcastState();
@@ -347,8 +370,10 @@ public class MusicService extends Service {
             case "TOGGLE":
                 if (player != null) {
                     if (player.isPlaying()) {
+                        if (gate != null) gate.markUserPause();
                         player.pause();
                     } else {
+                        if (gate != null) gate.markUserPlay();
                         requestFocus();
                         player.play();
                     }
@@ -522,6 +547,7 @@ public class MusicService extends Service {
         currentSinger = song[2];
         MusicStore.addHistory(this, song[0], song[1], song[2]);
         PlayLog.log(this, song[0], song[1], song[2]);
+        MusicMemory.note(this, song[0], song[1]);
         lastSettledRid = song[0];
         lastStartAt = System.currentTimeMillis();
         loadCover(song[0]);
@@ -881,6 +907,10 @@ public class MusicService extends Service {
     public void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        if (gate != null) {
+            gate.detach();
+            gate = null;
+        }
         // 释放音频焦点，避免后台还占着媒体通道
         try {
             if (audio != null) {

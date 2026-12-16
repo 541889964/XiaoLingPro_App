@@ -198,6 +198,18 @@
                 android:textColor="#E6FFFFFF"
                 android:textSize="14sp" />
 
+            <TextView
+                android:id="@+id/tvVersion"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.08"
+                android:text=""
+                android:textColor="#59FFFFFF"
+                android:textSize="10sp" />
+
             <!-- 联系方式 -->
             <LinearLayout
                 android:id="@+id/infoCard"

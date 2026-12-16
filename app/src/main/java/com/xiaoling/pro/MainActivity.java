@@ -241,17 +241,21 @@ public class MainActivity extends AppCompatActivity {
         layoutHeroRow();
     }
 
-    private LinearLayout heroRow;
+    private LinearLayout heroRow, heroLeft, heroRight;
 
     /**
-     * 宽屏时「每日推荐」和「独家算法」并排放。
+     * 宽屏时主页改成两栏栅格：左边天气 + 每日推荐，右边独家算法 + 音乐记忆。
      * 一列铺满 700dp 的话，每张卡只有一行字配一行图，屏幕下半截全是空的。
+     * 全部在代码里搬，不动 XML 层级，手机上原样返回单列。
      */
     private void layoutHeroRow() {
         LinearLayout hero = findViewById(R.id.homeHero);
+        View weather = findViewById(R.id.weatherCard);
         View daily = findViewById(R.id.dailyCard);
         View algo = findViewById(R.id.algoCard);
-        if (hero == null || daily == null || algo == null) return;
+        View memory = findViewById(R.id.memoryCard);
+        if (hero == null || weather == null || daily == null || algo == null) return;
+
         int match = LinearLayout.LayoutParams.MATCH_PARENT;
         int wrap = LinearLayout.LayoutParams.WRAP_CONTENT;
         try {
@@ -259,45 +263,51 @@ public class MainActivity extends AppCompatActivity {
                 if (heroRow == null) {
                     heroRow = new LinearLayout(this);
                     heroRow.setOrientation(LinearLayout.HORIZONTAL);
+                    heroLeft = new LinearLayout(this);
+                    heroLeft.setOrientation(LinearLayout.VERTICAL);
+                    heroRight = new LinearLayout(this);
+                    heroRight.setOrientation(LinearLayout.VERTICAL);
+
+                    LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, wrap, 1f);
+                    l.rightMargin = Icons.dp(this, 7);
+                    heroRow.addView(heroLeft, l);
+                    LinearLayout.LayoutParams r = new LinearLayout.LayoutParams(0, wrap, 1f);
+                    r.leftMargin = Icons.dp(this, 7);
+                    heroRow.addView(heroRight, r);
                 }
                 if (heroRow.getParent() == null) {
-                    int at = hero.indexOfChild(daily);
-                    if (at < 0) return;
-                    hero.addView(heroRow, at);
+                    hero.addView(heroRow);
                 }
-                if (daily.getParent() == heroRow && algo.getParent() == heroRow) return;
+                hero.removeView(weather);
                 hero.removeView(daily);
                 hero.removeView(algo);
-                heroRow.removeAllViews();
+                if (memory != null) hero.removeView(memory);
+                heroLeft.removeAllViews();
+                heroRight.removeAllViews();
 
-                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, wrap, 1f);
-                l1.topMargin = Icons.dp(this, 20);
-                l1.rightMargin = Icons.dp(this, 6);
-                daily.setLayoutParams(l1);
-                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, wrap, 1f);
-                l2.topMargin = Icons.dp(this, 20);
-                l2.leftMargin = Icons.dp(this, 6);
-                algo.setLayoutParams(l2);
-
-                heroRow.addView(daily);
-                heroRow.addView(algo);
+                heroLeft.addView(weather, colLp(match, 0));
+                heroLeft.addView(daily, colLp(match, 14));
+                heroRight.addView(algo, colLp(match, 0));
+                if (memory != null) heroRight.addView(memory, colLp(match, 14));
             } else if (heroRow != null && heroRow.getParent() == hero) {
-                int at = hero.indexOfChild(heroRow);
                 hero.removeView(heroRow);
-                heroRow.removeAllViews();
-
-                LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(match, wrap);
-                l1.topMargin = Icons.dp(this, 20);
-                daily.setLayoutParams(l1);
-                LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(match, wrap);
-                l2.topMargin = Icons.dp(this, 14);
-                algo.setLayoutParams(l2);
-
-                hero.addView(daily, at);
-                hero.addView(algo, at + 1);
+                heroLeft.removeAllViews();
+                heroRight.removeAllViews();
+                // 天气卡原本是 hero 的第一个子节点，回到第一格，不然会掉到问候语下面
+                hero.addView(weather, 0, colLp(match, 0));
+                hero.addView(daily, colLp(match, 20));
+                hero.addView(algo, colLp(match, 14));
+                if (memory != null) hero.addView(memory, colLp(match, 14));
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private LinearLayout.LayoutParams colLp(int width, int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                width, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Icons.dp(this, topDp);
+        return lp;
     }
 
     /** 列表列数随屏宽变化，手机 1 列、平板 2 列 */
@@ -371,6 +381,174 @@ public class MainActivity extends AppCompatActivity {
         refreshWeather();
         refreshDailyCard();
         refreshAlgoCard();
+        bindSceneRow();
+        bindMemoryCard();
+    }
+
+    // ==================== 场景电台 ====================
+
+    private void bindSceneRow() {
+        LinearLayout row = findViewById(R.id.sceneRow);
+        if (row == null) return;
+        row.removeAllViews();
+        String cur = SceneRadio.current(this) == null ? "" : SceneRadio.current(this).key;
+        for (SceneRadio.Scene sc : SceneRadio.ALL) {
+            TextView pill = new TextView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Icons.dp(this, 34));
+            lp.rightMargin = Icons.dp(this, 8);
+            pill.setLayoutParams(lp);
+            pill.setGravity(android.view.Gravity.CENTER);
+            pill.setPadding(Icons.dp(this, 15), 0, Icons.dp(this, 15), 0);
+            pill.setTextSize(12);
+            pill.setIncludeFontPadding(false);
+            boolean on = sc.key.equals(cur);
+            pill.setText(sc.name);
+            pill.setTextColor(on ? 0xFF0A0E18 : 0xD9FFFFFF);
+            pill.setBackgroundResource(on ? R.drawable.bg_pill_warm : R.drawable.bg_glass_pill);
+            Icons.press(pill);
+            pill.setOnClickListener(v -> onScene(sc));
+            row.addView(pill);
+        }
+    }
+
+    private void onScene(final SceneRadio.Scene sc) {
+        Haptics.tap(this);
+        if (sc.accent == 0) {   // 「同频」不是场景，是另一种玩法
+            showSameWave();
+            return;
+        }
+        SceneRadio.set(this, sc.key);
+        bindSceneRow();
+        bindTimeSense();
+        toast(sc.name + "电台 · 正在挑歌");
+
+        new Thread(() -> {
+            final List<String[]> list = SceneRadio.songs(sc, sc.focus ? 5 : 7);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (list.isEmpty()) {
+                    toast("没挑到歌，检查网络");
+                    return;
+                }
+                DailyRecommend.play(this, list);
+                startActivity(new Intent(this, MusicPlayerActivity.class));
+                if (sc.focus) startFocusTimer();
+            });
+        }).start();
+    }
+
+    /** 专注模式：25 分钟后提醒，不强制停歌 */
+    private void startFocusTimer() {
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(() -> {
+            if (isFinishing()) return;
+            Haptics.done(this);
+            toast("25 分钟到了，抬头看远一点");
+        }, 25 * 60 * 1000L);
+        toast("专注 25 分钟，到点提醒你");
+    }
+
+    // ==================== 同频共听 ====================
+
+    private void showSameWave() {
+        final String mine = SameWave.mine(this);
+        String body = "和朋友听同一批歌、同一个顺序。把码发给他，他在这输进去就行，不用连网配对。";
+        if (!mine.isEmpty()) body += "\n\n你的码：" + mine + "（已复制）";
+        if (!mine.isEmpty()) copyText(mine);
+
+        GlassDialog.make(this)
+                .icon("wave")
+                .accent(0xFFFFB387)
+                .title("同频")
+                .message(body)
+                .primary("生成一个码", d -> {
+                    String code = SameWave.make(this);
+                    copyText(code);
+                    Haptics.tap(this);
+                    toast("码 " + code + " 已复制，发给他");
+                    bindSceneRow();
+                })
+                .secondary("输入他的码", d -> askWaveCode())
+                .tertiary("取消", null)
+                .show();
+    }
+
+    private void askWaveCode() {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint("四位码");
+        et.setTextColor(0xFFFFFFFF);
+        et.setHintTextColor(0x66FFFFFF);
+        et.setBackgroundColor(0x00000000);
+        et.setPadding(Icons.dp(this, 4), Icons.dp(this, 10), Icons.dp(this, 4), Icons.dp(this, 10));
+        et.setTextSize(20);
+        et.setLetterSpacing(0.3f);
+        et.setGravity(android.view.Gravity.CENTER);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+
+        GlassDialog.make(this)
+                .icon("link")
+                .accent(0xFF8FA8FF)
+                .title("输入对方的码")
+                .message("两边会得到完全一样的队列。")
+                .content(et)
+                .primary("开始同频", d -> {
+                    String code = et.getText() == null ? "" : et.getText().toString();
+                    if (!SameWave.valid(code)) {
+                        Haptics.reject(this);
+                        toast("码是四位字母或数字，再对一眼");
+                        return;
+                    }
+                    List<String[]> q = SameWave.queue(this, code, 12);
+                    if (q.isEmpty()) {
+                        toast("还没攒够歌，先听几首或用每日推荐");
+                        return;
+                    }
+                    DailyRecommend.play(this, q);
+                    startActivity(new Intent(this, MusicPlayerActivity.class));
+                    toast("同频 " + code.toUpperCase() + " · 从现在开始同步");
+                    bindSceneRow();
+                })
+                .secondary("取消", null)
+                .show();
+    }
+
+    private void copyText(String s) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("同频", s));
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ==================== 音乐记忆 ====================
+
+    private void bindMemoryCard() {
+        TextView line = findViewById(R.id.tvMemoryLine);
+        TextView song = findViewById(R.id.tvMemorySong);
+        TextView count = findViewById(R.id.tvMemoryCount);
+        View card = findViewById(R.id.memoryCard);
+        if (line == null || song == null || card == null) return;
+
+        int n = MusicMemory.count(this);
+        if (count != null) count.setText(n == 0 ? "" : n + " 首记着");
+
+        String[] latest = MusicMemory.latest(this);
+        if (latest == null) {
+            line.setText("听一首歌，它就会记住你当时在哪儿、什么天气");
+            song.setText("");
+            return;
+        }
+        line.setText("你第一次听它，是在 " + latest[2]);
+        song.setText(latest[1]);
+        card.setOnClickListener(v -> {
+            if (latest[1] == null || latest[1].isEmpty()) return;
+            DailyRecommend.play(this, java.util.Collections.singletonList(
+                    new String[]{latest[0], latest[1], ""}));
+            startActivity(new Intent(this, MusicPlayerActivity.class));
+        });
     }
 
     /** 天气 + 穿衣建议 */
@@ -665,7 +843,9 @@ public class MainActivity extends AppCompatActivity {
         }
         View badge = findViewById(R.id.timeBadge);
         if (badge != null) {
-            int c = TimeSense.accent();
+            // 选了场景电台就整站换成场景色，没选才跟时段走
+            SceneRadio.Scene scene = SceneRadio.current(this);
+            int c = scene == null ? TimeSense.accent() : scene.accent;
             android.graphics.drawable.GradientDrawable g =
                     new android.graphics.drawable.GradientDrawable();
             g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
@@ -674,8 +854,14 @@ public class MainActivity extends AppCompatActivity {
             g.setStroke(1, (c & 0x00FFFFFF) | 0x66000000);
             badge.setBackground(g);
             if (badge instanceof TextView) {
-                ((TextView) badge).setText(TimeSense.name());
+                ((TextView) badge).setText(scene == null ? TimeSense.name() : scene.name);
                 ((TextView) badge).setTextColor(c);
+                badge.setOnClickListener(scene == null ? null : v -> {
+                    SceneRadio.clear(this);
+                    bindSceneRow();
+                    bindTimeSense();
+                    toast("已退出" + scene.name + "电台");
+                });
             }
         }
     }
@@ -1400,6 +1586,12 @@ public class MainActivity extends AppCompatActivity {
 
                 if (error != null && !error.isEmpty()) toast(error);
 
+                String pauseWhy = intent.getStringExtra("reason");
+                if (pauseWhy != null && !pauseWhy.isEmpty()) {
+                    toast(pauseWhy);
+                    Haptics.tick(MainActivity.this);
+                }
+
                 playing = isPlaying;
                 Icons.set(btnPlayMini, isPlaying ? "pause" : "play", Icons.TEXT);
 
@@ -1416,8 +1608,9 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         };
-        ContextCompat.registerReceiver(this, rx, new IntentFilter(MusicService.ACTION_STATE),
-                ContextCompat.RECEIVER_NOT_EXPORTED);
+        IntentFilter rf = new IntentFilter(MusicService.ACTION_STATE);
+        rf.addAction(MusicService.ACTION_SMART_PAUSE);
+        ContextCompat.registerReceiver(this, rx, rf, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     // ==================== 歌曲菜单 ====================

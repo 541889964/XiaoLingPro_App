@@ -87,6 +87,10 @@ public class AuthorActivity extends AppCompatActivity {
     }
 
     private void bindInfo() {
+        TextView ver = findViewById(R.id.tvVersion);
+        if (ver != null) {
+            ver.setText("小灵 Pro " + BuildConfig.VERSION_NAME + " · 一个人做的播放器");
+        }
         ((TextView) findViewById(R.id.tvDouyin)).setText(DOUYIN_ID);
         ((TextView) findViewById(R.id.tvEmail)).setText(EMAIL);
         ((TextView) findViewById(R.id.tvBio)).setText(BIO);
@@ -112,6 +116,13 @@ public class AuthorActivity extends AppCompatActivity {
 
         findViewById(R.id.tvEmail).setOnClickListener(v -> copy("邮箱", EMAIL));
         findViewById(R.id.tvDouyin).setOnClickListener(v -> copy("抖音号", DOUYIN_ID));
+
+        int[] ids = {R.id.btnBack, R.id.btnCopyId, R.id.btnCopyMail, R.id.btnDouyin,
+                R.id.btnMail, R.id.btnShare};
+        for (int id : ids) {
+            View v = findViewById(id);
+            if (v != null) Icons.press(v);
+        }
     }
 
     /** 优先拉起抖音 App，没装就开网页；同时把账号复制到剪贴板，方便直接搜索 */
@@ -158,6 +169,7 @@ public class AuthorActivity extends AppCompatActivity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
+            Haptics.done(this);
             toast(label + "已复制");
         }
     }

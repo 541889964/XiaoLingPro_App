@@ -133,7 +133,39 @@ public class DouyinParser {
     }
 
 
+    /** 同一条分享文案 10 分钟内再解析直接给结果，避免反复打接口 */
+    private static final java.util.LinkedHashMap<String, Object[]> CACHE =
+            new java.util.LinkedHashMap<String, Object[]>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Object[]> e) {
+                    return size() > 12;
+                }
+            };
+
+    private static Result fromCache(String key) {
+        synchronized (CACHE) {
+            Object[] hit = CACHE.get(key);
+            if (hit == null) return null;
+            if (System.currentTimeMillis() - (Long) hit[1] > 10 * 60_000L) {
+                CACHE.remove(key);
+                return null;
+            }
+            return (Result) hit[0];
+        }
+    }
+
+    private static void putCache(String key, Result r) {
+        if (r == null || key == null || key.isEmpty()) return;
+        synchronized (CACHE) {
+            CACHE.put(key, new Object[]{r, System.currentTimeMillis()});
+        }
+    }
+
     public static Result parse(String text) throws Exception {
+        String cacheKey = text == null ? "" : text.trim();
+        Result cached = fromCache(cacheKey);
+        if (cached != null) return cached;
+
         Matcher m = LINK.matcher(text == null ? "" : text);
         if (!m.find()) throw new Exception("没找到链接，粘贴完整的分享文案试试");
         String link = m.group().replaceAll("[,.;，。)]+$", "");
@@ -161,7 +193,10 @@ public class DouyinParser {
             wave1.add(() -> fromGeneric(base, shareLink));
         }
         Result r = race(wave1, 10000);
-        if (r != null) return r;
+        if (r != null) {
+            putCache(cacheKey, r);
+            return r;
+        }
 
         // 第二波：剩余候选接口
         List<ParserTask> wave2 = new ArrayList<>();
@@ -170,7 +205,10 @@ public class DouyinParser {
             wave2.add(() -> fromGeneric(base, shareLink));
         }
         r = race(wave2, 10000);
-        if (r != null) return r;
+        if (r != null) {
+            putCache(cacheKey, r);
+            return r;
+        }
         throw new Exception("解析失败：抖音没返回数据");
     }
 

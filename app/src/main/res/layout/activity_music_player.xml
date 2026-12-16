@@ -127,6 +127,18 @@
                 android:textColor="#A6FFFFFF"
                 android:textSize="13sp" />
 
+            <TextView
+                android:id="@+id/tvMemory"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="6dp"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.06"
+                android:text=""
+                android:textColor="#59FFFFFF"
+                android:textSize="10sp" />
+
             <com.xiaoling.pro.LyricView
                 android:id="@+id/lyricView"
                 android:layout_width="match_parent"

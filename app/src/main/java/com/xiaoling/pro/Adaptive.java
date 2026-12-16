@@ -87,6 +87,20 @@ public final class Adaptive {
                 origEnd + extra, content.getPaddingBottom());
     }
 
+    /** 指定最大宽度的收窄：播放页这类「大号手机版式」用得到 */
+    public static void applyWidth(Activity a, View content, int maxDp) {
+        if (content == null) return;
+        int[] orig = ORIGINAL.get(content);
+        if (orig == null) {
+            orig = new int[]{content.getPaddingStart(), content.getPaddingEnd()};
+            ORIGINAL.put(content, orig);
+        }
+        int w = widthDp(a);
+        int extra = w <= maxDp ? 0 : Icons.dp(a, (w - maxDp) / 2);
+        content.setPadding(orig[0] + extra, content.getPaddingTop(),
+                orig[1] + extra, content.getPaddingBottom());
+    }
+
     /** 找不到具体容器时，退一步用整页根视图收窄 */
     public static void indentPage(Activity a, int baseDp) {
         ViewGroup root = a.findViewById(android.R.id.content);

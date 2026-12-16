@@ -219,7 +219,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
     /** 平板：内容收窄，封面按屏高放大，别在一整块屏幕中间飘个小方块 */
     private void fitScreen() {
         View content = findViewById(R.id.playerContent);
-        Adaptive.apply(this, content, 24);
+        // 播放页永远是「大号手机版式」：平板上一行铺到 700dp 会散架，收到 480dp 居中最好看
+        Adaptive.applyWidth(this, content, 480);
 
         View cover = findViewById(R.id.coverFrame);
         if (cover == null || !Adaptive.isTablet(this)) return;
@@ -1045,6 +1046,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 }
                 if (rid != null && !rid.isEmpty()) {
                     currentRid = rid;
+                    TextView mem = findViewById(R.id.tvMemory);
+                    if (mem != null) {
+                        String line = MusicMemory.line(MusicPlayerActivity.this, rid);
+                        mem.setText(line.isEmpty() ? "" : "第一次听它 · " + line);
+                    }
                     Icons.set(btnFav, "heart", MusicStore.isFavorite(MusicPlayerActivity.this, rid) ? 0xFFFF5C8A : 0xFF8FB6CB);
                     if (!rid.equals(boundRid)) {
                         boundRid = rid;
