@@ -33,6 +33,7 @@ import java.util.List;
 public class CloudFolderActivity extends Activity {
 
     public static final String EXTRA_URL = "url";
+    public static final String EXTRA_URLS = "urls";
     public static final String EXTRA_TITLE = "title";
 
     private static final int BG = 0xFFF3F4F6;
@@ -43,6 +44,7 @@ public class CloudFolderActivity extends Activity {
     private final List<Lanzou.Item> data = new ArrayList<>();
     private Lanzou.Share share;
     private String url;
+    private final List<String> lines = new ArrayList<>();
     private int page = 0;
     private boolean loading = false;
     private boolean ended = false;
@@ -58,6 +60,12 @@ public class CloudFolderActivity extends Activity {
         Src.lightBar(this);
 
         url = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_URL);
+        ArrayList<String> more = getIntent() == null ? null
+                : getIntent().getStringArrayListExtra(EXTRA_URLS);
+        if (more != null) lines.addAll(more);
+        if ((url == null || url.isEmpty()) && !lines.isEmpty()) url = lines.get(0);
+        if (url == null) url = "";
+        if (!url.isEmpty() && !lines.contains(url)) lines.add(0, url);
         String title = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_TITLE);
         if (title == null || title.isEmpty()) title = "资料";
 
@@ -137,25 +145,39 @@ public class CloudFolderActivity extends Activity {
     private void open() {
         loading = true;
         new Thread(() -> {
-            try {
-                Lanzou.Share s = Lanzou.open(url);
-                Src.UI.post(() -> {
-                    share = s;
-                    if (s.title != null && !s.title.isEmpty()) {
-                        sub.setText("蓝奏云 · " + s.title);
-                    } else {
-                        sub.setText("蓝奏云");
-                    }
-                    loading = false;
-                    loadPage();
-                });
-            } catch (final Exception e) {
-                loading = false;
-                Src.UI.post(() -> {
-                    tip.setText("这个分享页打不开：" + e.getMessage());
-                    tip.setVisibility(View.VISIBLE);
-                });
+            Lanzou.Share s = null;
+            String why = null;
+            String hit = url;
+            for (String line : lines) {
+                try {
+                    s = Lanzou.open(line);
+                    hit = line;
+                    break;
+                } catch (Exception e) {
+                    why = e.getMessage();
+                }
             }
+            final Lanzou.Share sh = s;
+            final String used = hit;
+            final String err = why;
+            Src.UI.post(() -> {
+                if (isFinishing()) return;
+                if (sh == null) {
+                    loading = false;
+                    tip.setText("这个分享页打不开：" + (err == null ? "所有线路都没响应" : err));
+                    tip.setVisibility(View.VISIBLE);
+                    return;
+                }
+                share = sh;
+                url = used;
+                if (sh.title != null && !sh.title.isEmpty()) {
+                    sub.setText("蓝奏云 · " + sh.title);
+                } else {
+                    sub.setText("蓝奏云");
+                }
+                loading = false;
+                loadPage();
+            });
         }).start();
     }
 

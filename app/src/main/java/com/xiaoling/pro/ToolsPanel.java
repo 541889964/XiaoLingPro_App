@@ -246,6 +246,8 @@ public final class ToolsPanel {
                 a.startActivity(new Intent(a, NewsActivity.class));
                 break;
             case "parse":
+                a.startActivity(new Intent(a, VideoParseActivity.class));
+                break;
             case "short":
                 host.openParse();
                 break;

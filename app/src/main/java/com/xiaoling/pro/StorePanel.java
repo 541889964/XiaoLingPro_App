@@ -293,11 +293,21 @@ public final class StorePanel {
         boolean cloud = cat != null && cat.optBoolean("isCloudDisk");
         boolean ranking = cat != null && cat.optBoolean("rankingEnabled");
         if (cloud && !ranking) {
-            String u = firstUrl(cat);
-            if (!u.isEmpty()) {
-                // 蓝奏云分享页也走原生列表，不再开网页
+            java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+            JSONArray urls = cat.optJSONArray("urls");
+            if (urls != null) {
+                for (int i = 0; i < urls.length(); i++) {
+                    String u = cleanUrl(urls.optString(i));
+                    if (!u.isEmpty() && !lines.contains(u)) lines.add(u);
+                }
+            }
+            String u = cleanUrl(cat.optString("url"));
+            if (!u.isEmpty() && !lines.contains(u)) lines.add(u);
+            if (!lines.isEmpty()) {
+                // 蓝奏云分享页也走原生列表，不再开网页；几条线路一起带过去，第一条挂了自动换
                 Intent i = new Intent(act, CloudFolderActivity.class);
-                i.putExtra(CloudFolderActivity.EXTRA_URL, u);
+                i.putExtra(CloudFolderActivity.EXTRA_URL, lines.get(0));
+                i.putStringArrayListExtra(CloudFolderActivity.EXTRA_URLS, lines);
                 i.putExtra(CloudFolderActivity.EXTRA_TITLE, cat.optString("title"));
                 act.startActivity(i);
                 return;
@@ -321,12 +331,20 @@ public final class StorePanel {
         JSONArray urls = cat.optJSONArray("urls");
         if (urls != null) {
             for (int i = 0; i < urls.length(); i++) {
-                String u = urls.optString(i);
-                if (u != null && u.startsWith("http") && !u.contains("///")) return u;
+                String u = cleanUrl(urls.optString(i));
+                if (!u.isEmpty()) return u;
             }
         }
-        String u = cat.optString("url");
-        return u == null ? "" : u.replace("https:///", "https://");
+        return cleanUrl(cat.optString("url"));
+    }
+
+    /** 服务端有几条线路写成 https:///xxx（多了个斜杠），直接丢给 WebView 就是白屏 */
+    static String cleanUrl(String u) {
+        if (u == null) return "";
+        u = u.trim();
+        while (u.startsWith("https:///")) u = "https://" + u.substring(8);
+        while (u.startsWith("http:///")) u = "http://" + u.substring(7);
+        return u.startsWith("http") && u.contains(".") ? u : "";
     }
 
     // ==================== 列表 ====================
