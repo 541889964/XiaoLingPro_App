@@ -41,6 +41,13 @@ android {
         buildConfig true
     }
 
+    // release 不再跑 lintVital：本机没有 lint 环境，CI 上它要额外拉 30MB 依赖，
+    // 而阿里云镜像偶发 502 会直接把打包卡死（跟代码无关的失败）
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
