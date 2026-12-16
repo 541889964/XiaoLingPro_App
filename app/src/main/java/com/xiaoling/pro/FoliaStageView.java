@@ -742,7 +742,6 @@ public class FoliaStageView extends View implements SensorEventListener {
         float lineStart = time(idx);
         float lineEndV = idx < lineEnd.length ? lineEnd[idx] : lineStart + 3000;
         float sungFrac = clamp((t - lineStart) / Math.max(1f, lineEndV - lineStart), 0f, 1f);
-        float stageX = cx + sungFrac * w * 0.012f + shiftX * 0.18f;
 
         // ── 陀螺仪跟随（帧率无关指数平滑，τ≈85ms）──
         float follow = 1f - (float) Math.exp(-fdt / 85f);
@@ -785,6 +784,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         float npitch = pitchDeg / 10f;
         float shiftX = -nyaw * w * 0.042f;        // 往右转 → 画面往左（反向视差）
         float shiftY = npitch * h * 0.018f;
+        float stageX = cx + sungFrac * w * 0.012f + shiftX * 0.18f;  // 底光跟随整句进度轻移
         float breathe = playing ? (float) Math.sin(orbitPhase / 2100f) * Icons.dp(getContext(), 1.4f) : 0f;
 
         // ── 1. 最远层：舞台底光 ──
