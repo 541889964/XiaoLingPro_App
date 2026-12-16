@@ -50,7 +50,9 @@ public class MusicMeta {
     public static void init(Context c) {
         if (dir == null && c != null) {
             appCtx = c.getApplicationContext();
-            dir = new File(c.getApplicationContext().getFilesDir(), "meta");
+            // 缓存格式/歌词质量升级：目录加版本号，旧版缓存（12.26.3 及以前竞速早退留下的
+            // 「只有行级时间、没有逐字」歌词）直接作废，升级后第一次播放自动重拉。
+            dir = new File(c.getApplicationContext().getFilesDir(), "meta_v3");
             if (!dir.exists()) dir.mkdirs();
         }
     }
@@ -202,6 +204,8 @@ public class MusicMeta {
             Info info = new Info();
             info.rid = rid;
             BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String ver = r.readLine();
+            if (!"VER\t3".equals(ver)) { r.close(); return null; }
             String cover = r.readLine();
             if (cover != null && cover.startsWith("COVER\t")) info.cover = cover.substring(6);
             String line;
@@ -371,6 +375,7 @@ public class MusicMeta {
         try {
             File f = lrcFile(info.rid);
             FileOutputStream o = new FileOutputStream(f);
+            o.write("VER\t3\n".getBytes("UTF-8"));
             o.write(("COVER\t" + (info.cover == null ? "" : info.cover) + "\n").getBytes("UTF-8"));
             o.write(("SRC\t" + (info.source == null ? "" : info.source) + "\n").getBytes("UTF-8"));
             for (String[] l : info.lyric) {

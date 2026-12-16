@@ -177,6 +177,16 @@ public class MusicService extends Service {
             public void release() {
                 releaseGate();
             }
+
+            @Override
+            public void duck(boolean duck) {
+                if (player == null) return;
+                try {
+                    float from = player.getVolume();
+                    fadeTo(player, from, duck ? 0.22f : 1f, duck ? 180 : 260, true);
+                } catch (Exception ignored) {
+                }
+            }
         });
         gate.attach();
     }
@@ -232,7 +242,8 @@ public class MusicService extends Service {
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                             .build())
-                    .setWillPauseWhenDucked(true)
+                    // 闪避由 SmartGate 自己控制（降到 22% 再恢复），不让系统把 CAN_DUCK 直接变成暂停
+                    .setWillPauseWhenDucked(false)
                     .setOnAudioFocusChangeListener(this::onFocusChange)
                     .build();
         }
@@ -291,9 +302,10 @@ public class MusicService extends Service {
     private void releaseGate() {
         if (player == null) return;
         try {
+            requestFocus();
             player.setVolume(0f);
             player.play();
-            fadeTo(player, 0f, 1f, 600, false);
+            fadeTo(player, 0f, 1f, 600, true);
         } catch (Exception ignored) {
         }
         broadcastState();
@@ -315,6 +327,7 @@ public class MusicService extends Service {
 
                 @Override
                 public void onPause() {
+                    if (gate != null) gate.markUserPause();
                     if (player != null) player.pause();
                     updateNotification();
                 }

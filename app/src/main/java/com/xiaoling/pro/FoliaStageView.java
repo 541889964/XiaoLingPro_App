@@ -113,7 +113,7 @@ public class FoliaStageView extends View implements SensorEventListener {
     private final float[] dustD = new float[DUST_N], dustR = new float[DUST_N], dustP = new float[DUST_N];
     private Bitmap dotBmp;
     private final Paint depthPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    private static final int EXTRUDE_LAYERS = 5;
+    private static final int EXTRUDE_LAYERS = 4;
 
     // ── 12.26.4 补齐构图：顶部悬浮玻璃专辑卡 + 歌名/歌手 + 环绕光轨 + 底部声波 ──
     private Bitmap coverCardBmp;
@@ -910,13 +910,14 @@ public class FoliaStageView extends View implements SensorEventListener {
         float blockH = cur.blockH;
         float scrollDy = 0f;
 
-        // 换句只留极短的聚焦动效（130ms）：起始透明度 0.90、缩放 0.965、俯仰 4.5°，
-        // 新句在行首时间到达时已经清晰可读、位置正确，不再让「淡入+上移」制造慢半拍的错觉
-        lineIn = clamp((sys - lineAt) / 130f, 0f, 1f);
+        // 12.26.5 高级感重做：换句不再缩放、俯仰、托举（字会抖、会歪，看久了很廉价）。
+        // 行首同一帧整句就在正中、完整排版，只用 140ms 的极轻淡入（0.84→1）收尾；
+        // 逐字也不再上下弹跳/忽大忽小，只做「字到点 → 70ms 柔亮 + 光晕余韵」。
+        lineIn = clamp((sys - lineAt) / 140f, 0f, 1f);
         float ease = 1f - (float) Math.pow(1f - lineIn, 3f);
-        float inAlpha = 0.90f + 0.10f * ease;
-        float inScale = 0.965f + 0.035f * ease;
-        float inTilt = (1f - ease) * 4.5f;
+        float inAlpha = 0.84f + 0.16f * ease;
+        float inScale = 1f;
+        float inTilt = 0f;
 
         // 整句进度只用于底部柔和底光的跟随，不再拿一块模糊光带横着盖在字面上（会发糊、显乱）
         float lineStart = time(idx);
@@ -949,23 +950,23 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
         }
 
-        // ── 镜头姿态：播放时自动环绕（左右约 ±16°、俯仰约 ±5°，不碰手机也明显是立体的）+ 陀螺仪反向 + 拖拽 ──
+        // ── 镜头姿态：静止时只有极慢的呼吸（±4°），主要立体感交给陀螺仪反向视差和拖拽，
+        // 不再让整个舞台持续大幅摇晃（字一直在歪，观感廉价、还容易晕）。
         boolean playing = clock.isPlaying();
         if (playing) orbitPhase += fdt;
-        float o1 = (float) Math.sin(orbitPhase / 5200f);
-        float o2 = (float) Math.sin(orbitPhase / 11800f + 0.9f);
-        float baseYaw = playing ? (o1 * 11.5f + o2 * 4.5f) : -12f;
-        float basePitch = playing ? ((float) Math.cos(orbitPhase / 6900f) * 5.2f) : 4f;
-        long sinceLine = sys - lineAt;
-        float kick = sinceLine < 1400 ? (float) Math.exp(-sinceLine / 280.0) * 2f : 0f;   // 换句镜头轻推
+        float o1 = (float) Math.sin(orbitPhase / 9500f);
+        float o2 = (float) Math.sin(orbitPhase / 17300f + 0.9f);
+        float baseYaw = playing ? (o1 * 4.2f + o2 * 1.6f) : -4.0f;
+        float basePitch = playing ? ((float) Math.cos(orbitPhase / 13700f) * 2.0f) : 2.0f;
+        float kick = 0f;
         float yawDeg = clamp(baseYaw + curX * 15f + dragYaw, -26f, 26f);
-        float pitchDeg = clamp(basePitch - curY * 9f + dragPitch + kick, -14f, 14f);
+        float pitchDeg = clamp(basePitch - curY * 9f + dragPitch, -14f, 14f);
         float nyaw = yawDeg / 16f;
         float npitch = pitchDeg / 10f;
         float shiftX = -nyaw * w * 0.042f;        // 往右转 → 画面往左（反向视差）
         float shiftY = npitch * h * 0.018f;
         float stageX = cx + sungFrac * w * 0.012f + shiftX * 0.18f;  // 底光跟随整句进度轻移
-        float breathe = playing ? (float) Math.sin(orbitPhase / 2100f) * Icons.dp(getContext(), 1.4f) : 0f;
+        float breathe = 0f;   // 主句文字不做持续上下浮动：稳住基线，读起来才精致
 
         // ── 1. 最远层：舞台底光 ──
         float glowR = Math.max(w * 0.60f, base * 4.0f);
@@ -996,31 +997,16 @@ public class FoliaStageView extends View implements SensorEventListener {
         drawNeighbor(c, nbr[2], cx, cy, yDn1, 1, yawDeg, pitchDeg, shiftX, shiftY);
         drawNeighbor(c, nbr[3], cx, cy, yDn2, 2, yawDeg, pitchDeg, shiftX, shiftY);
 
-        // ── 4. 前景主句：真透视 + 5 层立体字厚（挤出）+ 逐字高亮 ──
+        // ── 4. 前景主句：稳定清晰的 3D 立体字（4 层暗部挤出）+ 逐字柔亮 ──
         c.save();
         apply3d(c, cx, cy + scrollDy + breathe, yawDeg, pitchDeg + inTilt, shiftX, shiftY);
 
-        float step = 1.15f * density;
+        float step = 0.95f * density;
         for (int k = EXTRUDE_LAYERS; k >= 1; k--) {
-            drawDepth(c, cx + step * k * 0.82f, cy + scrollDy + breathe + step * k * 1.18f,
-                    inAlpha * (0.46f - 0.055f * k), inScale);
+            drawDepth(c, cx + step * k * 0.80f, cy + scrollDy + breathe + step * k * 1.12f,
+                    inAlpha * (0.42f - 0.065f * k), inScale);
         }
         float peakGlow = drawCurrent(c, cx, cy + scrollDy + breathe, t, inAlpha, inScale);
-
-        // 玻璃高光：倾斜时从字面扫过的柔光
-        if (sheenBmp != null) {
-            float amount = Math.min(1f, Math.abs(yawDeg) * 0.05f + Math.abs(pitchDeg) * 0.028f);
-            if (amount > 0.02f) {
-                float sr = Math.max(cur.maxRowW * 0.52f, base * 2.2f);
-                float sx = cx + (yawDeg / 16f) * cur.maxRowW * 0.46f;
-                float sy = cy + scrollDy + breathe - (pitchDeg / 10f) * base * 0.5f - blockH * 0.06f;
-                tmpSrc.set(0, 0, sheenBmp.getWidth(), sheenBmp.getHeight());
-                tmpRect.set(sx - sr, sy - sr, sx + sr, sy + sr);
-                bmpPaint.setAlpha((int) (255 * clamp(amount, 0f, 1f) * inAlpha));
-                c.drawBitmap(sheenBmp, tmpSrc, tmpRect, bmpPaint);
-                bmpPaint.setAlpha(255);
-            }
-        }
         c.restore();
 
         // ── 底部细声波：补足歌词与播控之间的空白，随播放位置轻微起伏 ──
@@ -1028,7 +1014,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         // 播放中 / 入场 / 余光 / 滑动未停 / 视差或拖拽回弹未停 → 继续逐帧；静止后不空转
         boolean settling = scrollPos != idx || curX != tgtX || curY != tgtY
-                || dragYaw != 0f || dragPitch != 0f || kick > 0f;
+                || dragYaw != 0f || dragPitch != 0f;
         if (isShown() && (clock.isPlaying() || lineIn < 1f || peakGlow > 0.02f || settling)) {
             postInvalidateOnAnimation();
         }
@@ -1105,7 +1091,6 @@ public class FoliaStageView extends View implements SensorEventListener {
         float rowH = L.rowH;
         float y0 = cy - (L.rows - 1) * rowH / 2f + size * 0.34f;   // 第一行的基线
 
-        // 入场缩放走画布矩阵：字号不变，字形缓存不失效，换句那 380ms 不会因重排掉帧
         boolean scaled = Math.abs(inScale - 1f) > 0.0005f;
         if (scaled) {
             c.save();
@@ -1118,59 +1103,46 @@ public class FoliaStageView extends View implements SensorEventListener {
         text.setFakeBoldText(true);
         text.setTextSize(size);
 
-        int accentBright = mix(accent, 0xFFFFFFFF, 0.55f);
+        int accentBright = mix(accent, 0xFFFFFFFF, 0.58f);
         String[] glyph = L.glyph;
         boolean[] space = L.space;
         float peak = 0f;
-        float glowDstSize = size * 1.24f;
+        float glowDstSize = size * 1.20f;
         int srcW = charGlowBmp.getWidth(), srcH = charGlowBmp.getHeight();
         tmpSrc.set(0, 0, srcW, srcH);
 
         for (int k = 0; k < n; k++) {
             if (space[k]) continue;
             float cs = L.cs[k], ce = L.ce[k];
-            // 零延迟：字到起唱时刻（cs）的同一帧就整字点亮，不再把亮度摊到整个字时长里慢慢爬
-            // （原来唱到字中间才半亮、唱完才全亮，追着声音看就像慢半拍）
-            float target = t < cs ? 0f : 1f;
+            // 字到起唱时刻（cs）同一帧启动，70ms 内柔亮到位：够快（不会觉得慢半拍），
+            // 又不是生硬的开关闪烁；全程不做上下弹跳/忽大忽小，字体稳住才高级。
+            float p = t < cs ? 0f : clamp((t - cs) / 70f, 0f, 1f);
+            float lit = 1f - (float) Math.pow(1f - p, 3f);   // easeOutCubic
 
-            float age = t - ce;
-            float glow;
-            if (t >= cs && t < ce) {
-                glow = 1f;
-            } else if (age >= 0 && age < 460f) {
-                glow = 1f - age / 460f;
-            } else {
-                glow = 0f;
+            float glow = 0f;
+            if (t >= cs) {
+                float age = t - ce;
+                if (age < 0f) glow = 0.74f;                  // 正在唱：柔和主色光
+                else if (age < 420f) glow = 0.74f * (1f - age / 420f);
             }
-            glow *= glow;
+            glow *= lit;
             if (glow > peak) peak = glow;
 
-            // 正在唱的字轻微上浮+放大（幅度收小，保持高级感不抖）
-            float rise = 0f;
-            boolean singing = t >= cs && t < ce;
-            if (singing) {
-                float p = (t - cs) / Math.max(1f, ce - cs);
-                float bump = (float) Math.sin(Math.PI * p);
-                rise = bump * 3f * density;
-                text.setTextSize(size * (1f + 0.04f * bump));
-            } else {
-                text.setTextSize(size);
-            }
-
             float x = cx + L.chX[k];
-            float y = y0 + L.rowOf[k] * rowH - rise;
+            float y = y0 + L.rowOf[k] * rowH;
 
-            // 字底光晕：预渲染的径向贴图，按 glow 调透明度（替代每字 setShadowLayer）
-            if (glow > 0.02f) {
+            // 字底光晕：预渲染径向贴图，随柔亮进度与余韵衰减
+            if (glow > 0.015f) {
                 float gr = glowDstSize * 0.5f;
                 float gy = y - size * 0.36f;
                 tmpRect.set(x - gr, gy - gr, x + gr, gy + gr);
-                bmpPaint.setAlpha((int) (150 * glow * clamp(alpha, 0f, 1f)));
+                bmpPaint.setAlpha((int) (104 * glow * clamp(alpha, 0f, 1f)));
                 c.drawBitmap(charGlowBmp, tmpSrc, tmpRect, bmpPaint);
             }
 
-            int col = mix(0xFFFFFFFF, accentBright, glow * 0.92f);
-            float a = (0.52f + 0.48f * target) * alpha;
+            // 未唱 52% 白，到点 70ms 内过渡到主色高亮；唱完光晕退去回到纯白
+            int col = mix(0xFFFFFFFF, accentBright, glow * 0.86f);
+            float a = (0.52f + 0.48f * lit) * alpha;
             text.setColor(col);
             text.setAlpha((int) (255 * clamp(a, 0f, 1f)));
             c.drawText(glyph[k], x, y, text);
@@ -1277,7 +1249,7 @@ public class FoliaStageView extends View implements SensorEventListener {
                 } else if (state == STATE_READY && cur != null) {
                     int w = getWidth();
                     int h = getHeight();
-                    float cy = h * 0.470f;
+                    float cy = h * 0.585f;
                     float base = baseSize(w, h);
                     float halfBlock = cur.blockH * 0.5f + base * 0.25f;
                     if (Math.abs(e.getY() - cy) <= halfBlock) {
