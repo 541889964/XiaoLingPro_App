@@ -55,6 +55,32 @@ public class MusicService extends Service {
     private ExoPlayer player;
     /** 备用播放器：旋律接力时新曲从它起播，旧曲在 player 上淡出 */
     private ExoPlayer spare;
+
+    // ── 切歌防抖与接力状态 ──
+    /** 每次换歌自增：慢速解析回来的旧结果凭它作废，连点切歌不会播错曲 */
+    private int gen = 0;
+    /** 曲尾接力：armed=本次曲目已经触发过；inFlight=下一首正在解析中 */
+    private boolean handoffArmed = false;
+    private boolean handoffInFlight = false;
+    private int handoffSerial = 0;
+    /** 当前曲目是否已换线重试过一次 */
+    private boolean retriedCurrent = false;
+    private long retryFrom = 0;
+    /** 连续出错次数：超过队列长度就停，不再无限跳 */
+    private int failStreak = 0;
+    /** 换歌解析途中：按钮先当作「在播」，别让图标闪回播放键 */
+    private boolean pendingPlay = false;
+    /** 直链缓存 rid -> [url, 取得时间]，曲尾接力靠它零等待 */
+    private final java.util.LinkedHashMap<String, String[]> urlCache =
+            new java.util.LinkedHashMap<String, String[]>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, String[]> e) {
+                    return size() > 12;
+                }
+            };
+    private static final long URL_TTL = 8 * 60_000L;
+    /** 每个播放器当前的渐变任务：新的会顶掉旧的，不会残留半截音量 */
+    private final java.util.HashMap<ExoPlayer, Runnable> fadeTasks = new java.util.HashMap<>();
     private final List<String[]> queue = new ArrayList<>();
     private int index = 0;
     private int loopMode = LOOP_SEQUENCE;
@@ -78,17 +104,24 @@ public class MusicService extends Service {
     private String coverRid = "";
 
     private final Runnable ticker = new Runnable() {
+        private int n = 0;
+
         @Override
         public void run() {
-            broadcastState();
-            syncSession();
+            n++;
+            // 接力判定要准，节奏跑快一点；广播还是 500ms 一档，UI 不抖
+            checkHandoff();
             checkSleep();
-            checkRecording();
-            if (System.currentTimeMillis() - lastSave > 5000) {
-                lastSave = System.currentTimeMillis();
-                saveLast();
+            if (n % 3 == 0) {
+                broadcastState();
+                syncSession();
+                checkRecording();
+                if (System.currentTimeMillis() - lastSave > 5000) {
+                    lastSave = System.currentTimeMillis();
+                    saveLast();
+                }
             }
-            handler.postDelayed(this, 500);
+            handler.postDelayed(this, 170);
         }
     };
 
@@ -116,8 +149,8 @@ public class MusicService extends Service {
         };
         player = playerFactory.create();
         spare = playerFactory.create();
-        player.addListener(listener);
-        spare.addListener(listener);
+        player.addListener(makeListener(player));
+        spare.addListener(makeListener(spare));
         createChannel();
         initSession();
         initAudioFocus();
@@ -147,40 +180,37 @@ public class MusicService extends Service {
         ExoPlayer create();
     }
 
-    /** 两个播放器共用一套监听：非当前播放器的事件一律忽略，避免淡出时 UI 抖 */
-    private final Player.Listener listener = new Player.Listener() {
-        @Override
-        public void onIsPlayingChanged(boolean isPlaying) {
-            broadcastState();
-            updateNotification();
-        }
-
-        @Override
-        public void onPlaybackStateChanged(int state) {
-            // 只认当前播放器播完：接力时旧曲淡出结束也会发 ENDED，不能当成切歌信号
-            if (state == Player.STATE_ENDED && player != null
-                    && player.getPlaybackState() == Player.STATE_ENDED) {
-                if (stopAfterTrack) {
-                    // 正好唱完：停在这里，不接下一首
-                    stopAfterTrack = false;
-                    sleepAt = 0;
-                    player.setVolume(1f);
-                    player.pause();
-                    broadcastState();
-                    updateNotification();
-                    return;
-                }
-                handleEnded();
+    /**
+     * 每个播放器各挂一份监听：事件带着「我是谁」。
+     * 以前两台机器共用一个 listener，备用机淡出结束 / 报错也会被当成当前曲目的事件——
+     * 这是「听着听着突然跳歌」「连点切歌乱套」的根源之一。
+     */
+    private Player.Listener makeListener(final ExoPlayer p) {
+        return new Player.Listener() {
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (p != player) return;
+                broadcastState();
+                updateNotification();
             }
-        }
 
-        @Override
-        public void onPlayerError(com.google.android.exoplayer2.PlaybackException error) {
-            String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
-            broadcastError("《" + currentName + "》播放出错：" + msg);
-            if (queue.size() > 1) handler.postDelayed(MusicService.this::next, 800);
-        }
-    };
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (p != player) return;
+                if (state == Player.STATE_READY) {
+                    failStreak = 0;
+                } else if (state == Player.STATE_ENDED) {
+                    onCurrentEnded();
+                }
+            }
+
+            @Override
+            public void onPlayerError(com.google.android.exoplayer2.PlaybackException error) {
+                if (p != player) return;
+                onCurrentError(error);
+            }
+        };
+    }
 
     private boolean smartPause() {
         return getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("smart_pause", true);
@@ -226,16 +256,21 @@ public class MusicService extends Service {
     /** 打断时淡出再停，比啪一下没声了体面得多 */
     private void holdFor(final String reason) {
         if (player == null) return;
-        // 记下当前这首：淡出的这半秒里如果用户已经切歌，就别再替他按暂停了
+        // 记下是哪一个播放器、哪一首：淡出的这半秒里如果用户已经切歌，就别再替他按暂停了
+        final ExoPlayer cur = player;
         final String rid = currentRid;
-        float from = player.getVolume();
-        fadeVolume(player, from, 0f, 420);
+        float from = 1f;
+        try {
+            from = cur.getVolume();
+        } catch (Exception ignored) {
+        }
+        fadeTo(cur, from, 0f, 420, false);
         handler.postDelayed(() -> {
             try {
-                if (player != null && rid != null && rid.equals(currentRid)) {
-                    player.pause();
+                if (cur == player) {
+                    if (rid != null && rid.equals(currentRid)) cur.pause();
+                    cur.setVolume(1f);
                 }
-                if (player != null) player.setVolume(1f);
             } catch (Exception ignored) {
             }
             broadcastState();
@@ -251,7 +286,7 @@ public class MusicService extends Service {
         try {
             player.setVolume(0f);
             player.play();
-            fadeVolume(player, 0f, 1f, 600);
+            fadeTo(player, 0f, 1f, 600, false);
         } catch (Exception ignored) {
         }
         broadcastState();
@@ -298,19 +333,27 @@ public class MusicService extends Service {
         }
     }
 
+    private String metaKey = "";
+
     private void syncSession() {
         if (session == null) return;
         long dur = player == null ? 0 : Math.max(player.getDuration(), 1);
         long pos = player == null ? 0 : player.getCurrentPosition();
         boolean playing = player != null && player.isPlaying();
         try {
-            session.setMetadata(new MediaMetadataCompat.Builder()
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
-                            currentName.isEmpty() ? "小灵 Pro" : currentName)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSinger)
-                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur)
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, coverBmp)
-                    .build());
+            // 元数据里带着封面位图，每 500ms 重发一次既费电又走 Binder：变了才发
+            String key = currentName + "|" + currentSinger + "|" + coverRid
+                    + "|" + (coverBmp != null);
+            if (!key.equals(metaKey)) {
+                metaKey = key;
+                session.setMetadata(new MediaMetadataCompat.Builder()
+                        .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
+                                currentName.isEmpty() ? "小灵 Pro" : currentName)
+                        .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSinger)
+                        .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur)
+                        .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, coverBmp)
+                        .build());
+            }
             session.setPlaybackState(new PlaybackStateCompat.Builder()
                     .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
                             | PlaybackStateCompat.ACTION_PLAY_PAUSE
@@ -374,6 +417,7 @@ public class MusicService extends Service {
             }
             case "PAUSE": {
                 if (gate != null) gate.markUserPause();
+                pendingPlay = false;
                 if (player != null && player.isPlaying()) player.pause();
                 updateNotification();
                 broadcastState();
@@ -383,10 +427,17 @@ public class MusicService extends Service {
                 if (player != null) {
                     if (player.isPlaying()) {
                         if (gate != null) gate.markUserPause();
+                        pendingPlay = false;
                         player.pause();
                     } else {
                         if (gate != null) gate.markUserPlay();
                         requestFocus();
+                        if (player.getPlaybackState() == Player.STATE_ENDED) {
+                            // 停在结尾（比如「播完这首就停」）：从头再来，而不是按钮像没反应
+                            stopAfterTrack = false;
+                            player.seekTo(0);
+                            rearmHandoff();
+                        }
                         player.play();
                     }
                 }
@@ -398,7 +449,11 @@ public class MusicService extends Service {
                 prev();
                 break;
             case "SEEK":
-                if (player != null) player.seekTo(intent.getLongExtra("pos", 0));
+                if (player != null) {
+                    player.seekTo(intent.getLongExtra("pos", 0));
+                    // 拖回中间之后，曲尾接力要重新武装一次
+                    rearmHandoff();
+                }
                 break;
             case "SPEED": {
                 speed = intent.getFloatExtra("speed", 1f);
@@ -467,16 +522,12 @@ public class MusicService extends Service {
             final long pos = sp.getLong("pos", 0);
             final boolean playing = sp.getBoolean("playing", true);
             startForegroundCompat();
-            playIndex(index);
-            if (pos > 1500) {
-                handler.postDelayed(() -> {
-                    if (player != null) player.seekTo(pos);
-                    if (!playing) player.pause();
-                }, 1500);
-            } else if (!playing) {
+            // 起播前就定到上次的位置，不再「从头响 1.5 秒再跳」
+            startTrack(index, pos, WHY_USER);
+            if (!playing) {
                 handler.postDelayed(() -> {
                     if (player != null) player.pause();
-                }, 800);
+                }, 900);
             }
         } catch (Exception ignored) {
         }
@@ -541,13 +592,14 @@ public class MusicService extends Service {
     private long lastStartAt = 0;
     private String lastSettledRid = "";
 
-    private void settleLast() {
+    /** natural=true：曲尾接力触发的换歌——上一首算「听完」，不能记成跳过污染推荐 */
+    private void settleLast(boolean natural) {
         if (lastSettledRid.isEmpty() || lastStartAt <= 0) return;
         try {
             long pos = player == null ? 0 : Math.max(player.getCurrentPosition(), 0L);
             long dur = player == null ? 0 : Math.max(player.getDuration(), 0L);
             long elapsed = System.currentTimeMillis() - lastStartAt;
-            boolean completed = dur > 0 && pos >= dur - 2500;
+            boolean completed = natural || (dur > 0 && pos >= dur - 2500);
             // 40 秒内、或播不到三分之一就换走，算跳过
             boolean skipped = !completed && (elapsed < 40000 || (dur > 0 && pos < dur / 3));
             PlayLog.settle(this, lastSettledRid, skipped, completed);
@@ -557,59 +609,193 @@ public class MusicService extends Service {
         lastSettledRid = "";
     }
 
+    private static final int WHY_USER = 0;   // 用户点的：下一首 / 上一首 / 直接点某首
+    private static final int WHY_AUTO = 1;   // 自然播到尾部，接力接上
+    private static final int WHY_RETRY = 2;  // 播放出错后的同曲换线重试
+
+    /** 兼容旧调用：当作一次普通的新曲目开始 */
     private void playIndex(final int i) {
+        startTrack(i, 0, WHY_USER);
+    }
+
+    /**
+     * 换曲总入口。所有「开始播某一首」都走这里：
+     * 自增 gen 让旧的慢解析结果作废，再决定是本地文件、缓存直链还是现查。
+     */
+    private void startTrack(final int i, final long startPos, final int why) {
         if (i < 0 || i >= queue.size()) return;
-        settleLast();
+        final int myGen = ++gen;
+        handoffSerial++;
+        handoffArmed = false;
+        handoffInFlight = false;
+        pendingPlay = true;
+
+        if (why != WHY_RETRY) {
+            settleLast(why == WHY_AUTO);
+            retriedCurrent = false;
+            retryFrom = 0;
+        }
+
         final String[] song = queue.get(i);
+        index = i;
         currentName = song[1];
         currentRid = song[0];
         currentSinger = song[2];
-        MusicStore.addHistory(this, song[0], song[1], song[2]);
-        PlayLog.log(this, song[0], song[1], song[2]);
-        MusicMemory.note(this, song[0], song[1]);
-        lastSettledRid = song[0];
-        lastStartAt = System.currentTimeMillis();
-        loadCover(song[0]);
-        // 当前这首和下一首的封面/歌词都先拉回来，切歌就不用等
-        MusicMeta.prefetch(song[0], song[1], song[2]);
-        if (queue.size() > 1) {
-            int ni = i + 1;
-            if (ni >= queue.size()) ni = 0;
-            final String[] nextSong = queue.get(ni);
-            handler.postDelayed(() -> MusicMeta.prefetch(nextSong[0], nextSong[1], nextSong[2]), 1200);
+        if (why != WHY_RETRY) {
+            MusicStore.addHistory(this, song[0], song[1], song[2]);
+            PlayLog.log(this, song[0], song[1], song[2]);
+            MusicMemory.note(this, song[0], song[1]);
+            lastSettledRid = song[0];
+            lastStartAt = System.currentTimeMillis();
+            loadCover(song[0]);
+            MusicMeta.prefetch(song[0], song[1], song[2]);
         }
         broadcastState();
 
+        final boolean natural = why == WHY_AUTO;
         if (LocalMusic.isLocal(song[0])) {
             final String localUri = LocalMusic.localUri(song[0]);
+            handler.post(() -> playResolved(localUri, myGen, startPos, natural));
+            return;
+        }
+        String cached = getUrl(song[0]);
+        if (cached != null) {
+            handler.post(() -> playResolved(cached, myGen, startPos, natural));
+            return;
+        }
+        new Thread(() -> {
+            String url = null;
+            try {
+                url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
+            } catch (Exception ignored) {
+            }
+            final String resolved = url;
             handler.post(() -> {
-                if (player == null) return;
-                playMedia(MediaItem.fromUri(localUri));
-                updateNotification();
-                broadcastState();
+                if (myGen != gen) return;   // 又切走了：这个结果直接丢掉，绝不抢播
+                if (resolved == null) {
+                    pendingPlay = false;
+                    if (why != WHY_RETRY) {
+                        // 解析失败不是用户想跳，别记成「跳过」去污染推荐
+                        lastSettledRid = "";
+                        lastStartAt = 0;
+                    }
+                    broadcastError("《" + song[1] + "》音源解析失败，已自动跳下一首");
+                    if (queue.size() > 1) {
+                        handler.postDelayed(() -> {
+                            if (myGen == gen) skipAfterError();
+                        }, 400);
+                    } else {
+                        broadcastState();
+                    }
+                    return;
+                }
+                putUrl(song[0], resolved);
+                playResolved(resolved, myGen, startPos, natural);
             });
+        }).start();
+    }
+
+    /** 解析失败跳到下一首（不算用户跳过） */
+    private void skipAfterError() {
+        if (queue.size() <= 1) return;
+        int n = index + 1;
+        if (n >= queue.size()) n = 0;
+        lastSettledRid = "";
+        lastStartAt = 0;
+        startTrack(n, 0, WHY_USER);
+    }
+
+    /**
+     * 拿到可播地址 / 本地 uri 之后真正起播。
+     * natural=true 是曲尾接力：两首自然交叠；否则是用户切歌（有接力时快速交叠，没有就直切）。
+     */
+    private void playResolved(final String url, final int myGen, final long startPos,
+                              final boolean natural) {
+        if (myGen != gen || player == null) return;
+        final boolean relay = relayOn(this);
+        final int pstate = player.getPlaybackState();
+        final boolean playing = player.isPlaying();
+        // 能交叠：还有一台空闲播放器，且旧曲是完整就绪的
+        final boolean canCross = spare != null && pstate == Player.STATE_READY
+                && (natural || (relay && playing));
+        final MediaItem item = MediaItem.fromUri(url);
+        pendingPlay = false;
+
+        if (!canCross) {
+            // 单机直切（或首曲起播）：清掉残留渐变和备用机，别留半截声音
+            stopFade(player);
+            if (spare != null) {
+                stopFade(spare);
+                try {
+                    spare.stop();
+                    spare.clearMediaItems();
+                    spare.setVolume(1f);
+                } catch (Exception ignored) {
+                }
+            }
+            player.setPlaybackParameters(new PlaybackParameters(speed));
+            player.setVolume(1f);
+            player.setMediaItem(item);
+            player.prepare();
+            if (startPos > 0) player.seekTo(startPos);
+            requestFocus();
+            player.play();
+            handler.postDelayed(this::prefetchNext, 900);
             return;
         }
 
-        new Thread(() -> {
+        // ── 交叠：旧曲在 player 上从头到尾自然放着，新曲到 spare 上起，两边互换身份
+        final ExoPlayer old = player;
+        final ExoPlayer next = spare;
+        stopFade(old);
+        stopFade(next);
+        try {
+            next.stop();
+            next.clearMediaItems();
+        } catch (Exception ignored) {
+        }
+        player = next;
+        spare = old;
+
+        int crossMs = natural ? (relay ? relayMs(this) : 360) : 260;
+        if (natural) {
+            // 真正剩下的时间可能比设定短（解析慢了一点）：按剩余时长收头，别对着空白淡出
             try {
-                final String url = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
-                handler.post(() -> {
-                    if (player == null) return;
-                    playMedia(MediaItem.fromUri(url));
-                    updateNotification();
-                    broadcastState();
-                });
-            } catch (Exception e) {
-                handler.post(() -> {
-                    // 解析失败不是用户想跳，别记成「跳过」去污染推荐算法
-                    lastSettledRid = "";
-                    lastStartAt = 0;
-                    broadcastError("《" + song[1] + "》音源解析失败，已自动跳下一首");
-                    if (queue.size() > 1) next();
-                });
+                long remain = old.getDuration() - old.getCurrentPosition();
+                if (remain > 0) crossMs = (int) Math.max(300, Math.min(crossMs, remain + 120));
+            } catch (Exception ignored) {
             }
-        }).start();
+        }
+
+        float oldVol = 1f;
+        try {
+            oldVol = old.getVolume();
+        } catch (Exception ignored) {
+        }
+
+        next.setPlaybackParameters(new PlaybackParameters(speed));
+        next.setVolume(0f);
+        next.setMediaItem(item);
+        next.prepare();
+        if (startPos > 0) next.seekTo(startPos);
+        requestFocus();
+        next.play();
+
+        fadeTo(next, 0f, 1f, crossMs, true);
+        fadeTo(old, oldVol, 0f, crossMs, true);
+
+        handler.postDelayed(() -> {
+            if (old != player) {
+                stopFade(old);
+                try {
+                    old.stop();
+                    old.clearMediaItems();
+                    old.setVolume(1f);
+                } catch (Exception ignored) {
+                }
+            }
+        }, crossMs + 140);
+        handler.postDelayed(this::prefetchNext, crossMs + 900);
     }
 
     // ==================== 旋律接力 ====================
@@ -631,114 +817,273 @@ public class MusicService extends Service {
                 .putInt("relay_ms", Math.max(2000, Math.min(10000, ms))).apply();
     }
 
-    /**
-     * 旋律接力：换歌不硬切。
-     * 旧曲跳到尾部最后几秒继续放，音量逐渐压低；新曲在备用播放器上从 0 淡入。
-     * 听感上就是上一首的尾句旋律托着下一首进来，而不是「啪」一下切断。
-     */
-    private void playMedia(MediaItem item) {
-        boolean relay = relayOn(this) && spare != null && player.isPlaying()
-                && player.getPlaybackState() == Player.STATE_READY
-                && queue.size() > 1;
-
-        if (!relay) {
-            player.setPlaybackParameters(new PlaybackParameters(speed));
-            player.setMediaItem(item);
-            player.prepare();
-            requestFocus();
-            player.play();
-            restoreVolume();
-            return;
-        }
-
-        final ExoPlayer old = player;
-        final ExoPlayer next = spare;
-        spare = old;
-        player = next;
-
-        // 旧曲留最后一段做垫音：有进度就跳到最后 6 秒，没有就继续放着
-        try {
-            long dur = old.getDuration();
-            if (dur > 80_000) old.seekTo(dur - 6000);
-        } catch (Exception ignored) {
-        }
-        old.setVolume(0.5f);
-        if (!old.isPlaying()) old.play();
-
-        // 新曲淡入
-        player.setVolume(0f);
-        player.setPlaybackParameters(new PlaybackParameters(speed));
-        player.setMediaItem(item);
-        player.prepare();
-        requestFocus();
-        player.play();
-
-        final int ms = Math.max(1500, relayMs(this));
-        fadeVolume(next, 0f, 1f, Math.min(1200, ms));
-        fadeVolume(old, 0.5f, 0f, ms);
-        handler.postDelayed(() -> {
-            if (old != player) {
-                try {
-                    old.stop();
-                    old.clearMediaItems();
-                    old.setVolume(1f);
-                } catch (Exception ignored) {
-                }
-            }
-        }, ms + 120);
-    }
-
-    private void fadeVolume(final ExoPlayer p, float from, float to, int ms) {
-        if (p == null) return;
-        final int steps = 20;
-        final long stepMs = Math.max(16, ms / steps);
-        for (int i = 0; i <= steps; i++) {
-            final float v = from + (to - from) * i / (float) steps;
-            handler.postDelayed(() -> {
-                try {
-                    p.setVolume(Math.max(0f, Math.min(1f, v)));
-                } catch (Exception ignored) {
-                }
-            }, stepMs * i);
-        }
-    }
-
-    private void restoreVolume() {
-        if (player != null) player.setVolume(1f);
-    }
-
-    private void handleEnded() {
-        if (loopMode == LOOP_SINGLE) {
-            playIndex(index);
-        } else {
-            next();
-        }
-    }
-
-    private void next() {
-        if (queue.isEmpty()) return;
+    /** 下一首该接哪一首（单曲循环 = 接自己，随机 = 换一首，顺序 = 下一格） */
+    private int nextIndexForHandoff() {
+        if (queue.isEmpty()) return 0;
+        if (loopMode == LOOP_SINGLE) return index;
         if (loopMode == LOOP_SHUFFLE) {
-            if (queue.size() == 1) {
-                playIndex(index);
-                return;
-            }
+            if (queue.size() <= 1) return index;
             int n;
             do {
                 n = new Random().nextInt(queue.size());
             } while (n == index);
-            index = n;
-        } else {
-            index = index + 1;
-            if (index >= queue.size()) index = 0;
+            return n;
         }
-        playIndex(index);
+        return (index + 1) % queue.size();
+    }
+
+    /**
+     * 曲尾接力：离结尾还有「接力时长」时，提前把下一首铺上去。
+     * 以前是等播完了才去解析地址再硬切——中间空一拍，听感就是「断了一下」。
+     */
+    private void checkHandoff() {
+        if (player == null || queue.isEmpty()) return;
+        if (handoffArmed || handoffInFlight) return;
+        if (stopAfterTrack) return;
+        // 睡眠定时正在最后淡出，就别再起一段新旋律
+        if (sleepAt > 0 && sleepAt - System.currentTimeMillis() <= FADE_MS) return;
+        if (player.getPlaybackState() != Player.STATE_READY) return;
+        long dur = player.getDuration();
+        long pos = player.getCurrentPosition();
+        if (dur <= 0 || pos < 0) return;
+        int lead = relayOn(this) ? relayMs(this) : 420;
+        // 很短的曲子别一上来就进接力：最多提前曲长的三分之一
+        lead = (int) Math.min(lead, Math.max(300, dur / 3));
+        if (dur - pos > lead) return;
+        handoffArmed = true;
+        beginHandoff();
+    }
+
+    private void beginHandoff() {
+        final int ni = nextIndexForHandoff();
+        final String[] song = queue.get(ni);
+        final int myGen = gen;
+        final int hSeq = ++handoffSerial;
+        handoffInFlight = true;
+        if (LocalMusic.isLocal(song[0]) || getUrl(song[0]) != null) {
+            handoffInFlight = false;
+            startTrack(ni, 0, WHY_AUTO);
+            return;
+        }
+        new Thread(() -> {
+            String u = null;
+            try {
+                u = MusicApi.resolve(song[0], UserProfile.quality(MusicService.this));
+            } catch (Exception ignored) {
+            }
+            final String url = u;
+            handler.post(() -> {
+                if (myGen != gen || hSeq != handoffSerial || !handoffInFlight) return;
+                handoffInFlight = false;
+                if (url == null) {
+                    // 解析失败：如果旧曲已经播完（ENDED 先到了），这里必须兜底切歌，不然就卡死了
+                    if (player == null || player.getPlaybackState() == Player.STATE_ENDED) {
+                        handoffArmed = false;
+                        handleEnded();
+                    }
+                    return;
+                }
+                putUrl(song[0], url);
+                startTrack(ni, 0, WHY_AUTO);
+            });
+        }).start();
+    }
+
+    /** 后台把下一首直链先解析好，接力时零等待 */
+    private void prefetchNext() {
+        if (queue.isEmpty()) return;
+        final int ni = nextIndexForHandoff();
+        final String rid = queue.get(ni)[0];
+        if (LocalMusic.isLocal(rid)) return;
+        if (getUrl(rid) != null) return;
+        new Thread(() -> {
+            try {
+                String u = MusicApi.resolve(rid, UserProfile.quality(MusicService.this));
+                if (u != null) putUrl(rid, u);
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private String getUrl(String rid) {
+        if (rid == null) return null;
+        synchronized (urlCache) {
+            String[] v = urlCache.get(rid);
+            if (v == null) return null;
+            if (System.currentTimeMillis() - Long.parseLong(v[1]) > URL_TTL) {
+                urlCache.remove(rid);
+                return null;
+            }
+            return v[0];
+        }
+    }
+
+    private void putUrl(String rid, String url) {
+        if (rid == null || url == null || url.isEmpty()) return;
+        synchronized (urlCache) {
+            urlCache.put(rid, new String[]{url, String.valueOf(System.currentTimeMillis())});
+        }
+    }
+
+    private void dropUrl(String rid) {
+        if (rid == null) return;
+        synchronized (urlCache) {
+            urlCache.remove(rid);
+        }
+    }
+
+    /**
+     * 可取消的音量渐变。同一播放器上再调一次会把上一轮的步骤全部作废；
+     * shaped=true 用耳朵更顺的曲线（淡入正弦、淡出幂次），适合旋律交叠。
+     */
+    private void fadeTo(final ExoPlayer p, final float from, final float to, final int ms,
+                        final boolean shaped) {
+        if (p == null) return;
+        stopFade(p);
+        if (ms <= 0) {
+            try {
+                p.setVolume(clamp01(to));
+            } catch (Exception ignored) {
+            }
+            return;
+        }
+        final int steps = Math.max(4, ms / 28);
+        final long stepMs = Math.max(16, ms / steps);
+        final Runnable[] holder = new Runnable[1];
+        holder[0] = new Runnable() {
+            int i = 0;
+
+            @Override
+            public void run() {
+                if (fadeTasks.get(p) != holder[0]) return;
+                i++;
+                float k = Math.min(1f, i / (float) steps);
+                float s = k;
+                if (shaped) {
+                    s = (to > from) ? (float) Math.sin(k * Math.PI / 2)
+                            : (float) Math.pow(1f - k, 1.7);
+                }
+                try {
+                    p.setVolume(clamp01(from + (to - from) * s));
+                } catch (Exception ignored) {
+                }
+                if (i < steps) handler.postDelayed(this, stepMs);
+                else fadeTasks.remove(p);
+            }
+        };
+        fadeTasks.put(p, holder[0]);
+        handler.postDelayed(holder[0], stepMs);
+    }
+
+    private void stopFade(ExoPlayer p) {
+        if (p == null) return;
+        Runnable r = fadeTasks.remove(p);
+        if (r != null) handler.removeCallbacks(r);
+    }
+
+    private static float clamp01(float v) {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    /** 当前曲目自然播完：有接力在途就等它落地，否则按队列兜底 */
+    private void onCurrentEnded() {
+        if (stopAfterTrack) {
+            stopAfterTrack = false;
+            sleepAt = 0;
+            pendingPlay = false;
+            broadcastState();
+            updateNotification();
+            return;
+        }
+        if (handoffInFlight) return;  // 解析完会直接开下一首
+        handleEnded();
+    }
+
+    private void onCurrentError(com.google.android.exoplayer2.PlaybackException error) {
+        String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
+        if (player == null) return;
+        // 直链会过期：同曲换一条线重来一次，不算跳过、不记失败
+        if (!retriedCurrent) {
+            retriedCurrent = true;
+            retryFrom = Math.max(0, player.getCurrentPosition());
+            dropUrl(currentRid);
+            broadcastError("《" + currentName + "》连接不稳，换一条线路重试…");
+            startTrack(index, retryFrom, WHY_RETRY);
+            return;
+        }
+        failStreak++;
+        pendingPlay = false;
+        broadcastError("《" + currentName + "》播放出错：" + msg);
+        if (queue.size() > 1 && failStreak < queue.size()) {
+            final int g = gen;
+            handler.postDelayed(() -> {
+                // 这 0.7 秒里用户要是自己切了歌，就别替他把新歌跳掉
+                if (g == gen) skipAfterError();
+            }, 700);
+        } else {
+            // 整队都放不出来：停下来，绝不无限循环地跳
+            failStreak = 0;
+            broadcastState();
+            updateNotification();
+        }
+    }
+
+    private void handleEnded() {
+        if (loopMode == LOOP_SINGLE) {
+            startTrack(index, 0, WHY_AUTO);
+        } else {
+            jump(1, false);
+        }
+    }
+
+    private int shuffleFrom = -1;
+
+    /** 跳一首：dir=+1 下一首，-1 上一首；manual=用户主动点的 */
+    private void jump(int dir, boolean manual) {
+        if (queue.isEmpty()) return;
+        if (loopMode == LOOP_SHUFFLE && queue.size() > 1) {
+            if (dir > 0) {
+                int n;
+                do {
+                    n = new Random().nextInt(queue.size());
+                } while (n == index);
+                shuffleFrom = index;
+                startTrack(n, 0, manual ? WHY_USER : WHY_AUTO);
+            } else {
+                int n = (shuffleFrom >= 0 && shuffleFrom != index)
+                        ? shuffleFrom : new Random().nextInt(queue.size());
+                shuffleFrom = index;
+                startTrack(n, 0, manual ? WHY_USER : WHY_AUTO);
+            }
+            return;
+        }
+        int n = index + dir;
+        if (n >= queue.size()) n = 0;
+        if (n < 0) n = queue.size() - 1;
+        startTrack(n, 0, manual ? WHY_USER : WHY_AUTO);
+    }
+
+    private void next() {
+        jump(1, true);
     }
 
     private void prev() {
         if (queue.isEmpty()) return;
-        index = index - 1;
-        if (index < 0) index = queue.size() - 1;
-        playIndex(index);
+        // 已经播过 3 秒：「上一首」先当「重播」用，这是主流播放器的习惯
+        if (player != null && player.getCurrentPosition() > 3000) {
+            player.seekTo(0);
+            rearmHandoff();
+            broadcastState();
+            return;
+        }
+        jump(-1, true);
+    }
+
+    /** 手动拖进度条之后：重新判定一次什么时候接力 */
+    private void rearmHandoff() {
+        handoffArmed = false;
+        handoffInFlight = false;
+        handoffSerial++;
     }
 
     private static final long FADE_MS = 30000;
@@ -748,15 +1093,19 @@ public class MusicService extends Service {
         long left = sleepAt - System.currentTimeMillis();
         if (left <= 0) {
             sleepAt = 0;
-            player.setVolume(1f);
-            player.pause();
+            pendingPlay = false;
+            try {
+                // 先停，再把音量复位——反过来会在静音前「嘭」一下最大声
+                player.pause();
+                player.setVolume(1f);
+            } catch (Exception ignored) {
+            }
             broadcastState();
             updateNotification();
             return;
         }
-        // 最后 30 秒把音量线性收下去，别一刀切断
-        if (left <= FADE_MS) {
-            // 线性听着像"突然没声"，平方曲线才像自然睡过去
+        // 最后 30 秒把音量收下去；线性听着像「突然没声」，平方曲线才像自然睡过去
+        if (left <= FADE_MS && !fadeTasks.containsKey(player)) {
             float k = Math.max(0f, Math.min(1f, left / (float) FADE_MS));
             player.setVolume(k * k);
         }
@@ -768,7 +1117,12 @@ public class MusicService extends Service {
         i.putExtra("name", currentName);
         i.putExtra("rid", currentRid);
         i.putExtra("singer", currentSinger);
-        i.putExtra("playing", player != null && player.isPlaying());
+        boolean playing = player != null && player.isPlaying();
+        boolean want = pendingPlay || playing
+                || (player != null && player.getPlayWhenReady()
+                && player.getPlaybackState() == Player.STATE_BUFFERING);
+        i.putExtra("playing", playing);
+        i.putExtra("want", want);
         i.putExtra("pos", player == null ? 0L : player.getCurrentPosition());
         i.putExtra("dur", player == null ? 0L : Math.max(player.getDuration(), 0L));
         i.putExtra("index", index);
@@ -810,10 +1164,8 @@ public class MusicService extends Service {
     private void loadCover(final String rid) {
         if (rid == null || rid.equals(coverRid)) return;
         coverRid = rid;
-        if (coverBmp != null) {
-            coverBmp.recycle();
-            coverBmp = null;
-        }
+        // 不 recycle：通知栏和媒体会话可能还捏着上一张 Bitmap，回收后再画会直接崩
+        coverBmp = null;
         new Thread(() -> {
             Bitmap b = null;
             java.net.HttpURLConnection c = null;
@@ -951,10 +1303,7 @@ public class MusicService extends Service {
             }
             session = null;
         }
-        if (coverBmp != null) {
-            coverBmp.recycle();
-            coverBmp = null;
-        }
+        coverBmp = null;
         if (player != null) {
             player.release();
             player = null;

@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -59,6 +60,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     private BroadcastReceiver receiver;
     private boolean dragging;
+    /** 拖完进度条后的一小段保护期：服务端还没处理完 SEEK 前，别被旧进度把滑块拽回去 */
+    private long seekGuardAt = 0;
+    private long seekGuardPos = 0;
     private String currentRid = "";
     private String currentName = "";
     private String currentSinger = "";
@@ -120,35 +124,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
         btnDl.setOnClickListener(v -> showDownloadSheet());
         setFolia(prefs().getBoolean("folia_mode", false), false);
 
-        // 封面手势：双击暂停/播放，上滑下一首，下滑关掉播放页，左右滑切歌
-        final android.view.GestureDetector gd = new android.view.GestureDetector(this,
-                new android.view.GestureDetector.SimpleOnGestureListener() {
-                    @Override
-                    public boolean onDoubleTap(android.view.MotionEvent e) {
-                        send("TOGGLE");
-                        return true;
-                    }
-
-                    @Override
-                    public boolean onFling(android.view.MotionEvent a, android.view.MotionEvent b,
-                                           float vx, float vy) {
-                        if (a == null || b == null) return false;
-                        float dx = b.getX() - a.getX();
-                        float dy = b.getY() - a.getY();
-                        if (Math.abs(dy) > Math.abs(dx) * 1.4f && Math.abs(dy) > 180
-                                && Math.abs(vy) > 900) {
-                            if (dy < 0) send("NEXT");
-                            else finish();
-                            return true;
-                        }
-                        return false;
-                    }
-                });
+        // 封面手势统一在 attachCoverGestures() 里挂：以前这里一套、那里一套，彼此打架
         initVinyl();
-        ivBigCover.setOnTouchListener((v, e) -> {
-            gd.onTouchEvent(e);
-            return true;
-        });
         btnPlay.setOnClickListener(v -> send("TOGGLE"));
         findViewById(R.id.btnPrev).setOnClickListener(v -> send("PREV"));
         findViewById(R.id.btnNext).setOnClickListener(v -> send("NEXT"));
@@ -221,6 +198,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 dragging = false;
                 tvPos.setTextColor(0x99FFFFFF);
                 tvPos.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+                seekGuardAt = SystemClock.uptimeMillis() + 900;
+                seekGuardPos = sb.getProgress();
                 Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
                 i.setAction("SEEK");
                 i.putExtra("pos", (long) sb.getProgress());
@@ -319,7 +298,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         shakeListener = null;
     }
 
-    /** 封面上的三件事：双击暂停、左右滑切歌、长按收藏 */
+    /**
+     * 封面上的一套手势（只挂一次，挂在 coverFrame 上，图或唱片都会把触摸冒泡到这里）：
+     * 双击暂停/播放 · 左右滑切歌 · 上滑下一首 · 下滑收起播放页 · 长按开关黑胶
+     */
     private void attachCoverGestures() {
         View cover = findViewById(R.id.coverFrame);
         if (cover == null) return;
@@ -339,23 +321,28 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
                     @Override
                     public void onLongPress(MotionEvent e) {
-                        if (currentRid.isEmpty()) return;
                         Haptics.hold(MusicPlayerActivity.this);
-                        boolean added = MusicStore.toggleFavorite(MusicPlayerActivity.this,
-                                currentRid, currentName, currentSinger);
-                        Icons.set(btnFav, "heart", added ? 0xFFFF5C8A : 0xFF8FB6CB);
-                        Toast.makeText(MusicPlayerActivity.this,
-                                added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                        toggleVinyl();
                     }
 
                     @Override
                     public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
                         if (a == null || b == null) return false;
                         float dx = b.getX() - a.getX();
-                        if (Math.abs(dx) < 70 || Math.abs(vx) < 350) return false;
-                        send(dx < 0 ? "NEXT" : "PREV");
-                        Haptics.step(MusicPlayerActivity.this);
-                        return true;
+                        float dy = b.getY() - a.getY();
+                        if (Math.abs(dx) >= Math.abs(dy)) {
+                            if (Math.abs(dx) > 70 && Math.abs(vx) > 320) {
+                                send(dx < 0 ? "NEXT" : "PREV");
+                                Haptics.step(MusicPlayerActivity.this);
+                                return true;
+                            }
+                        } else if (Math.abs(dy) > 160 && Math.abs(vy) > 700) {
+                            if (dy < 0) send("NEXT");
+                            else finish();
+                            Haptics.step(MusicPlayerActivity.this);
+                            return true;
+                        }
+                        return false;
                     }
                 });
         cover.setOnTouchListener((v, e) -> gd.onTouchEvent(e));
@@ -366,7 +353,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
             if (mem == null) return;
             mem.postDelayed(() -> {
                 if (isFinishing()) return;
-                Toast.makeText(this, "封面：双击暂停 · 左右滑切歌 · 长按收藏",
+                Toast.makeText(this, "封面：双击暂停 · 左右滑切歌 · 长按开关黑胶",
                         Toast.LENGTH_LONG).show();
             }, 900);
         }
@@ -859,6 +846,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
     /** 统一跳转：进度条、歌词、播放内核一起动 */
     private void seekTo(long ms) {
         long target = Math.max(0, ms);
+        seekGuardAt = SystemClock.uptimeMillis() + 900;
+        seekGuardPos = target;
         Intent si = new Intent(this, MusicService.class);
         si.setAction("SEEK");
         si.putExtra("pos", target);
@@ -874,21 +863,22 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Toast.makeText(this, "已跳到 " + fmt(target), Toast.LENGTH_SHORT).show();
     }
 
-    /** 黑胶模式：封面匀速转；长按封面随时开关 */
+    /** 黑胶模式：封面匀速转；长按封面随时开关（在 attachCoverGestures 里接） */
     private void initVinyl() {
         if (getIntent() != null && getIntent().getBooleanExtra("vinyl", false)) {
             startVinyl();
         }
-        ivBigCover.setOnLongClickListener(v -> {
-            if (vinylAnim != null) {
-                stopVinyl();
-                android.widget.Toast.makeText(this, "黑胶模式已关闭", android.widget.Toast.LENGTH_SHORT).show();
-            } else {
-                startVinyl();
-                android.widget.Toast.makeText(this, "黑胶模式已开启", android.widget.Toast.LENGTH_SHORT).show();
-            }
-            return true;
-        });
+    }
+
+    /** 长按封面：开关黑胶唱片 */
+    private void toggleVinyl() {
+        if (vinylAnim != null) {
+            stopVinyl();
+            Toast.makeText(this, "黑胶模式已关闭", Toast.LENGTH_SHORT).show();
+        } else {
+            startVinyl();
+            Toast.makeText(this, "黑胶模式已开启", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 黑胶：整张唱片（外圈+封面）一起转，不再是“图转框不转” */
@@ -1215,9 +1205,16 @@ public class MusicPlayerActivity extends AppCompatActivity {
             @Override
             public void onReceive(Context context, Intent intent) {
                 boolean playing = intent.getBooleanExtra("playing", false);
+                boolean want = intent.getBooleanExtra("want", playing);
                 long pos = intent.getLongExtra("pos", 0);
                 long dur = intent.getLongExtra("dur", 0);
                 currentPos = pos;
+                // 刚松手的那 0.9 秒里，如果广播还是拖动前的旧位置，界面先按住目标位置
+                long uiPos = pos;
+                if (!dragging && SystemClock.uptimeMillis() < seekGuardAt
+                        && Math.abs(pos - seekGuardPos) > 1200) {
+                    uiPos = seekGuardPos;
+                }
                 int loop = intent.getIntExtra("loop", 0);
                 float speed = intent.getFloatExtra("speed", 1f);
                 sleepAt = intent.getLongExtra("sleepAt", sleepAt);
@@ -1253,25 +1250,26 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         bindMeta(rid);
                     }
                 }
-                Icons.set(btnPlay, playing ? "pause" : "play", 0xFF5A2A34);
+                // 图标用 want：切歌解析/缓冲那零点几秒也算「想让它播」，图标不闪回播放键
+                Icons.set(btnPlay, want ? "pause" : "play", 0xFF5A2A34);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
                 setPillIcon(tvLoop, loop == 1 ? "one" : (loop == 2 ? "shuffle" : "loop"), 0xD9FFC49B);
                 speedIndex = speedIndexOf(speed);
                 tvSpeed.setText(formatSpeed(speed));
 
-                lyricView.setPosition(pos, playing);
+                lyricView.setPosition(uiPos, playing);
                 playingNow = playing;
-                if (aura != null) aura.setPlaying(playing);
+                if (aura != null) aura.setPlaying(want);
                 if (foliaOn) {
-                    if (foliaLyric != null) foliaLyric.setPosition(pos, playing);
+                    if (foliaLyric != null) foliaLyric.setPosition(uiPos, playing);
                     if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
                     if (foliaSinger != null) foliaSinger.setText(currentSinger);
-                    if (foliaPlay != null) Icons.set(foliaPlay, playing ? "pause" : "play", 0xFF5A2A34);
-                    if (foliaToggle != null) Icons.set(foliaToggle, playing ? "pause" : "play", 0xE6FFFFFF);
+                    if (foliaPlay != null) Icons.set(foliaPlay, want ? "pause" : "play", 0xFF5A2A34);
+                    if (foliaToggle != null) Icons.set(foliaToggle, want ? "pause" : "play", 0xE6FFFFFF);
                     if (foliaSeek != null) {
                         foliaSeek.setMax((int) Math.max(dur, 1));
-                        foliaSeek.setProgress((int) pos);
-                        foliaPos.setText(fmt(pos));
+                        foliaSeek.setProgress((int) uiPos);
+                        foliaPos.setText(fmt(uiPos));
                         foliaDur.setText(fmt(dur));
                     }
                     if (playing) startSquare();
@@ -1280,8 +1278,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
                 if (!dragging) {
                     seekBar.setMax((int) Math.max(dur, 1));
-                    seekBar.setProgress((int) pos);
-                    tvPos.setText(fmt(pos));
+                    seekBar.setProgress((int) uiPos);
+                    tvPos.setText(fmt(uiPos));
                 }
                 tvDur.setText(fmt(dur));
                 updateSleepText();

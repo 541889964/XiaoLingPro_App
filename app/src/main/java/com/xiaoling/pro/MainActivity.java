@@ -1174,8 +1174,9 @@ public class MainActivity extends AppCompatActivity {
         GlassDialog.make(this)
                 .icon("wave")
                 .title("旋律接力")
-                .message("切歌时上一首不硬断——尾巴留 " + (ms / 1000)
-                        + " 秒继续响，新歌从零淡入压上去，两段旋律短暂交叠。想要干脆的切口就关掉。")
+                .message("自然播完或切歌时上一首不硬断：结尾前 " + (ms / 1000)
+                        + " 秒开始交叠，上一首渐弱、新歌从 0 淡入，两段旋律托在一起。"
+                        + "关掉就跑 0.4 秒的极短过渡（几乎无缝，但没有交叠感）。")
                 .tertiary("调时长", d -> {
                     final int[] v = {3000, 4000, 6000, 8000};
                     GlassDialog.make(this)
