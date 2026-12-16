@@ -557,6 +557,9 @@ public class MusicService extends Service {
                 });
             } catch (Exception e) {
                 handler.post(() -> {
+                    // 解析失败不是用户想跳，别记成「跳过」去污染推荐算法
+                    lastSettledRid = "";
+                    lastStartAt = 0;
                     broadcastError("《" + song[1] + "》音源解析失败，已自动跳下一首");
                     if (queue.size() > 1) next();
                 });
