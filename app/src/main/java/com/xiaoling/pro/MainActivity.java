@@ -55,13 +55,13 @@ public class MainActivity extends AppCompatActivity {
     public static final String SITE_URL = AuthorActivity.SITE_URL;
 
     private static final int TAB_HOME = 0;
-    private static final int TAB_TOOLS = 1;
-    private static final int TAB_APPS = 2;
+    private static final int TAB_APPS = 1;
+    private static final int TAB_TOOLS = 2;
     private static final int TAB_DOU = 3;
     private static final int TAB_ME = 4;
     private static final int TAB_COUNT = 5;
     private static final String[] TAB_ICON = {"home", "grid", "layers", "video", "user"};
-    private static final String[] TAB_TEXT = {"主页", "工具", "软件", "解析", "我的"};
+    private static final String[] TAB_TEXT = {"首页", "软件", "工具", "解析", "我的"};
 
     private int tab = TAB_HOME;
 
@@ -86,6 +86,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout meList, douList;
     private android.view.ViewGroup toolsArea, appsArea;
     private LinearLayout toolsList, appsList;
+    private StorePanel storePanel;
     private boolean toolsBuilt = false;
     private boolean appsBuilt = false;
 
@@ -208,9 +209,9 @@ public class MainActivity extends AppCompatActivity {
         int at = content.indexOfChild(playerBar);
         if (at < 0) at = content.getChildCount();
         toolsArea = makeArea();
-        appsArea = makeArea();
         toolsList = (LinearLayout) ((android.view.ViewGroup) toolsArea).getChildAt(0);
-        appsList = (LinearLayout) ((android.view.ViewGroup) appsArea).getChildAt(0);
+        storePanel = StorePanel.create(this);
+        appsArea = (android.view.ViewGroup) storePanel.view();
         toolsArea.setVisibility(View.GONE);
         appsArea.setVisibility(View.GONE);
         content.addView(toolsArea, at, areaLp());
@@ -235,7 +236,6 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout.LayoutParams areaLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        lp.topMargin = Icons.dp(this, 10);
         return lp;
     }
 
@@ -1638,18 +1638,18 @@ public class MainActivity extends AppCompatActivity {
 
             ImageView ic = new ImageView(this);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    Icons.dp(this, 22), Icons.dp(this, 22));
+                    Icons.dp(this, 21), Icons.dp(this, 21));
             ilp.gravity = Gravity.CENTER_HORIZONTAL;
             ic.setLayoutParams(ilp);
-            Icons.set(ic, TAB_ICON[i], i == 0 ? Icons.CYAN : Icons.DIM);
+            Icons.set(ic, TAB_ICON[i], i == 0 ? 0xFF4CAF50 : 0xFFFFFFFF);
             item.addView(ic);
 
-            TextView tv = Icons.label(this, TAB_TEXT[i], 9f,
-                    i == 0 ? Icons.CYAN : 0x8CA9BDD1);
-            tv.setLetterSpacing(0.12f);
+            TextView tv = Icons.label(this, TAB_TEXT[i], 14f,
+                    i == 0 ? 0xFF4CAF50 : 0xFFFFFFFF);
+            tv.setLetterSpacing(0f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = Icons.dp(this, 5);
+            tlp.topMargin = Icons.dp(this, 2);
             tlp.gravity = Gravity.CENTER_HORIZONTAL;
             tv.setLayoutParams(tlp);
             item.addView(tv);
@@ -1674,10 +1674,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void scrollTabTop(int t) {
-        if (t == TAB_TOOLS || t == TAB_APPS) {
-            android.view.ViewGroup g = t == TAB_TOOLS ? toolsArea : appsArea;
-            if (g instanceof androidx.core.widget.NestedScrollView) {
-                ((androidx.core.widget.NestedScrollView) g).smoothScrollTo(0, 0);
+        if (t == TAB_APPS) {
+            if (storePanel != null) storePanel.scrollTop();
+            return;
+        }
+        if (t == TAB_TOOLS) {
+            if (toolsArea instanceof androidx.core.widget.NestedScrollView) {
+                ((androidx.core.widget.NestedScrollView) toolsArea).smoothScrollTo(0, 0);
             }
             return;
         }
@@ -1715,8 +1718,8 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < TAB_COUNT; i++) {
             if (navIcons[i] == null) continue;
             boolean on = i == t;
-            Icons.set(navIcons[i], TAB_ICON[i], on ? Icons.CYAN : Icons.DIM);
-            navLabels[i].setTextColor(on ? Icons.CYAN : 0x8CA9BDD1);
+            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFF4CAF50 : 0xFFFFFFFF);
+            navLabels[i].setTextColor(on ? 0xFF4CAF50 : 0xFFFFFFFF);
         }
         // 选中的那格整体托起来一点，图标再弹一下，比只换颜色有"按下去"的手感
         for (int i = 0; i < TAB_COUNT; i++) {
@@ -1767,10 +1770,6 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (t == TAB_APPS) {
-            if (!appsBuilt) {
-                buildApps();
-                appsBuilt = true;
-            }
             return;
         }
         if (t == TAB_DOU) {
@@ -1798,7 +1797,6 @@ public class MainActivity extends AppCompatActivity {
     private void buildTools() {
         if (toolsList == null) return;
         toolsList.removeAllViews();
-        toolsList.addView(pageHead("工具", "8 个本地小工具 · 不联网也能用", "grid"));
         ToolsPanel.build(this, toolsList, new ToolsPanel.Host() {
             @Override
             public void openParse() {

@@ -713,8 +713,9 @@
         <com.xiaoling.pro.NavBarView
             android:id="@+id/navBar"
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="10dp"
+            android:layout_height="68dp"
+            android:layout_marginTop="0dp"
+            android:background="#171C26"
             android:gravity="center"
             android:orientation="horizontal">
 

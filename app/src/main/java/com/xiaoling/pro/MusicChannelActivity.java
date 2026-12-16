@@ -42,6 +42,8 @@ public class MusicChannelActivity extends Activity {
     };
 
     private String platform = "音乐";
+    private String source = MusicSource.KUWO;
+    private final java.util.List<TextView> sourceViews = new java.util.ArrayList<>();
     private LinearLayout listBox;
     private ScrollView scroll;
     private TextView hint;
@@ -57,8 +59,11 @@ public class MusicChannelActivity extends Activity {
         platform = getIntent() == null ? "音乐"
                 : getIntent().getStringExtra(EXTRA_PLATFORM);
         if (platform == null || platform.isEmpty()) platform = "音乐";
+        if (platform.startsWith("QQ")) source = MusicSource.QQ;
+        else if (platform.startsWith("网易")) source = MusicSource.NETEASE;
+        else source = MusicSource.KUWO;
         buildUi();
-        load(platform.equals("网易云音乐") ? "网易云热歌" : "热歌榜");
+        load("热歌榜");
     }
 
     private void buildUi() {
@@ -77,7 +82,7 @@ public class MusicChannelActivity extends Activity {
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
 
-        TextView title = Icons.label(this, platform, 14f, 0xFFF7F0EB);
+        TextView title = Icons.label(this, "音乐", 14f, 0xFFF7F0EB);
         Icons.bold(title);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -129,6 +134,42 @@ public class MusicChannelActivity extends Activity {
             }
         });
         root.addView(search);
+
+        // 音源：三个都能点，切了立刻按新源重排
+        LinearLayout srcRow = new LinearLayout(this);
+        srcRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srcLp.topMargin = Icons.dp(this, 10);
+        srcRow.setLayoutParams(srcLp);
+        TextView srcTip = Icons.label(this, "音源", 10.5f, 0x73F7F0EB);
+        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tipLp.rightMargin = Icons.dp(this, 8);
+        srcRow.addView(srcTip, tipLp);
+        sourceViews.clear();
+        for (final String s : MusicSource.ALL) {
+            TextView c = Icons.label(this, s, 11.5f, 0x99F7F0EB);
+            c.setPadding(Icons.dp(this, 13), Icons.dp(this, 6),
+                    Icons.dp(this, 13), Icons.dp(this, 6));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Icons.dp(this, 7);
+            c.setLayoutParams(clp);
+            c.setClickable(true);
+            Icons.press(c);
+            c.setOnClickListener(v -> {
+                if (s.equals(source)) return;
+                source = s;
+                paintSources();
+                Haptics.tap(this);
+                load(query);
+            });
+            sourceViews.add(c);
+            srcRow.addView(c);
+        }
+        root.addView(srcRow);
+        paintSources();
 
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -186,11 +227,28 @@ public class MusicChannelActivity extends Activity {
         setContentView(root);
     }
 
+    private void paintSources() {
+        for (TextView c : sourceViews) {
+            boolean on = c.getText().toString().equals(source);
+            c.setTextColor(on ? 0xFF1A1412 : 0x99F7F0EB);
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(Icons.dp(this, 14));
+            if (on) {
+                g.setColor(0xFFFFC9A5);
+            } else {
+                g.setColor(0x14FFFFFF);
+                g.setStroke(Icons.dp(this, 0.8f), 0x33F7F0EB);
+            }
+            c.setBackground(g);
+            c.getPaint().setFakeBoldText(on);
+        }
+    }
+
     private void load(String kw) {
         query = kw;
         final int my = ++seq;
         if (hint != null) {
-            hint.setText("正在找「" + kw + "」…");
+            hint.setText("正在从「" + source + "」找「" + kw + "」…");
             hint.setVisibility(View.VISIBLE);
         }
         if (listBox != null) listBox.removeAllViews();
@@ -198,7 +256,7 @@ public class MusicChannelActivity extends Activity {
             List<String[]> got = new ArrayList<>();
             String err = "";
             try {
-                got = MusicApi.search(kw);
+                got = MusicSource.search(source, kw);
             } catch (Throwable t) {
                 err = t.getClass().getSimpleName();
             }
