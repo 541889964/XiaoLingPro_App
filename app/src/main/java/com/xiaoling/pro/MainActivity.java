@@ -2254,7 +2254,7 @@ public class MainActivity extends AppCompatActivity {
 
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        androidx.core.view.ViewCompat.setClipToOutline(thumb, true);
+        thumb.setClipToOutline(true);
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable();
         bg.setCornerRadius(Icons.dp(this, 12));

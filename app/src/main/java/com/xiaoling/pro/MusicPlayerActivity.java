@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -255,14 +256,6 @@ public class MusicPlayerActivity extends AppCompatActivity {
         }
         // 播放页永远是「大号手机版式」：平板上一行铺到 700dp 会散架，收到 480dp 居中最好看
         Adaptive.applyWidth(this, content, Adaptive.isLandscape(this) ? 660 : 480);
-
-        View cover = findViewById(R.id.coverFrame);
-        if (cover == null || !Adaptive.isTablet(this)) return;
-        int size = Icons.dp(this, Math.min(360, Adaptive.heightDp(this) / 3));
-        android.view.ViewGroup.LayoutParams lp = cover.getLayoutParams();
-        lp.width = size;
-        lp.height = size;
-        cover.setLayoutParams(lp);
     }
 
     private SharedPreferences prefs() {
@@ -369,7 +362,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
         if (MusicStore.getInt(this, "cover_gesture_tip", 0) == 0) {
             MusicStore.setInt(this, "cover_gesture_tip", 1);
-            tvMemory.postDelayed(() -> {
+            View mem = findViewById(R.id.tvMemory);
+            if (mem == null) return;
+            mem.postDelayed(() -> {
                 if (isFinishing()) return;
                 Toast.makeText(this, "封面：双击暂停 · 左右滑切歌 · 长按收藏",
                         Toast.LENGTH_LONG).show();
