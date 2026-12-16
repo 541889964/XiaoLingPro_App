@@ -247,17 +247,19 @@ public final class ToolsPanel {
                 break;
             case "parse":
             case "short":
-            case "movie":
                 host.openParse();
                 break;
+            case "movie":
+                a.startActivity(new Intent(a, MovieActivity.class));
+                break;
             case "qqbind":
-                openUrl(a, "https://api.oioweb.cn/api/qq/qqInfo");
+                a.startActivity(new Intent(a, QqBindActivity.class));
                 break;
             case "buyer":
-                openUrl(a, "https://www.douyin.com/search/买家秀");
+                a.startActivity(new Intent(a, BuyerActivity.class));
                 break;
             case "beauty":
-                openUrl(a, "https://www.douyin.com/search/美女视频");
+                a.startActivity(new Intent(a, BeautyActivity.class));
                 break;
             default:
                 break;
