@@ -52,15 +52,15 @@
 
             <FrameLayout
                 android:id="@+id/avatarBox"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:clickable="true"
                 android:focusable="true">
 
                 <ImageView
                     android:id="@+id/ivAvatar"
-                    android:layout_width="46dp"
-                    android:layout_height="46dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:scaleType="centerCrop"
                     android:visibility="gone" />
 
@@ -88,8 +88,8 @@
                     android:includeFontPadding="false"
                     android:letterSpacing="0.16"
                     android:text="小灵 PRO"
-                    android:textColor="#EAF2FA"
-                    android:textSize="17sp" />
+                    android:textColor="#FFFDF9F6"
+                    android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/tvStatus"
@@ -120,7 +120,7 @@
         <LinearLayout
             android:id="@+id/searchBox"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="56dp"
             android:layout_marginTop="18dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -197,6 +197,60 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
+
+
+                    <TextView
+                        android:id="@+id/tvGreet"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:includeFontPadding="false"
+                        android:text="晚上好"
+                        android:textColor="#FFFDF9F6"
+                        android:textSize="30sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvGreetSub"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="7dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.04"
+                        android:text="今天想听点什么"
+                        android:textColor="#8FD9BFAE"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/timeBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.1"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:text="此刻"
+                        android:textColor="#FFB387"
+                        android:textSize="10sp" />
+
+                    <!-- 场景电台：一行胶囊，点了整站气质跟着换 -->
+                    <HorizontalScrollView
+                        android:id="@+id/sceneScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:clipToPadding="false"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/sceneRow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
 
                     <!-- 天气 + 穿衣卡 -->
                     <LinearLayout
@@ -303,59 +357,6 @@
                             android:textColor="#7A9BB0C4"
                             android:textSize="10sp" />
                     </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvGreet"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="20dp"
-                        android:includeFontPadding="false"
-                        android:text="晚上好"
-                        android:textColor="#EAF2FA"
-                        android:textSize="24sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvGreetSub"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="7dp"
-                        android:includeFontPadding="false"
-                        android:letterSpacing="0.04"
-                        android:text="今天想听点什么"
-                        android:textColor="#8FD9BFAE"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/timeBadge"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:includeFontPadding="false"
-                        android:letterSpacing="0.1"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
-                        android:paddingTop="4dp"
-                        android:paddingBottom="4dp"
-                        android:text="此刻"
-                        android:textColor="#FFB387"
-                        android:textSize="10sp" />
-
-                    <!-- 场景电台：一行胶囊，点了整站气质跟着换 -->
-                    <HorizontalScrollView
-                        android:id="@+id/sceneScroll"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:clipToPadding="false"
-                        android:scrollbars="none">
-
-                        <LinearLayout
-                            android:id="@+id/sceneRow"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal" />
-                    </HorizontalScrollView>
 
                     <!-- 每日推荐卡 -->
                     <LinearLayout
@@ -544,21 +545,41 @@
                     <!-- 主题歌单 -->
                 </LinearLayout>
 
+                    <ImageView
+                        android:id="@+id/emptyIcon"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="26dp"
+                        android:alpha="0.42" />
+
                     <TextView
                         android:id="@+id/tvEmpty"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
+                        android:layout_marginTop="14dp"
                         android:gravity="center"
+                        android:lineSpacingExtra="4dp"
+                        android:paddingStart="24dp"
+                        android:paddingEnd="24dp"
                         android:text="输入歌名，开始扫描"
-                        android:textColor="#5C86A0B4"
-                        android:textSize="11sp" />
+                        android:textColor="#7A9BB0C4"
+                        android:textSize="12sp" />
 
-                    <ImageView
-                        android:id="@+id/emptyIcon"
-                        android:layout_width="1dp"
-                        android:layout_height="1dp"
-                        android:visibility="invisible" />
+                    <TextView
+                        android:id="@+id/btnEmptyAction"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="16dp"
+                        android:background="@drawable/bg_pill_warm"
+                        android:gravity="center"
+                        android:paddingStart="22dp"
+                        android:paddingEnd="22dp"
+                        android:text="去搜一首"
+                        android:textColor="#FF1B1210"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
                 </LinearLayout>
             </ScrollView>
 
@@ -612,7 +633,7 @@
         <LinearLayout
             android:id="@+id/playerBar"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
+            android:layout_height="66dp"
             android:layout_marginTop="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -622,13 +643,13 @@
 
             <FrameLayout
                 android:id="@+id/coverBox"
-                android:layout_width="42dp"
-                android:layout_height="42dp">
+                android:layout_width="46dp"
+                android:layout_height="46dp">
 
                 <ImageView
                     android:id="@+id/ivCoverIcon"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
                     android:layout_gravity="center"
                     android:padding="11dp"
                     android:scaleType="centerInside" />
@@ -650,7 +671,7 @@
                     android:maxLines="1"
                     android:text="未播放"
                     android:textColor="#EAF2FA"
-                    android:textSize="13sp" />
+                    android:textSize="14sp" />
 
                 <TextView
                     android:id="@+id/tvSongSinger"
@@ -678,11 +699,20 @@
                 android:padding="8dp" />
         </LinearLayout>
 
+        <com.xiaoling.pro.MiniProgress
+            android:id="@+id/barProgress"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:layout_marginStart="14dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="14dp"
+            android:visibility="gone" />
+
         <!-- 底栏 -->
         <LinearLayout
             android:id="@+id/navBar"
             android:layout_width="match_parent"
-            android:layout_height="60dp"
+            android:layout_height="64dp"
             android:layout_marginTop="10dp"
             android:gravity="center"
             android:orientation="horizontal">
@@ -697,8 +727,8 @@
 
                 <ImageView
                     android:id="@+id/iconNavHome"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp" />
+                    android:layout_width="22dp"
+                    android:layout_height="22dp" />
 
                 <TextView
                     android:id="@+id/tvNavHome"
@@ -722,8 +752,8 @@
 
                 <ImageView
                     android:id="@+id/iconNavFav"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp" />
+                    android:layout_width="22dp"
+                    android:layout_height="22dp" />
 
                 <TextView
                     android:id="@+id/tvNavFav"
@@ -747,8 +777,8 @@
 
                 <ImageView
                     android:id="@+id/iconNavDou"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp" />
+                    android:layout_width="22dp"
+                    android:layout_height="22dp" />
 
                 <TextView
                     android:id="@+id/tvNavDou"
@@ -772,8 +802,8 @@
 
                 <ImageView
                     android:id="@+id/iconNavMe"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp" />
+                    android:layout_width="22dp"
+                    android:layout_height="22dp" />
 
                 <TextView
                     android:id="@+id/tvNavMe"

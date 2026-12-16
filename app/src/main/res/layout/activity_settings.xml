@@ -58,6 +58,16 @@
                 android:orientation="vertical">
 
                 <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="26dp"
+            android:letterSpacing="0.14"
+            android:paddingStart="6dp"
+            android:text="悬浮歌词"
+            android:textColor="#B3FFC49B"
+            android:textSize="11sp" />
+
+        <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="桌面悬浮歌词"
@@ -153,6 +163,43 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="摇一摇切歌"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="播放页甩一下手机，直接下一首"
+                    android:textColor="#80FFFFFF"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <Switch
+                android:id="@+id/swShake"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/btnFoliaVideo"
             android:layout_width="match_parent"
@@ -220,6 +267,16 @@
             android:textSize="15sp" />
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:letterSpacing="0.14"
+            android:paddingStart="6dp"
+            android:text="外观"
+            android:textColor="#B3FFC49B"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/btnDim"
             android:layout_width="match_parent"
             android:layout_height="52dp"
@@ -275,6 +332,16 @@
                 android:orientation="vertical">
 
                 <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:letterSpacing="0.14"
+            android:paddingStart="6dp"
+            android:text="灵动岛"
+            android:textColor="#B3FFC49B"
+            android:textSize="11sp" />
+
+        <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="灵动岛"
@@ -333,6 +400,16 @@
         </LinearLayout>
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:letterSpacing="0.14"
+            android:paddingStart="6dp"
+            android:text="播放与通知"
+            android:textColor="#B3FFC49B"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/btnNotify"
             android:layout_width="match_parent"
             android:layout_height="52dp"
@@ -383,6 +460,16 @@
         </LinearLayout>
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:letterSpacing="0.14"
+            android:paddingStart="6dp"
+            android:text="关于"
+            android:textColor="#B3FFC49B"
+            android:textSize="11sp" />
+
+        <TextView
             android:id="@+id/btnAbout"
             android:layout_width="match_parent"
             android:layout_height="52dp"
@@ -392,6 +479,19 @@
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:text="关于作者"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/btnWeekly"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="这一周的听歌周报"
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
 
@@ -454,7 +554,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:gravity="center"
-            android:text="小灵 Pro v12.8\n解码内核 libVLC · 音乐引擎 ExoPlayer"
+            android:text="小灵 Pro v12.9.28\n解码内核 libVLC · 音乐引擎 ExoPlayer"
             android:textColor="#66FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

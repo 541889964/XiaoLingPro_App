@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.GestureDetector;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -234,6 +235,24 @@ public class MusicPlayerActivity extends AppCompatActivity {
     /** 平板：内容收窄，封面按屏高放大，别在一整块屏幕中间飘个小方块 */
     private void fitScreen() {
         View content = findViewById(R.id.playerContent);
+        // 封面和歌词区都按屏幕算：小屏别顶满，平板别缩成邮票
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int cover = Math.min((int) (sw * 0.68f), Icons.dp(this, 320));
+        cover = Math.max(cover, Icons.dp(this, 190));
+        View cf = findViewById(R.id.coverFrame);
+        if (cf != null) {
+            cf.getLayoutParams().width = cover;
+            cf.getLayoutParams().height = cover;
+            cf.requestLayout();
+        }
+        View lv = findViewById(R.id.lyricView);
+        if (lv != null) {
+            int lh = Math.max(Icons.dp(this, 140),
+                    Math.min((int) (sh * 0.24f), Icons.dp(this, 280)));
+            lv.getLayoutParams().height = lh;
+            lv.requestLayout();
+        }
         // 播放页永远是「大号手机版式」：平板上一行铺到 700dp 会散架，收到 480dp 居中最好看
         Adaptive.applyWidth(this, content, Adaptive.isLandscape(this) ? 660 : 480);
 
@@ -252,6 +271,120 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     private int dp(int v) {
         return Icons.dp(this, v);
+    }
+
+    // ── 摇一摇切歌：手上有空的时候比找按钮快 ──
+
+    private android.hardware.SensorManager sm;
+    private android.hardware.SensorEventListener shakeListener;
+    private long lastShakeAt;
+
+    private void startShake() {
+        if (sm != null || shakeListener != null) return;
+        if (!getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("shake_on", true)) return;
+        sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sm == null) return;
+        android.hardware.Sensor acc = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER);
+        if (acc == null) return;
+        shakeListener = new android.hardware.SensorEventListener() {
+            private float lx, ly, lz;
+            private long lt;
+
+            @Override
+            public void onSensorChanged(android.hardware.SensorEvent e) {
+                float x = e.values[0], y = e.values[1], z = e.values[2];
+                long t = System.currentTimeMillis();
+                if (t - lt < 120) {
+                    lt = t;
+                    lx = x; ly = y; lz = z;
+                    return;
+                }
+                float d = Math.abs(x - lx) + Math.abs(y - ly) + Math.abs(z - lz);
+                lx = x; ly = y; lz = z; lt = t;
+                if (d > 38 && t - lastShakeAt > 1200) {
+                    lastShakeAt = t;
+                    send("NEXT");
+                    Haptics.step(MusicPlayerActivity.this);
+                }
+            }
+
+            @Override
+            public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {
+            }
+        };
+        sm.registerListener(shakeListener, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    private void stopShake() {
+        if (sm != null && shakeListener != null) {
+            try {
+                sm.unregisterListener(shakeListener);
+            } catch (Exception ignored) {
+            }
+        }
+        sm = null;
+        shakeListener = null;
+    }
+
+    /** 封面上的三件事：双击暂停、左右滑切歌、长按收藏 */
+    private void attachCoverGestures() {
+        View cover = findViewById(R.id.coverFrame);
+        if (cover == null) return;
+        final GestureDetector gd = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(MotionEvent e) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        send("TOGGLE");
+                        Haptics.tap(MusicPlayerActivity.this);
+                        return true;
+                    }
+
+                    @Override
+                    public void onLongPress(MotionEvent e) {
+                        if (currentRid.isEmpty()) return;
+                        Haptics.hold(MusicPlayerActivity.this);
+                        boolean added = MusicStore.toggleFavorite(MusicPlayerActivity.this,
+                                currentRid, currentName, currentSinger);
+                        Icons.set(btnFav, "heart", added ? 0xFFFF5C8A : 0xFF8FB6CB);
+                        Toast.makeText(MusicPlayerActivity.this,
+                                added ? "已收藏" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
+                        if (a == null || b == null) return false;
+                        float dx = b.getX() - a.getX();
+                        if (Math.abs(dx) < 70 || Math.abs(vx) < 350) return false;
+                        send(dx < 0 ? "NEXT" : "PREV");
+                        Haptics.step(MusicPlayerActivity.this);
+                        return true;
+                    }
+                });
+        cover.setOnTouchListener((v, e) -> gd.onTouchEvent(e));
+
+        if (MusicStore.getInt(this, "cover_gesture_tip", 0) == 0) {
+            MusicStore.setInt(this, "cover_gesture_tip", 1);
+            tvMemory.postDelayed(() -> {
+                if (isFinishing()) return;
+                Toast.makeText(this, "封面：双击暂停 · 左右滑切歌 · 长按收藏",
+                        Toast.LENGTH_LONG).show();
+            }, 900);
+        }
+    }
+
+    private void setPillIcon(TextView t, String name, int color) {
+        if (t == null) return;
+        com.xiaoling.pro.IconDrawable d = new com.xiaoling.pro.IconDrawable(name, color)
+                .stroke(1.6f);
+        int s = Icons.dp(this, 13);
+        d.setBounds(0, 0, s, s);
+        t.setCompoundDrawables(d, null, null, null);
+        t.setCompoundDrawablePadding(Icons.dp(this, 6));
     }
 
     private ImageView iconButton(String name, int color) {
@@ -878,6 +1011,30 @@ public class MusicPlayerActivity extends AppCompatActivity {
             Icons.press(findViewById(id));
         }
 
+        attachCoverGestures();
+
+        // 长按歌名复制「歌名 - 歌手」，发群里点歌很顺手
+        View titleRow = findViewById(R.id.tvTitle);
+        if (titleRow != null) {
+            titleRow.setOnLongClickListener(v -> {
+                if (currentName.isEmpty()) return true;
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("song",
+                            currentName + " - " + currentSinger));
+                    Haptics.done(MusicPlayerActivity.this);
+                    Toast.makeText(this, "已复制歌名", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            });
+        }
+
+        // 三颗文字胶囊配上图标，纯文字排一行太像设置项
+        setPillIcon(tvLoop, "loop", 0xD9FFC49B);
+        setPillIcon(tvSpeed, "speed", 0xD9FFC49B);
+        setPillIcon(tvSleep, "timer", 0xD9FFC49B);
+
         // 读屏要点得出来「这是什么按钮」，不然只能念「图片」
         String[][] desc = {
                 {"btnBack", "返回"}, {"btnFav", "收藏"}, {"btnPrev", "上一首"},
@@ -1052,6 +1209,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        float tk = Adaptive.typeScaleFor(this);
+        if (tk > 1.001f) {
+            View root = findViewById(android.R.id.content);
+            if (root != null) root.post(() -> Adaptive.typeScale(root, tk));
+        }
+        startShake();
         boundRid = "";
         receiver = new BroadcastReceiver() {
             @Override
@@ -1097,6 +1260,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 }
                 Icons.set(btnPlay, playing ? "pause" : "play", 0xFF5A2A34);
                 tvLoop.setText(loop == 1 ? "单曲循环" : (loop == 2 ? "随机播放" : "顺序播放"));
+                setPillIcon(tvLoop, loop == 1 ? "one" : (loop == 2 ? "shuffle" : "loop"), 0xD9FFC49B);
                 speedIndex = speedIndexOf(speed);
                 tvSpeed.setText(formatSpeed(speed));
 
@@ -1144,6 +1308,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        stopShake();
         stopBgVideo();
         if (backdrop != null) backdrop.pause();
         if (receiver != null) {

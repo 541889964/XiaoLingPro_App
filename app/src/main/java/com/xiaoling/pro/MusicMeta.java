@@ -154,6 +154,13 @@ public class MusicMeta {
                     info.lyric = MusicApi.lyrics(rid, name, artist);
                     if (info.lyric != null && !info.lyric.isEmpty()) {
                         info.source = MusicApi.lastSource;
+                        // 接口给的原文常带署名行；落盘前先洗一遍，
+                        // 不然内存缓存和 .lrc 都是脏的，歌词区会滚一串制作名单
+                        java.util.List<String[]> clean = new java.util.ArrayList<>();
+                        for (String[] l : info.lyric) {
+                            if (l != null && l.length >= 2 && !isMetaLine(l[1])) clean.add(l);
+                        }
+                        if (clean.size() >= 2) info.lyric = clean;
                     }
                 } catch (Exception ignored) {
                 }

@@ -119,7 +119,7 @@
                 android:maxLines="1"
                 android:text="未在播放"
                 android:textColor="#FFFDF9F6"
-                android:textSize="24sp"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -198,8 +198,8 @@
 
                 <ImageView
                     android:id="@+id/btnPlay"
-                    android:layout_width="82dp"
-                    android:layout_height="82dp"
+                    android:layout_width="86dp"
+                    android:layout_height="86dp"
                     android:layout_marginStart="26dp"
                     android:layout_marginEnd="26dp"
                     android:background="@drawable/bg_avatar_btn"
@@ -256,9 +256,10 @@
 
                 <ImageView
                     android:id="@+id/btnShare"
-                    android:layout_width="44dp"
+                    android:layout_width="0dp"
                     android:layout_height="42dp"
                     android:layout_marginStart="8dp"
+                    android:layout_weight="1"
                     android:padding="13dp"
                     android:scaleType="fitCenter" />
             </LinearLayout>

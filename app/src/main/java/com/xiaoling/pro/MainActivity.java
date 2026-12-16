@@ -124,6 +124,8 @@ public class MainActivity extends AppCompatActivity {
         douBuilt = false;
         setTab(TAB_HOME);
         bindAvatar();
+        TextView st = findViewById(R.id.tvStatus);
+        if (st != null) st.setText("v" + BuildConfig.VERSION_NAME + " · 音乐 · 视频 · 下载");
         render();
         handleIntent(getIntent());
         UpdateChecker.autoCheck(this);
@@ -299,8 +301,9 @@ public class MainActivity extends AppCompatActivity {
                 hero.removeView(heroRow);
                 heroLeft.removeAllViews();
                 heroRight.removeAllViews();
-                // 天气卡原本是 hero 的第一个子节点，回到第一格，不然会掉到问候语下面
-                hero.addView(weather, 0, colLp(match, 0));
+                // 天气卡放在每日推荐之前（问候语始终在最上面）
+                int at = Math.max(0, hero.indexOfChild(daily));
+                hero.addView(weather, at, colLp(match, 0));
                 hero.addView(daily, colLp(match, 20));
                 hero.addView(algo, colLp(match, 14));
                 if (memory != null) hero.addView(memory, colLp(match, 14));
@@ -382,6 +385,7 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(this, MusicPlayerActivity.class));
         });
         btnAlgoPlay.setOnClickListener(v -> algoCard.performClick());
+        btnAlgoPlay.setOnLongClickListener(v -> algoCard.performLongClick());
         // 长按算法卡 = 换一批。缓存只清结果，曝光与跳过记录留着，负反馈不会被洗掉
         algoCard.setOnLongClickListener(v -> {
             Haptics.hold(this);
@@ -393,6 +397,14 @@ public class MainActivity extends AppCompatActivity {
         });
 
         Touches.polishTree(findViewById(android.R.id.content));
+        View wcard = findViewById(R.id.weatherCard);
+        if (wcard != null) {
+            wcard.setOnClickListener(v -> {
+                Haptics.tap(this);
+                refreshWeather();
+                toast("正在更新天气");
+            });
+        }
         refreshWeather();
         refreshDailyCard();
         refreshAlgoCard();
@@ -410,12 +422,12 @@ public class MainActivity extends AppCompatActivity {
         for (SceneRadio.Scene sc : SceneRadio.ALL) {
             TextView pill = new TextView(this);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, Icons.dp(this, 34));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Icons.dp(this, 36));
             lp.rightMargin = Icons.dp(this, 8);
             pill.setLayoutParams(lp);
             pill.setGravity(android.view.Gravity.CENTER);
-            pill.setPadding(Icons.dp(this, 15), 0, Icons.dp(this, 15), 0);
-            pill.setTextSize(12);
+            pill.setPadding(Icons.dp(this, 16), 0, Icons.dp(this, 16), 0);
+            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
             pill.setIncludeFontPadding(false);
             boolean on = sc.key.equals(cur);
             pill.setText(sc.name);
@@ -640,12 +652,17 @@ public class MainActivity extends AppCompatActivity {
                     LinearLayout col = new LinearLayout(this);
                     col.setOrientation(LinearLayout.VERTICAL);
                     col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-                    // 每格固定宽度、整体居中。用 weight 平分的话，平板上一格能撑到 240dp，
-                    // 图标和温度散在中间，看着像没做完
+                    // 每格均分 + 淡底，三格拼成一条预报带；固定宽度会在平板右侧留一截空白
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            Icons.dp(this, 78), LinearLayout.LayoutParams.WRAP_CONTENT);
-                    if (i > 0) lp.leftMargin = Icons.dp(this, 10);
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    if (i > 0) lp.leftMargin = Icons.dp(this, 6);
                     col.setLayoutParams(lp);
+                    android.graphics.drawable.GradientDrawable cg =
+                            new android.graphics.drawable.GradientDrawable();
+                    cg.setCornerRadius(Icons.dp(this, 12));
+                    cg.setColor(0x0FFFFFFF);
+                    col.setBackground(cg);
+                    col.setPadding(0, Icons.dp(this, 8), 0, Icons.dp(this, 8));
 
                     TextView lab = new TextView(this);
                     lab.setText(d.label);
@@ -666,8 +683,9 @@ public class MainActivity extends AppCompatActivity {
 
                     TextView tmp = new TextView(this);
                     tmp.setText(Math.round(d.max) + "° / " + Math.round(d.min) + "°");
-                    tmp.setTextSize(11);
-                    tmp.setTextColor(0xD9FFFFFF);
+                    tmp.setTextSize(12);
+                    tmp.setTextColor(0xF2FFFFFF);
+                    tmp.setTypeface(null, android.graphics.Typeface.BOLD);
                     tmp.setIncludeFontPadding(false);
                     tmp.setGravity(android.view.Gravity.CENTER);
                     tmp.setLayoutParams(new LinearLayout.LayoutParams(
@@ -741,7 +759,7 @@ public class MainActivity extends AppCompatActivity {
         ExclusiveAlgo.Result c = ExclusiveAlgo.cached(this);
         if (c != null) {
             lastAlgoSongs = c.songs;
-            why.setText(c.reason);
+            why.setText(c.reason + "  ·  长按换一批");
             bindDailyCovers(covers, c.songs);
             return;
         }
@@ -749,7 +767,8 @@ public class MainActivity extends AppCompatActivity {
         ExclusiveAlgo.ensure(this, lastWeather, r -> {
             if (isFinishing()) return;
             lastAlgoSongs = r.songs;
-            why.setText(r.songs.isEmpty() ? "还没攒够口味数据，多听几首再来看" : r.reason);
+            why.setText(r.songs.isEmpty() ? "还没攒够口味数据，多听几首再来看"
+                    : r.reason + "  ·  长按换一批");
             bindDailyCovers(covers, r.songs);
         });
     }
@@ -840,6 +859,16 @@ public class MainActivity extends AppCompatActivity {
             String who = new LocalAccount(this).name();
             greet.setText(TimeSense.greet(who.isEmpty() ? null : who));
             greet.setTextColor(0xFFF4F9FF);
+            greet.setTypeface(android.graphics.Typeface.create("sans-serif-light",
+                    android.graphics.Typeface.NORMAL));
+            greet.setLetterSpacing(0.02f);
+            // 每次回到首页轻轻浮上来，别硬邦邦地出现
+            greet.setAlpha(0f);
+            greet.setTranslationY(Icons.dp(this, 10));
+            greet.animate().alpha(1f).translationY(0f)
+                    .setDuration(420)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
         }
         if (greetSub != null) {
             String echo = Echo.hint(this);
@@ -859,6 +888,7 @@ public class MainActivity extends AppCompatActivity {
             g.setColor((c & 0x00FFFFFF) | 0x2E000000);
             g.setStroke(1, (c & 0x00FFFFFF) | 0x66000000);
             badge.setBackground(g);
+            Icons.press(badge);
             if (badge instanceof TextView) {
                 ((TextView) badge).setText(scene == null ? TimeSense.name() : scene.name);
                 ((TextView) badge).setTextColor(c);
@@ -1226,19 +1256,26 @@ public class MainActivity extends AppCompatActivity {
     private void bindDailyCovers(LinearLayout row, List<String[]> songs) {
         row.removeAllViews();
         if (songs == null || songs.isEmpty()) return;
-        // 封面固定方形。之前用 weight 平分，平板上每张会被拉成 200×84 的宽条，图全变形
-        int side = Icons.dp(this, 84);
+        // 封面固定尺寸。之前用 weight 平分，平板上每张会被拉成 200×84 的宽条，图全变形
+        int side = Icons.dp(this, 82);
+        int heroW = Math.round(side * 1.58f);   // 第一张做主角，横向宽一点
         int gap = Icons.dp(this, 8);
         int avail = row.getWidth() > 0
                 ? row.getWidth()
                 : Icons.dp(this, Math.min(Adaptive.contentMaxDp(this) - 56, 700));
-        int fit = Math.max(2, (avail + gap) / (side + gap));
+        int rest = Math.max(0, avail - heroW - gap);
+        int fit = Math.max(1, 1 + (rest + gap) / (side + gap));
         int n = Math.min(fit, songs.size());
         for (int i = 0; i < n; i++) {
             final String rid = songs.get(i)[0];
             ImageView iv = new ImageView(this);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    i == 0 ? heroW : side, side);
             lp.setMarginEnd(gap);
+            iv.setOnClickListener(v -> {
+                DailyRecommend.play(MainActivity.this, songs);
+                startActivity(new Intent(MainActivity.this, MusicPlayerActivity.class));
+            });
             iv.setLayoutParams(lp);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             Glass.apply(iv, 16);
@@ -1310,6 +1347,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 搜索 ====================
     private void initSearch() {
+        // 聚焦时描一圈暖边，让人知道现在能打字
+        etSearch.setOnFocusChangeListener((v, has) -> {
+            if (searchBox == null) return;
+            searchBox.animate().scaleX(has ? 1.01f : 1f).scaleY(has ? 1.01f : 1f)
+                    .setDuration(180).start();
+            searchBox.setSelected(has);
+            searchBox.invalidate();
+        });
         etSearch.setOnEditorActionListener((v, action, event) -> {
             if (action == EditorInfo.IME_ACTION_SEARCH) {
                 doSearch(etSearch.getText().toString());
@@ -1449,6 +1494,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 导航 ====================
+    private void applyNavPill(View sel) {
+        int[] ids = {R.id.navHome, R.id.navFav, R.id.navDou, R.id.navMe};
+        for (int id : ids) {
+            View v = findViewById(id);
+            if (v == null) continue;
+            if (v == sel) {
+                android.graphics.drawable.GradientDrawable g =
+                        new android.graphics.drawable.GradientDrawable();
+                g.setCornerRadius(Icons.dp(this, 18));
+                g.setColor(0x18FFC49B);
+                g.setStroke(Icons.dp(this, 0.8f), 0x26FFC49B);
+                v.setBackground(g);
+                v.setAlpha(1f);
+            } else {
+                v.setBackground(null);
+                v.setAlpha(0.82f);
+            }
+        }
+    }
+
     private void initNav() {
         findViewById(R.id.navHome).setContentDescription("主页");
         findViewById(R.id.navFav).setContentDescription("收藏");
@@ -1458,6 +1523,14 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.navFav).setOnClickListener(v -> setTab(TAB_FAV));
         findViewById(R.id.navDou).setOnClickListener(v -> setTab(TAB_DOU));
         findViewById(R.id.navMe).setOnClickListener(v -> setTab(TAB_ME));
+    }
+
+    /** 平板上把字号整体放大一点，手机上原样不动 */
+    private void adaptTypes() {
+        float k = Adaptive.typeScaleFor(this);
+        if (k <= 1.001f) return;
+        View root = findViewById(android.R.id.content);
+        if (root != null) root.post(() -> Adaptive.typeScale(root, k));
     }
 
     private void setTab(int t) {
@@ -1473,10 +1546,15 @@ public class MainActivity extends AppCompatActivity {
 
         View iconSel = t == TAB_HOME ? iconNavHome : t == TAB_FAV ? iconNavFav
                 : t == TAB_DOU ? iconNavDou : iconNavMe;
-        iconSel.setScaleX(0.78f);
-        iconSel.setScaleY(0.78f);
-        iconSel.animate().scaleX(1f).scaleY(1f).setDuration(280)
-                .setInterpolator(new OvershootInterpolator(1.8f)).start();
+        iconSel.setScaleX(0.72f);
+        iconSel.setScaleY(0.72f);
+        iconSel.animate().scaleX(1f).scaleY(1f).setDuration(320)
+                .setInterpolator(new OvershootInterpolator(2.2f)).start();
+        // 选中的那一格垫一层暖色胶囊，四格并排时一眼能看出在哪
+        View selTab = t == TAB_HOME ? findViewById(R.id.navHome)
+                : t == TAB_FAV ? findViewById(R.id.navFav)
+                : t == TAB_DOU ? findViewById(R.id.navDou) : findViewById(R.id.navMe);
+        applyNavPill(selTab);
 
         final View in;
         if (t == TAB_DOU) in = douArea;
@@ -1540,6 +1618,23 @@ public class MainActivity extends AppCompatActivity {
     private boolean loadingMore = false;
     private String curKey = "";
 
+    /** 空态下面那颗按钮：没有合适的动作就整颗收起来，别留个摆设 */
+    private void setEmptyAction(View btn, String text, Runnable action) {
+        if (btn == null) return;
+        if (text == null || action == null) {
+            btn.setVisibility(View.GONE);
+            btn.setOnClickListener(null);
+            return;
+        }
+        btn.setVisibility(View.VISIBLE);
+        ((TextView) btn).setText(text);
+        btn.setOnClickListener(v -> {
+            Haptics.tap(MainActivity.this);
+            action.run();
+        });
+        Icons.press(btn);
+    }
+
     private void animateList() {
         rv.setAlpha(0f);
         rv.setTranslationY(Icons.dp(this, 12));
@@ -1565,14 +1660,26 @@ public class MainActivity extends AppCompatActivity {
             hero.setVisibility(showHero ? View.VISIBLE : View.GONE);
         }
         if (tvEmpty != null) tvEmpty.setVisibility(showHero ? View.GONE : View.VISIBLE);
+        View emptyAction = findViewById(R.id.btnEmptyAction);
         if (empty) {
             if (tab == TAB_FAV) {
-                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x66FFC1A3);
-                tvEmpty.setText("还没有收藏 · 在歌曲上长按就能收藏");
+                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x99FFC1A3);
+                tvEmpty.setText("还没有收藏\n在歌曲上长按，就能放进这里");
+                setEmptyAction(emptyAction, "去搜一首", () -> setTab(TAB_HOME));
             } else if (!curKey.isEmpty()) {
-                Icons.set(findViewById(R.id.emptyIcon), "search", 0x66FFC1A3);
-                tvEmpty.setText("没有找到「" + curKey + "」，换个关键词试试");
+                Icons.set(findViewById(R.id.emptyIcon), "search", 0x99FFC1A3);
+                tvEmpty.setText("没有找到「" + curKey + "」\n换个关键词，或者只打歌手名");
+                setEmptyAction(emptyAction, "清空重搜", () -> {
+                    etSearch.setText("");
+                    curKey = "";
+                    data.clear();
+                    render();
+                });
+            } else {
+                setEmptyAction(emptyAction, null, null);
             }
+        } else {
+            setEmptyAction(emptyAction, null, null);
         }
     }
 
@@ -1644,6 +1751,14 @@ public class MainActivity extends AppCompatActivity {
                     playerBar.setVisibility(View.VISIBLE);
                     tvSongName.setText(name);
                     tvSongSinger.setText(singer == null ? "—" : singer);
+                }
+
+                long pos = intent.getLongExtra("pos", 0);
+                long dur = intent.getLongExtra("dur", 0);
+                com.xiaoling.pro.MiniProgress bp = findViewById(R.id.barProgress);
+                if (bp != null) {
+                    bp.setVisibility(playerBar.getVisibility());
+                    bp.setFraction(dur <= 0 ? 0 : pos / (float) dur);
                 }
 
                 String rid = intent.getStringExtra("rid");
@@ -1804,7 +1919,7 @@ public class MainActivity extends AppCompatActivity {
         Glass.apply(card, 20);
 
         etLink = new EditText(this);
-        etLink.setHint("粘贴抖音分享链接 / 口令；多条逐行粘贴可批量解析");
+        etLink.setHint("粘贴抖音链接 / 口令，多条可批量");
         etLink.setTextSize(13);
         etLink.setMinLines(2);
         etLink.setMaxLines(4);
@@ -1856,7 +1971,7 @@ public class MainActivity extends AppCompatActivity {
         coverBg.setColor(0x1AFFFFFF);
         tvParseCover.setBackground(coverBg);
         card.addView(tvParseCover, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 96)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 148)));
 
         LinearLayout actRow = new LinearLayout(this);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1872,10 +1987,15 @@ public class MainActivity extends AppCompatActivity {
         btnParseCover = iconAction("camera", "封面", v -> saveCover());
         btnParseAudio = iconAction("music", "音频", v -> saveAudio());
         btnParseFav = iconAction("heart", "收藏", v -> favToggle());
+        boolean first = true;
         for (ImageView iv : new ImageView[]{btnParsePlay, btnParseDl, btnParseWall,
                 btnParseQuality, btnParseCover, btnParseAudio, btnParseFav}) {
-            actRow.addView(iv, new LinearLayout.LayoutParams(
-                    Icons.dp(this, 44), Icons.dp(this, 44)));
+            // 七个键均分一行：小屏上至少还点得准，不会挤成一条
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    0, Icons.dp(this, 46), 1f);
+            if (!first) alp.leftMargin = Icons.dp(this, 4);
+            first = false;
+            actRow.addView(iv, alp);
         }
         card.addView(actRow);
 
@@ -1989,13 +2109,17 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------------- 最近解析记录 ----------------
 
-    private void saveParseHistory(String title, String link) {
+    private void saveParseHistory(String title, String link, String cover,
+                                  String author, long durMs) {
         if (link == null || link.isEmpty()) return;
         try {
             org.json.JSONArray arr = readParseHistory();
             org.json.JSONObject entry = new org.json.JSONObject();
             entry.put("title", title == null || title.isEmpty() ? "未命名作品" : title);
             entry.put("link", link);
+            if (cover != null && !cover.isEmpty()) entry.put("cover", cover);
+            if (author != null && !author.isEmpty()) entry.put("author", author);
+            if (durMs > 0) entry.put("dur", durMs);
             // 去重：同链接置顶
             org.json.JSONArray kept = new org.json.JSONArray();
             kept.put(entry);
@@ -2067,7 +2191,8 @@ public class MainActivity extends AppCompatActivity {
             for (org.json.JSONObject o : filtered) {
                 final String t = o.optString("title", "未命名作品");
                 final String l = o.optString("link", "");
-                View row = miniRow(t, l, "list", v -> {
+                View row = parseHistRow(o);
+                row.setOnClickListener(v -> {
                     etLink.setText(l);
                     doParse();
                 });
@@ -2112,6 +2237,85 @@ public class MainActivity extends AppCompatActivity {
     private void saveFav(org.json.JSONArray fav) {
         getSharedPreferences("parse_fav", MODE_PRIVATE).edit()
                 .putString("items", fav.toString()).apply();
+    }
+
+    /** 解析历史行：有封面就出封面，比一行裸链接好认 */
+    private View parseHistRow(final org.json.JSONObject o) {
+        final String link = o.optString("link", "");
+        String cover = o.optString("cover", "");
+        String title = o.optString("title", "未命名作品");
+        String author = o.optString("author", "");
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(Icons.dp(this, 10), Icons.dp(this, 9),
+                Icons.dp(this, 12), Icons.dp(this, 9));
+
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        androidx.core.view.ViewCompat.setClipToOutline(thumb, true);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(Icons.dp(this, 12));
+        bg.setColor(0x22FFFFFF);
+        thumb.setBackground(bg);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 46), Icons.dp(this, 46));
+        row.addView(thumb, tlp);
+        if (!cover.isEmpty()) {
+            com.bumptech.glide.Glide.with(this).load(cover)
+                    .transform(new com.bumptech.glide.load.resource.bitmap.RoundedCorners(
+                            Icons.dp(this, 12)))
+                    .into(thumb);
+        } else {
+            Icons.set(thumb, "video", 0x66FFB387);
+            thumb.setPadding(Icons.dp(this, 13), Icons.dp(this, 13),
+                    Icons.dp(this, 13), Icons.dp(this, 13));
+        }
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Icons.dp(this, 12);
+        row.addView(col, clp);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(13.5f);
+        t.setTextColor(0xFFEDF4FA);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(t);
+
+        long durMs = o.optLong("dur", 0);
+        String durTxt = "";
+        if (durMs > 0) {
+            long sec = durMs / 1000;
+            durTxt = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60);
+        }
+        TextView sub = new TextView(this);
+        String meta = author.isEmpty() ? "" : author;
+        if (!durTxt.isEmpty()) meta = meta.isEmpty() ? durTxt : meta + " · " + durTxt;
+        sub.setText(meta.isEmpty() ? "点一下重新解析" : meta + " · 点一下重新解析");
+        sub.setTextSize(10.5f);
+        sub.setTextColor(0x8C9BB0C4);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0, Icons.dp(this, 3), 0, 0);
+        col.addView(sub);
+
+        ImageView go = new ImageView(this);
+        Icons.set(go, "play", 0x8CFFB387);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 18), Icons.dp(this, 18));
+        glp.leftMargin = Icons.dp(this, 8);
+        row.addView(go, glp);
+
+        row.setTag("hist_" + link);
+        Icons.press(row);
+        return row;
     }
 
     private void favToggle() {
@@ -2167,7 +2371,8 @@ public class MainActivity extends AppCompatActivity {
             if (o == null) continue;
             final String t = o.optString("title", "未命名作品");
             final String l = o.optString("link", "");
-            View row = miniRow(t, "已收藏 · 点此再解析", "heart", v -> {
+            View row = parseHistRow(o);
+            row.setOnClickListener(v -> {
                 etLink.setText(l);
                 doParse();
             });
@@ -2308,6 +2513,16 @@ public class MainActivity extends AppCompatActivity {
         dlCard.addView(miniRow("下载任务", running > 0 ? running + " 个进行中" : "查看全部记录",
                 "download", v -> showDownloads()));
         meList.addView(dlCard, blockLp(8));
+
+        meList.addView(sectionTitle("这一周", "spark"));
+        LinearLayout wr = new LinearLayout(this);
+        wr.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(wr, 20);
+        wr.setPadding(Icons.dp(this, 6), Icons.dp(this, 4),
+                Icons.dp(this, 6), Icons.dp(this, 4));
+        wr.addView(miniRow("听歌周报", WeeklyReport.summary(this), "spark",
+                v -> WeeklyReport.show(this)));
+        meList.addView(wr, blockLp(8));
 
         meList.addView(sectionTitle("最近播放", "clock"));
         LinearLayout hist = new LinearLayout(this);
@@ -2794,7 +3009,7 @@ public class MainActivity extends AppCompatActivity {
         tvParseInfo.setTextColor(0x99F0D6C6);
         tvParseInfo.setOnClickListener(null);
         tvParseStatus.setText("多线路竞速胜出 · 耗时 " + (cost / 1000.0) + " 秒");
-        saveParseHistory(r.title, lastRawLink);
+        saveParseHistory(r.title, lastRawLink, r.cover, r.author, r.durationMs);
         AiMemory.recordParsed(this, r.title);
 
         boolean usable = r.hasUsable();
@@ -3361,6 +3576,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        adaptTypes();
         bindAvatar();
         if (tab == TAB_ME && meBuilt) buildMe();
         if (tab == TAB_DOU) {

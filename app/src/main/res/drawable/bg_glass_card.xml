@@ -1,5 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 墨黑玻璃：压在浅色壁纸上也读得清，压在深色壁纸上有层次 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#1AFFFFFF" />
-    <stroke android:width="1dp" android:color="#33FFFFFF" />
-    <corners android:radius="20dp" />
+    <solid android:color="#3D0A0C10" />
+    <stroke
+        android:width="1dp"
+        android:color="#2EFFFFFF" />
+    <corners android:radius="22dp" />
 </shape>

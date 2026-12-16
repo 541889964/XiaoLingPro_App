@@ -41,6 +41,7 @@ public class SettingsActivity extends AppCompatActivity {
         swLeave.setOnCheckedChangeListener((b, on) -> getSharedPreferences("app_prefs", MODE_PRIVATE)
                 .edit().putBoolean("smart_pause", on).apply());
         findViewById(R.id.btnAbout).setOnClickListener(v -> startActivity(new Intent(this, AuthorActivity.class)));
+        findViewById(R.id.btnWeekly).setOnClickListener(v -> WeeklyReport.show(this));
 
         Switch swFolia = findViewById(R.id.swFolia);
         swFolia.setChecked(getSharedPreferences("player_prefs", MODE_PRIVATE)
@@ -53,6 +54,12 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnFoliaVideo).setOnClickListener(v -> pickVideo.launch(true));
+
+        Switch swShake = findViewById(R.id.swShake);
+        swShake.setChecked(getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .getBoolean("shake_on", true));
+        swShake.setOnCheckedChangeListener((b, on) -> getSharedPreferences("app_prefs", MODE_PRIVATE)
+                .edit().putBoolean("shake_on", on).apply());
 
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
         btnStyle.setOnClickListener(v -> Sheet.show(this, "桌面歌词样式",
@@ -67,9 +74,9 @@ public class SettingsActivity extends AppCompatActivity {
 
         findViewById(R.id.btnLyricAlpha).setOnClickListener(v -> Sheet.show(this, "悬浮歌词背景",
                 new String[]{"dot", "layers", "grid"},
-                new String[]{"几乎透明", "轻微磨砂", "明显一点"},
+                new String[]{"轻透", "磨砂", "厚一些"},
                 which -> {
-                    int a = which == 0 ? 42 : (which == 1 ? 90 : 150);
+                    int a = which == 0 ? 112 : (which == 1 ? 160 : 210);
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("bg_alpha", a).apply();
                     restartLyric();

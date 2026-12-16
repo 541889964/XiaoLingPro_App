@@ -157,4 +157,34 @@ public final class Adaptive {
         } catch (Exception ignored) {
         }
     }
+
+    // ── 平板字号：内容限宽之后，字还是按手机尺寸写死的，远看一片糊 ──
+
+    private static final java.util.WeakHashMap<View, Float> TYPE_BASE = new java.util.WeakHashMap<>();
+
+    /** 平板字号系数：手机上 1.0，平板按宽度温和放大，最多 1.22 */
+    public static float typeScaleFor(Context c) {
+        int w = widthDp(c);
+        if (w <= 400) return 1f;
+        float k = 1f + (w - 400) / 900f;
+        return Math.max(1f, Math.min(1.22f, k));
+    }
+
+    /** 遍历整棵树，把 TextView 的字号按系数放大；重复调用不会越放越大 */
+    public static void typeScale(View root, float k) {
+        if (root == null || k <= 1.001f) return;
+        if (root instanceof android.widget.TextView) {
+            android.widget.TextView t = (android.widget.TextView) root;
+            Float base = TYPE_BASE.get(t);
+            if (base == null) {
+                base = t.getTextSize();
+                TYPE_BASE.put(t, base);
+            }
+            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, base * k);
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) typeScale(g.getChildAt(i), k);
+        }
+    }
 }

@@ -291,7 +291,8 @@ public class LyricCard extends LinearLayout {
     }
 
     private static int clampA(int a) {
-        return Math.max(0, Math.min(255, a));
+        // 下限 96：再透下去，浅色壁纸会把字吃掉，歌词就白写了
+        return Math.max(96, Math.min(255, a));
     }
 
     /** 底部细进度条 */
