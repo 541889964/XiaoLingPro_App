@@ -505,8 +505,8 @@ public class AppStoreActivity extends Activity {
         GlassDialog.make(this)
                 .title("软件详情")
                 .content(box)
-                .primary("打开原站", () -> ToolsPanel.openUrl(this, "https://ddfxk.app"))
-                .secondary("复制名字", () -> {
+                .primary("打开原站", d -> ToolsPanel.openUrl(this, "https://ddfxk.app"))
+                .secondary("复制名字", d -> {
                     android.content.ClipboardManager cm = (android.content.ClipboardManager)
                             getSystemService(CLIPBOARD_SERVICE);
                     if (cm != null) cm.setPrimaryClip(
