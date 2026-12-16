@@ -7,10 +7,17 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.Cookie;
+import okhttp3.CookieJar;
 import okhttp3.FormBody;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -53,8 +60,46 @@ public final class Lanzou {
     private static final Pattern P_PGS = Pattern.compile("pgs\\s*=\\s*(\\d+)");
     private static final Pattern P_TITLE = Pattern.compile("<div class=\"user-title\">([^<]*)<");
 
+    /** 蓝奏专用：超时短一点，失败能快点换线路；带 cookie，新版的 tp 跳转要它 */
+    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
+
+    private static final Map<String, Object[]> CACHE = new HashMap<>();
+
     private Lanzou() {
     }
+
+    /** 同一个分享页 3 分钟内再打开直接走缓存，不用重新抓一次页面 */
+    public static Share openCached(String url) throws IOException {
+        synchronized (CACHE) {
+            Object[] hit = CACHE.get(url);
+            if (hit != null && System.currentTimeMillis() - (long) hit[1] < 180_000L) {
+                return (Share) hit[0];
+            }
+        }
+        Share s = open(url);
+        synchronized (CACHE) {
+            if (CACHE.size() > 24) CACHE.clear();
+            CACHE.put(url, new Object[]{s, System.currentTimeMillis()});
+        }
+        return s;
+    }
+
+    /** 每个 host 带一份自己的 cookie（新版蓝奏的 tp / ajax 验证要同一个会话） */
+    private static final CookieJar JAR = new CookieJar() {
+        @Override
+        public List<Cookie> loadForRequest(HttpUrl url) {
+            return new ArrayList<>();
+        }
+
+        @Override
+        public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
+        }
+    };
 
     public static String hostOf(String url) {
         try {
@@ -143,10 +188,92 @@ public final class Lanzou {
         return out;
     }
 
-    /** 单文件直链：先拿文件页里的 ajaxdata，再换成下载地址 */
+    private static final Pattern P_TP = Pattern.compile("link\\.href\\s*=\\s*'([^']+)'");
+    private static final Pattern P_LOC = Pattern.compile("location\\.href\\s*=\\s*\"([^\"]+)\"");
+    private static final Pattern P_VK = Pattern.compile("vkjxld\\s*=\\s*'([^']+)'");
+    private static final Pattern P_HY = Pattern.compile("hyggid\\s*=\\s*'([^']+)'");
+    private static final Pattern P_FILE2 = Pattern.compile("'file'\\s*:\\s*'([^']+)'");
+    private static final Pattern P_SIGN2 = Pattern.compile("'sign'\\s*:\\s*'([^']+)'");
+
+    /**
+     * 单文件直链。蓝奏现在这套是新版流程（2025 之后）：
+     *   /id  →  /tp/id?webtp=…  →  slssd.dmpdmp.com/file/?token  →  location.href 真正的文件
+     * 中间有的号会插一层「验证并下载」页（ajax.php + file/sign），一步不少都走通；
+     * 老号还是 ajaxm.php，放最后兜底。
+     */
     public static String direct(String host, String fileId) throws IOException {
-        String page = host + "/" + fileId;
-        String html = get(page, host + "/");
+        String pageUrl = host + "/" + fileId;
+        String html = get(pageUrl, host + "/");
+        String tp = find(P_TP, html);
+        if (tp != null) {
+            String link = followTp(host, pageUrl, tp);
+            if (link != null) return link;
+        }
+        return directOld(host, pageUrl, html);
+    }
+
+    private static String followTp(String host, String pageUrl, String tp) throws IOException {
+        String tpUrl = tp.startsWith("http") ? tp : host + tp;
+        String h = get(tpUrl, pageUrl);
+        // 1) 直接给了 location.href
+        String loc = find(P_LOC, h);
+        if (loc != null) return loc;
+        // 2) 拿到 slssd 的下载中转地址
+        String vk = find(P_VK, h);
+        String hy = find(P_HY, h);
+        if (vk != null && hy != null) {
+            String mid = vk + hy;
+            String h2 = get(mid, tpUrl);
+            loc = find(P_LOC, h2);
+            if (loc != null) return loc;
+            String done = postVerify(mid, tpUrl, h2);
+            if (done != null) return done;
+        }
+        // 3) 本页就是要验证的那页
+        return postVerify(tpUrl, tpUrl, h);
+    }
+
+    /** 页面里有 'file' + 'sign' 就 POST 同目录 ajax.php，回 {zt:1,url} */
+    private static String postVerify(String pageUrl, String referer, String html) throws IOException {
+        String file = find(P_FILE2, html);
+        String sign = find(P_SIGN2, html);
+        if (file == null || sign == null) return null;
+        String base = pageUrl;
+        int q = base.indexOf('?');
+        if (q > 0) base = base.substring(0, q);
+        int cut = base.lastIndexOf('/');
+        String dir = cut > 8 ? base.substring(0, cut) : base;
+        FormBody body = new FormBody.Builder()
+                .add("file", file)
+                .add("el", "2")
+                .add("sign", sign)
+                .build();
+        Request req = new Request.Builder()
+                .url(dir + "/ajax.php")
+                .header("User-Agent", Src.UA)
+                .header("Referer", referer)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .post(body)
+                .build();
+        String json;
+        try {
+            json = exec(req);
+        } catch (IOException e) {
+            return null;
+        }
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.optInt("zt", 0) == 1) {
+                String u = o.optString("url");
+                if (u.startsWith("http")) return u;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** 老版：ajaxdata → ajaxm.php → dom + url */
+    private static String directOld(String host, String pageUrl, String html) throws IOException {
         String sign = pick(html, "var\\s+ajaxdata\\s*=\\s*'([^']+)'");
         if (sign == null) sign = pick(html, "data\\s*:\\s*'([A-Za-z0-9]+)'");
         if (sign == null) throw new IOException("没拿到文件签名");
@@ -161,7 +288,7 @@ public final class Lanzou {
         Request req = new Request.Builder()
                 .url(host + "/ajaxm.php")
                 .header("User-Agent", Src.UA)
-                .header("Referer", page)
+                .header("Referer", pageUrl)
                 .post(body)
                 .build();
         String json = exec(req);
@@ -189,7 +316,7 @@ public final class Lanzou {
     }
 
     static String exec(Request req) throws IOException {
-        Response resp = Src.HTTP.newCall(req).execute();
+        Response resp = CLIENT.newCall(req).execute();
         ResponseBody b = resp.body();
         String s = b == null ? "" : b.string();
         resp.close();

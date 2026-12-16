@@ -1,23 +1,12 @@
 package com.xiaoling.pro;
 
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RadialGradient;
-import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.SweepGradient;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
+import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -26,28 +15,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Folia 歌词舞台（第四版：重写时间逻辑 + 整套新的动向）。
+ * Folia 歌词舞台 · 流光（Luminous）
  *
- * 这一版和上一版（3D 圆柱）的区别：
- *  - 时间：不再用「预测值和含偏移量比较」那一套坑；上报位置先跟「不含 offset 的预测值」比偏差，
- *    大偏差（拖动/卡顿/切歌）直接硬对齐，小偏差按比例平滑收敛（负偏差也收敛，不会一直超前），
- *    暂停/恢复无条件认上报值。当前句的染色不再按「下一句时间」硬铺，而是按 LyricTiming 的
- *    语速估算 / 逐字时长（歌词第 3 列）逐字推进，间奏里不会慢慢爬，字也不会提前跑完。
- *  - 画面：唱片封面浮在一条随进度旋转的光环上，重力倾斜会让它轻微摆；
- *    歌词是一条带弹簧的竖向走马灯：当前句最大最亮、逐字被主色「刷」过去，下方有一条跟着唱的
- *    细进度线，换句时新句会有一次淡淡的光晕扩散 + 回弹放大，上下句按距离缩小变淡；
- *    背景是两团跟着歌的主色缓慢游走的光雾。
+ * 照着开源 Folia 播放器的"全屏沉浸式歌词"来做：
+ *  - 当前句是全屏最大的字，居中在画面中段，最多折两行；
+ *  - 逐字跟拍：每个字到点由暗变亮，正在唱的字带一层主色光和轻微上浮，
+ *    唱完的字回落到纯白，整句像有一道光从左扫到右；
+ *  - 上下一共四句邻句以小字浮在远处，越远越淡，点一下直接跳到那句；
+ *  - 换句时新句从下方轻轻托上来（位移 + 缩放 + 淡入），没有跳变；
+ *  - 歌词底下不再画专辑封面 —— Folia 的原版播放页封面只做整屏模糊底图，
+ *    舞台这一层只有字和光。
  */
-public class FoliaStageView extends View implements SensorEventListener {
+public class FoliaStageView extends View {
 
     private static final int STATE_LOADING = 0;
     private static final int STATE_READY = 1;
     private static final int STATE_EMPTY = 2;
 
     private final List<String[]> lines = new ArrayList<>();
-    /** 每句的逐字时间（没有就是 null），和 lines 下标对齐 */
     private long[][][] wordTimes = new long[0][][];
-    /** 每句估出来的「唱完」时间（ms，含行首），和 lines 下标对齐 */
     private long[] lineEnd = new long[0];
 
     private long basePos = 0;
@@ -62,51 +48,36 @@ public class FoliaStageView extends View implements SensorEventListener {
     private int state = STATE_LOADING;
     private String source = "";
 
-    // ---------- 画笔 ----------
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Matrix mtx = new Matrix();
-    private final Camera cam = new Camera();
-    private final Path path = new Path();
-    private final RectF rect = new RectF();
-    private final Rect srcRect = new Rect();
-    private final RectF dstRect = new RectF();
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    // ---------- 缓存 ----------
-    private LinearGradient bgGrad;
-    private int bgW = -1, bgH = -1, bgAccent = 0;
-    private RadialGradient glowA, glowB;
-    private int glowAccent = 0, glowR = -1;
-    private SweepGradient ringSweep;
-    private int ringAccent = 0;
-
-    // ---------- 滚动（走马灯） ----------
-    private float scrollF = -1f;
-    private float scrollVel = 0f;
-    private int lastIdx = -1;
+    // ── 当前句 ──
+    private int curIdx = -1;
     private long lineAt = 0L;
-    private float[] fit = new float[0];       // 每句的宽度适配系数
-    private float fitBase = -1f, fitW = -1f;
+    private float lineIn = 1f;
 
-    // ---------- 封面 ----------
-    private Bitmap cover;
-    private long kickAt = 0L;
+    private static final class Lyr {
+        String s;
+        float size;
+        int rows;
+        float[] chX;       // 每个字中心相对画面中线 x 的偏移
+        int[] rowOf;
+        float maxRowW;
+        float rowH;
+        float blockH;
+        float[] cs;        // 每个字起唱时间（ms，绝对时间轴）
+        float[] ce;        // 每个字唱完时间
+    }
 
-    // ---------- 重力 / 拖动 ----------
-    private SensorManager sm;
-    private boolean sensorOn = false;
-    private float tiltYaw = 0f, tiltPitch = 0f;
-    private float dragYaw = 0f, dragPitch = 0f, yawVel = 0f, pitchVel = 0f;
-    private float downX = 0f, downY = 0f, lastX = 0f, lastY = 0f;
-    private long lastMoveAt = 0L;
-    private boolean dragging = false, moved = false;
+    private Lyr cur;                        // 当前句（带逐字时间）
+    private final Lyr[] nbr = new Lyr[4];   // 上 2、上 1、下 1、下 2
+    private float[] charAnim = new float[0];
 
-    // ---------- 动画钟 ----------
+    // 布局缓存的 key
+    private int cacheW = -1, cacheH = -1;
+    private float cacheBase = -1f;
+
     private long lastFrameAt = 0L;
-    private float animClock = 0f;
-    private float spin = 0f;                  // 光环累计转角（度）
 
     private Runnable onRetry;
     private Runnable onTap;
@@ -120,9 +91,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         super(c);
         text.setTextAlign(Paint.Align.CENTER);
         text.setSubpixelText(true);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        text.setFakeBoldText(true);
     }
 
     // ==================== 对外接口 ====================
@@ -141,15 +110,11 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setAccent(int color) {
         accent = color;
-        glowAccent = 0;
-        ringAccent = 0;
-        bgAccent = 0;
         invalidate();
     }
 
+    /** 封面只做整屏底图了（播放页自己铺的模糊封面），舞台层不再画它 */
     public void setCover(Bitmap b) {
-        cover = b;
-        kickAt = SystemClock.uptimeMillis();
         invalidate();
     }
 
@@ -159,7 +124,8 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setScale(float s) {
         scaleMul = Math.max(0.7f, Math.min(1.6f, s));
-        fitBase = -1f;
+        cacheBase = -1f;
+        cur = null;
         invalidate();
     }
 
@@ -168,10 +134,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         wordTimes = new long[0][][];
         lineEnd = new long[0];
         state = STATE_LOADING;
-        scrollF = -1f;
-        scrollVel = 0f;
-        lastIdx = -1;
-        fit = new float[0];
+        resetLayout();
         invalidate();
     }
 
@@ -180,8 +143,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         wordTimes = new long[0][][];
         lineEnd = new long[0];
         state = STATE_EMPTY;
-        scrollF = -1f;
-        lastIdx = -1;
+        resetLayout();
         invalidate();
     }
 
@@ -198,13 +160,17 @@ public class FoliaStageView extends View implements SensorEventListener {
         state = lines.isEmpty() ? STATE_EMPTY : STATE_READY;
         pace = LyricTiming.paceOf(lines);
         buildTimings();
-        fit = new float[lines.size()];
-        fitBase = -1f;
-        scrollF = -1f;
-        scrollVel = 0f;
-        lastIdx = -1;
-        kickAt = SystemClock.uptimeMillis();
+        resetLayout();
         invalidate();
+    }
+
+    private void resetLayout() {
+        curIdx = -1;
+        cur = null;
+        for (int i = 0; i < nbr.length; i++) nbr[i] = null;
+        charAnim = new float[0];
+        cacheBase = -1f;
+        lineAt = SystemClock.uptimeMillis();
     }
 
     /** 预计算：每句的逐字时间、以及按语速估的唱完时间 */
@@ -221,7 +187,6 @@ public class FoliaStageView extends View implements SensorEventListener {
                 wordTimes[i] = LyricTiming.decodeWords(l[2], l[1].length());
             }
             long end = LyricTiming.vocalEnd(start, next, l[1], pace);
-            // 长句按语速估出来的收尾可能越过下一句，硬压到下一句前 300ms，保证高亮不拖
             if (next - start > 900) end = Math.min(end, next - 300);
             lineEnd[i] = Math.max(start + 500, end);
         }
@@ -233,9 +198,8 @@ public class FoliaStageView extends View implements SensorEventListener {
     }
 
     /**
-     * 播放器每 ~170ms 上报一次位置。
-     * 这里和「不含 offset 的预测值」比偏差：大偏差硬对齐；小偏差按比例收敛（正负都收敛，
-     * 不会因为一次偏后就永远超前）；暂停/恢复直接认上报值。
+     * 播放器每 ~170ms 上报一次位置。这里做一张"预测钟"：
+     * 小偏差按比例收敛（不来回跳），大偏差/暂停/拖动直接认上报值。
      */
     public void setPosition(long ms, boolean isPlaying) {
         long nowAt = SystemClock.uptimeMillis();
@@ -250,83 +214,22 @@ public class FoliaStageView extends View implements SensorEventListener {
         }
         long diff = ms - predicted;
         if (diff > 500 || diff < -800) {
-            basePos = ms;                                   // 拖动 / 卡顿 / 切歌：硬对齐
+            basePos = ms;
         } else if (diff > 0) {
-            basePos = predicted + (long) (diff * 0.55);      // 落后了：较快追上
+            basePos = predicted + (long) (diff * 0.55);
         } else {
-            basePos = predicted + (long) (diff * 0.16);      // 超前了：慢慢收回来，不跳
+            basePos = predicted + (long) (diff * 0.16);
         }
         baseAt = nowAt;
         invalidate();
     }
 
-    /** 拖动进度条 / 点歌词跳转：无条件接受 */
     public void resetPosition(long ms, boolean isPlaying) {
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
         playing = isPlaying;
-        scrollF = -1f;
-        scrollVel = 0f;
+        curIdx = -1;
         invalidate();
-    }
-
-    // ==================== 生命周期 & 重力 ====================
-
-    private boolean attached = false;
-
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        attached = true;
-        syncSensor();
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        attached = false;
-        syncSensor();
-        super.onDetachedFromWindow();
-    }
-
-    @Override
-    protected void onVisibilityChanged(View changedView, int visibility) {
-        super.onVisibilityChanged(changedView, visibility);
-        syncSensor();
-    }
-
-    private void syncSensor() {
-        boolean need = attached && getVisibility() == View.VISIBLE && isShown();
-        if (need == sensorOn) return;
-        try {
-            if (need) {
-                sm = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
-                if (sm != null) {
-                    Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-                    if (acc != null) {
-                        sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
-                        sensorOn = true;
-                    }
-                }
-            } else if (sm != null) {
-                sm.unregisterListener(this);
-                sensorOn = false;
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    @Override
-    public void onSensorChanged(SensorEvent e) {
-        if (e.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
-        // 竖屏：x 左右倾斜，y 前后倾斜
-        float nx = Math.max(-1f, Math.min(1f, -e.values[0] / 6.5f));
-        float ny = Math.max(-1f, Math.min(1f, (e.values[1] - 9.0f) / 6.5f));
-        tiltYaw += (nx - tiltYaw) * 0.08f;
-        tiltPitch += (ny - tiltPitch) * 0.08f;
-    }
-
-    @Override
-    public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }
 
     // ==================== 时间 ====================
@@ -359,34 +262,142 @@ public class FoliaStageView extends View implements SensorEventListener {
         return ans;
     }
 
-    /** 当前句唱到哪了：0..1。有逐字时间按字走，没有就按语速估的整句时长线性走 */
-    private float progressOf(int i, long t) {
-        if (i < 0 || i >= lines.size()) return 0f;
-        String[] l = lines.get(i);
-        long start = time(i);
-        long end = i < lineEnd.length ? lineEnd[i] : start + 3000;
-        long[][] wt = i < wordTimes.length ? wordTimes[i] : null;
-        if (wt != null) {
-            int n = Math.min(wt[0].length, l[1].length());
-            if (n > 0) {
-                long el = t - start;
-                float sung = 0f;
-                for (int k = 0; k < n; k++) {
-                    long s = wt[0][k], e = wt[1][k];
-                    if (el >= e) {
-                        sung += 1f;
-                    } else if (el > s && e > s) {
-                        sung += (float) (el - s) / (float) (e - s);
-                        break;
-                    } else {
-                        break;
-                    }
+    // ==================== 排版 ====================
+
+    private float baseSize(int w, int h) {
+        // 全屏歌词的大字：短屏/窄屏自动收，平板/宽屏封顶在 40dp 左右
+        float s = Math.min(w * 0.082f, h * 0.056f);
+        return Math.min(s, Icons.dp(getContext(), 40f)) * scaleMul;
+    }
+
+    private float maxTextW(int w) {
+        return w - Icons.dp(getContext(), 48f);
+    }
+
+    /** 量一句话，按 maxW 折行（最多两行），再宽就缩字号 */
+    private Lyr measure(String s, float base, float maxW) {
+        Lyr L = new Lyr();
+        L.s = s;
+        int n = s.length();
+        float size = base;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            text.setTextSize(size);
+            text.setFakeBoldText(true);
+            float[] charsW = new float[n];
+            for (int k = 0; k < n; k++) charsW[k] = text.measureText(s, k, k + 1);
+            int[] rowOf = new int[n];
+            int row = 0;
+            float acc = 0f;
+            for (int k = 0; k < n; k++) {
+                float cw = charsW[k];
+                if (row > 0 && acc + cw > maxW) {
+                    row++;
+                    acc = 0f;
                 }
-                return Math.max(0f, Math.min(1f, sung / n));
+                rowOf[k] = row;
+                acc += cw;
+            }
+            int rows = row + 1;
+            if (rows <= 2 || attempt == 7) {
+                float[] rowTotal = new float[rows];
+                int rr = 0;
+                float rw = 0f;
+                for (int k = 0; k < n; k++) {
+                    if (rowOf[k] != rr) {
+                        rowTotal[rr] = rw;
+                        rr = rowOf[k];
+                        rw = 0f;
+                    }
+                    rw += charsW[k];
+                }
+                rowTotal[rr] = rw;
+                float maxRw = 0f;
+                for (float v : rowTotal) maxRw = Math.max(maxRw, v);
+                float[] xs = new float[n];
+                rr = 0;
+                float curX = -rowTotal[0] / 2f;
+                for (int k = 0; k < n; k++) {
+                    if (rowOf[k] != rr) {
+                        rr = rowOf[k];
+                        curX = -rowTotal[rr] / 2f;
+                    }
+                    xs[k] = curX + charsW[k] / 2f;
+                    curX += charsW[k];
+                }
+                L.size = size;
+                L.rows = rows;
+                L.rowOf = rowOf;
+                L.chX = xs;
+                L.maxRowW = maxRw;
+                L.rowH = size * 1.34f;
+                L.blockH = L.rowH * rows;
+                return L;
+            }
+            size *= 0.90f;
+        }
+        return L;
+    }
+
+    /** 给一句算逐字起止时间：有逐字时间直接用，没有就按字数权重铺满整句的演唱时长 */
+    private void attachTimes(Lyr L, int idx) {
+        String s = L.s;
+        int n = s.length();
+        float[] cs = new float[n];
+        float[] ce = new float[n];
+        long[][] wt = idx < wordTimes.length ? wordTimes[idx] : null;
+        if (wt != null && wt[0] != null && wt[0].length == n) {
+            for (int k = 0; k < n; k++) {
+                cs[k] = wt[0][k];
+                ce[k] = Math.max(wt[0][k] + 30, wt[1][k]);
+            }
+            L.cs = cs;
+            L.ce = ce;
+            return;
+        }
+        long start = time(idx);
+        long end = idx < lineEnd.length ? lineEnd[idx] : start + 3000;
+        if (end <= start) end = start + 1500;
+        float totalW = 0f;
+        float[] w = new float[n];
+        for (int k = 0; k < n; k++) {
+            char ch = s.charAt(k);
+            if (Character.isWhitespace(ch)) w[k] = 0.45f;
+            else if (ch >= 0x2E80) w[k] = 1f;
+            else if (Character.isLetterOrDigit(ch)) w[k] = 0.62f;
+            else w[k] = 0.4f;
+            totalW += w[k];
+        }
+        if (totalW <= 0) totalW = 1f;
+        float acc = 0f;
+        for (int k = 0; k < n; k++) {
+            float st = (float) start + (end - start) * (acc / totalW);
+            acc += w[k];
+            float en = (float) start + (end - start) * (acc / totalW);
+            cs[k] = st;
+            ce[k] = Math.max(st + 40f, en);
+        }
+        L.cs = cs;
+        L.ce = ce;
+    }
+
+    private void buildAround(int idx, float base, int w) {
+        curIdx = idx;
+        cur = measure(lines.get(idx)[1], base, maxTextW(w));
+        attachTimes(cur, idx);
+        charAnim = new float[cur.s.length()];
+        for (int d = 0; d < 4; d++) {
+            int off = d == 0 ? -2 : d == 1 ? -1 : d == 2 ? 1 : 2;
+            int ni = idx + off;
+            if (ni >= 0 && ni < lines.size()) {
+                float nSize = base * (Math.abs(off) == 1 ? 0.44f : 0.34f);
+                nbr[d] = measure(lines.get(ni)[1], nSize, maxTextW(w) * 0.84f);
+            } else {
+                nbr[d] = null;
             }
         }
-        if (end <= start) return 1f;
-        return Math.max(0f, Math.min(1f, (t - start) / (float) (end - start)));
+        cacheW = w;
+        cacheH = getHeight();
+        cacheBase = base;
     }
 
     // ==================== 绘制 ====================
@@ -398,344 +409,168 @@ public class FoliaStageView extends View implements SensorEventListener {
         if (w <= 0 || h <= 0) return;
 
         long sys = SystemClock.uptimeMillis();
-        long dt = lastFrameAt == 0 ? 16 : Math.max(0, Math.min(48, sys - lastFrameAt));
         lastFrameAt = sys;
-        animClock += dt * (playing ? 1f : 0.32f);
-        spin += dt * 0.010f * (playing ? 1f : 0.25f);     // 光环慢转
         long t = now();
 
-        // 拖动惯性回弹
-        if (!dragging) {
-            yawVel += (0f - dragYaw) * 0.06f;
-            pitchVel += (0f - dragPitch) * 0.06f;
-            yawVel *= 0.90f;
-            pitchVel *= 0.90f;
-            dragYaw += yawVel;
-            dragPitch += pitchVel;
-            if (Math.abs(dragYaw) < 0.03f && Math.abs(yawVel) < 0.03f) {
-                dragYaw = 0f;
-                yawVel = 0f;
-            }
-            if (Math.abs(dragPitch) < 0.03f && Math.abs(pitchVel) < 0.03f) {
-                dragPitch = 0f;
-                pitchVel = 0f;
-            }
-        }
-
-        // 走马灯目标句
-        int idx = -1;
-        int target = 0;
-        if (state == STATE_READY) {
-            idx = indexAt(t);
-            target = Math.max(0, idx);
-            if (idx != lastIdx) {
-                if (lastIdx >= 0 && idx >= 0) {
-                    lineAt = sys;
-                    kickAt = sys;
-                }
-                lastIdx = idx;
-            }
-            if (scrollF < -0.5f) {
-                scrollF = target;
-                scrollVel = 0f;
-            }
-            // 弹簧：约 300ms 到位，带一点回弹
-            scrollVel = (scrollVel + (target - scrollF) * 0.30f) * 0.55f;
-            scrollF += scrollVel;
-            if (Math.abs(target - scrollF) < 0.002f && Math.abs(scrollVel) < 0.002f) {
-                scrollF = target;
-                scrollVel = 0f;
-            }
-        }
-
-        drawBackdrop(c, w, h, idx, t, sys);
-
-        float cx = w / 2f;
-        float coverCy = h * 0.255f;
-        float coverS = Math.min(Math.min(w * 0.58f, h * 0.30f), Icons.dp(getContext(), 244));
-        float yaw = tiltYaw * 10f + dragYaw;
-        float pitch = tiltPitch * 6f + dragPitch;
-
-        drawDissc(c, cx, coverCy, coverS, yaw, pitch, sys, t);
-
         if (state != STATE_READY) {
-            drawHint(c, w, h, idx);
+            drawHint(c, w, h);
             if (isShown()) postInvalidateOnAnimation();
             return;
         }
 
-        // ---------- 歌词走马灯 ----------
-        float base = Math.min(Math.min(w * 0.070f, h * 0.050f), Icons.dp(getContext(), 30)) * scaleMul;
-        float gap = base * 1.86f;
-        float cy = h * 0.695f;
-        float maxW = w * 0.86f;
-        ensureFit(base, maxW);
-
-        int from = (int) Math.floor(scrollF - 3.1f);
-        int to = (int) Math.ceil(scrollF + 3.1f);
-        from = Math.max(0, from);
-        to = Math.min(lines.size() - 1, to);
-
-        for (int i = from; i <= to; i++) {
-            if (i == idx) continue;          // 当前句最后画，压在最上层
-            drawSideLine(c, i, cx, cy, gap, base, maxW, sys);
+        float base = baseSize(w, h);
+        if (cur != null && (w != cacheW || h != cacheH || Math.abs(base - cacheBase) > 0.5f)) {
+            cur = null;   // 尺寸或缩放变了，重排
         }
-        if (idx >= 0 && idx < lines.size()) {
-            drawCurrentLine(c, idx, cx, cy, gap, base, maxW, t, sys);
+        int idx = indexAt(t);
+        if (idx < 0) idx = 0;
+        idx = Math.min(idx, lines.size() - 1);
+
+        if (cur == null) {
+            buildAround(idx, base, w);
+            lineAt = sys;
+        } else if (idx != curIdx) {
+            buildAround(idx, base, w);
+            lineAt = sys;      // 换句：触发出场动画
         }
+
+        float cx = w / 2f;
+        float cy = h * 0.470f;         // 歌词舞台中线
+
+        // 换句入场：0→1
+        lineIn = clamp((sys - lineAt) / 380f, 0f, 1f);
+        float ease = 1f - (1f - lineIn) * (1f - lineIn) * (1f - lineIn);
+        float inDy = (1f - ease) * Icons.dp(getContext(), 22f);
+        float inAlpha = 0.30f + 0.70f * ease;
+        float inScale = 0.955f + 0.045f * ease;
+
+        // 唱到哪了（整句进度），给光带用
+        float lineStart = time(idx);
+        float lineEndV = idx < lineEnd.length ? lineEnd[idx] : lineStart + 3000;
+        float sungFrac = clamp((t - lineStart) / Math.max(1f, lineEndV - lineStart), 0f, 1f);
+
+        // 舞台底光：一团随句子走的暖光，把当前句托在中间
+        float glowR = Math.max(w * 0.62f, base * 4.2f);
+        fill.setShader(new RadialGradient(cx, cy, glowR,
+                new int[]{(accent & 0x00FFFFFF) | 0x1E000000,
+                        (accent & 0x00FFFFFF) | 0x0A000000, 0x00000000},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy, glowR, fill);
+        fill.setShader(null);
+
+        // ── 邻句（上 2、上 1、下 1、下 2）──
+        float blockH = cur.blockH;
+        for (int d = 0; d < 4; d++) {
+            Lyr N = nbr[d];
+            if (N == null) continue;
+            int off = d == 0 ? -2 : d == 1 ? -1 : d == 2 ? 1 : 2;
+            float dist = Math.abs(off);
+            float gap = base * 1.10f;
+            float ny = cy + (off < 0 ? -1 : 1) * (blockH * 0.5f + base * 0.44f + (dist - 1) * gap);
+            drawSmall(c, N, cx, ny, dist == 1 ? 0.34f : 0.15f);
+        }
+
+        // ── 光带：在字后面横扫，位置跟着整句进度走 ──
+        float bandX = cx + (sungFrac - 0.5f) * cur.maxRowW;
+        float bandW = Math.max(base * 1.6f, cur.maxRowW * 0.34f);
+        fill.setShader(new RadialGradient(bandX, cy, bandW,
+                new int[]{(accent & 0x00FFFFFF) | 0x2E000000, 0x00000000},
+                null, Shader.TileMode.CLAMP));
+        c.drawCircle(bandX, cy, bandW, fill);
+        fill.setShader(null);
+
+        // ── 当前句：逐字跟拍 ──
+        drawCurrent(c, cx, cy + inDy, t, inAlpha, inScale);
 
         if (isShown()) postInvalidateOnAnimation();
     }
 
-    // ---------- 背景：深色渐变 + 两团游走的光雾 ----------
-    private void drawBackdrop(Canvas c, int w, int h, int idx, long t, long sys) {
-        if (bgGrad == null || bgW != w || bgH != h || bgAccent != accent) {
-            bgW = w;
-            bgH = h;
-            bgAccent = accent;
-            int top = mix(0xFF15141C, accent, 0.14f);
-            top = mix(top, 0xFF0B0C11, 0.35f);
-            bgGrad = new LinearGradient(0, 0, 0, h, new int[]{top, 0xFF0A0A0F, 0xFF060609},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-        }
-        fill.setShader(bgGrad);
-        c.drawRect(0, 0, w, h, fill);
-        fill.setShader(null);
-
-        int gr = (int) (Math.max(w, h) * 0.62f);
-        if (glowA == null || glowR != gr || glowAccent != accent) {
-            glowR = gr;
-            glowAccent = accent;
-            int a = (accent & 0x00FFFFFF);
-            glowA = new RadialGradient(0, 0, gr, new int[]{(a | 0x3A000000), (a | 0x12000000), 0x00000000},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-            glowB = new RadialGradient(0, 0, gr, new int[]{(a | 0x2A000000),
-                    (mix(a, 0xFF4C6FFF, 0.5f) | 0x12000000), 0x00000000},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-        }
-        float clk = animClock;
-        float ax = (float) (w * 0.28f + Math.sin(clk * 0.00022) * w * 0.20f + tiltYaw * w * 0.05f);
-        float ay = (float) (h * 0.12f + Math.cos(clk * 0.00018) * h * 0.10f + tiltPitch * h * 0.03f);
-        int save = c.save();
-        c.translate(ax, ay);
-        fill.setShader(glowA);
-        c.drawCircle(0, 0, gr, fill);
-        c.restoreToCount(save);
-
-        save = c.save();
-        c.translate((float) (w * 0.80f - Math.sin(clk * 0.00016) * w * 0.16f - tiltYaw * w * 0.04f),
-                (float) (h * 0.78f + Math.cos(clk * 0.00020) * h * 0.08f));
-        fill.setShader(glowB);
-        c.drawCircle(0, 0, gr, fill);
-        c.restoreToCount(save);
-        fill.setShader(null);
-    }
-
-    // ---------- 封面：光环 + 浮动的唱片卡 ----------
-    private void drawDissc(Canvas c, float cx, float cy, float s, float yaw, float pitch, long sys, long t) {
-        float kick = Math.max(0f, 1f - (sys - kickAt) / 420f);
-        float bump = kick * kick;
-        float breathe = 1f + 0.008f * (float) Math.sin(animClock * 0.0013);
-        float floatY = (float) Math.sin(animClock * 0.0011) * Icons.dp(getContext(), 3);
-        float scale = breathe + bump * 0.035f;
-        float cyc = cy + floatY;
-        float half = s * scale * 0.5f;
-        float cr = Math.min(half * 0.20f, Icons.dp(getContext(), 18));   // 克制的圆角，别把方图裁成圆的
-
-        // 背面柔光：跟着封面色呼吸的一团，比转圈的光环安静
-        float pulse = 0.85f + 0.15f * (float) Math.sin(animClock * 0.0016);
-        fill.setShader(new RadialGradient(cx, cyc, half * (1.55f + 0.06f * pulse),
-                new int[]{(accent & 0x00FFFFFF) | 0x3A000000,
-                        (accent & 0x00FFFFFF) | 0x14000000, 0x00000000},
-                new float[]{0.30f, 0.66f, 1f}, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cyc, half * 1.66f, fill);
-        fill.setShader(null);
-
-        // 底部落影
-        fill.setShader(new RadialGradient(cx, cyc + half * 1.02f, half * 1.02f,
-                new int[]{0x59000000, 0x1A000000, 0x00000000},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-        int sv = c.save();
-        c.translate(0, cyc + half * 0.52f);
-        c.scale(1f, 0.32f);
-        c.drawCircle(cx, 0, half * 1.10f, fill);
-        c.restoreToCount(sv);
-        fill.setShader(null);
-
-        rect.set(cx - half, cyc - half, cx + half, cyc + half);
-        path.reset();
-        path.addRoundRect(rect, cr, cr, Path.Direction.CW);
-        sv = c.save();
-        c.clipPath(path);
-
-        if (cover != null && !cover.isRecycled()) {
-            int bw = cover.getWidth(), bh = cover.getHeight();
-            float sc = Math.max(s * scale / bw, s * scale / bh);
-            int cw = (int) Math.min(bw, (s * scale) / sc);
-            int ch2 = (int) Math.min(bh, (s * scale) / sc);
-            int sx = (bw - cw) / 2, sy = (bh - ch2) / 2;
-            srcRect.set(sx, sy, sx + cw, sy + ch2);
-            dstRect.set(rect);
-            bmpPaint.setFilterBitmap(true);
-            bmpPaint.setAntiAlias(true);
-            c.drawBitmap(cover, srcRect, dstRect, bmpPaint);
-        } else {
-            fill.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-                    new int[]{mix(0xFF2A2A36, accent, 0.45f), 0xFF16161E}, null, Shader.TileMode.CLAMP));
-            c.drawRect(rect, fill);
-            fill.setShader(null);
-        }
-        // 很轻的高光，别糊住画面
-        fill.setShader(new LinearGradient(rect.left, rect.top, rect.left, rect.bottom,
-                new int[]{0x1AFFFFFF, 0x00FFFFFF, 0x00000000, 0x26000000},
-                new float[]{0f, 0.34f, 0.66f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(rect, fill);
-        fill.setShader(null);
-        c.restore();
-
-        stroke.setColor(0x2EFFFFFF);
-        stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 0.9f)));
-        c.drawRoundRect(rect, cr, cr, stroke);
-
-        // 换句瞬间：贴着封面走一圈淡淡的光
-        if (kick > 0f) {
-            float u = 1f - kick;
-            stroke.setColor((accent & 0x00FFFFFF) | (((int) (80 * kick * kick)) << 24));
-            stroke.setStrokeWidth(Math.max(1f, Icons.dp(getContext(), 1.4f)));
-            float rr = half * (1.06f + u * 0.30f);
-            c.drawRoundRect(cx - rr, cyc - rr, cx + rr, cyc + rr, cr + rr * 0.06f, cr + rr * 0.06f, stroke);
-        }
-    }
-
-    // ---------- 每行文本的宽度适配（太长就缩字号，保证单行不裁） ----------
-    private void ensureFit(float base, float maxW) {
-        if (fit.length != lines.size()) fit = new float[lines.size()];
-        if (Math.abs(fitBase - base) < 0.01f && Math.abs(fitW - maxW) < 0.5f) return;
-        fitBase = base;
-        fitW = maxW;
-        text.setTextSize(base);
-        text.setFakeBoldText(true);
-        for (int i = 0; i < lines.size(); i++) {
-            float w = text.measureText(lines.get(i)[1]);
-            fit[i] = w > maxW && w > 0 ? maxW / w : 1f;
-        }
-    }
-
-    private void drawSideLine(Canvas c, int i, float cx, float cy, float gap, float base,
-                              float maxW, long sys) {
-        float d = i - scrollF;
-        float ad = Math.abs(d);
-        if (ad > 3.05f) return;
-        float y = cy + d * gap;
-        float sc = 1f / (1f + 0.30f * ad);
-        float a = ad <= 0.28f ? 1f : Math.max(0.05f, 1f - (ad - 0.28f) * 0.34f);
-
-        float size = base * sc * fit[i];
-        text.setTextSize(size);
-        text.setFakeBoldText(ad < 0.8f);
+    private void drawSmall(Canvas c, Lyr L, float cx, float y, float alpha) {
         text.setShader(null);
         text.setShadowLayer(0, 0, 0, 0);
-        text.setColor(0xFFF1F3F7);
-        text.setAlpha((int) (a * 150));
-        float tw = text.measureText(lines.get(i)[1]);
-        if (tw > maxW * 1.02f) {
-            // 极端情况：字号已经缩过，仍略超就靠 clip 收边
-            int sv = c.save();
-            c.clipRect(cx - maxW / 2f, y - gap, cx + maxW / 2f, y + gap);
-            c.drawText(lines.get(i)[1], cx, y, text);
-            c.restoreToCount(sv);
-        } else {
-            c.drawText(lines.get(i)[1], cx, y, text);
-        }
-    }
-
-    private void drawCurrentLine(Canvas c, int i, float cx, float cy, float gap, float base,
-                                 float maxW, long t, long sys) {
-        String str = lines.get(i)[1];
-        float d = i - scrollF;
-        float ad = Math.abs(d);
-        float sc = 1f / (1f + 0.24f * ad);
-        // 换句回弹：从 1.06 落回 1，带一点过冲
-        float since = (sys - lineAt) / 1000f;
-        float pop = 0f;
-        if (since < 0.6f) {
-            float k = since / 0.6f;
-            pop = 0.055f * (float) Math.exp(-4.2 * k) * (float) Math.cos(k * 9.5f);
-        }
-        sc *= (1f + pop);
-        float y = cy + d * gap;
-        float size = base * sc * fit[i];
-
-        // 换句时的柔光扩散（在字后面）
-        if (since >= 0f && since < 0.55f) {
-            float u = since / 0.55f;
-            float rx = maxW * (0.22f + u * 0.30f);
-            float ry = size * (1.30f + u * 0.85f);
-            fill.setShader(new RadialGradient(cx, y - size * 0.32f, Math.max(rx, ry),
-                    new int[]{(accent & 0x00FFFFFF) | (((int) (56 * (1f - u) * (1f - u))) << 24), 0x00000000},
-                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-            int sv = c.save();
-            c.translate(cx, y - size * 0.32f);
-            c.scale(1f, ry / Math.max(rx, ry));
-            c.translate(-cx, -(y - size * 0.32f));
-            c.drawCircle(cx, y - size * 0.32f, Math.max(rx, ry), fill);
-            c.restoreToCount(sv);
-            fill.setShader(null);
-        }
-
-        text.setTextSize(size);
-        text.setFakeBoldText(true);
-        text.setShader(null);
-
-        float tw = text.measureText(str);
-        boolean clip = tw > maxW * 1.02f;
-        int lock = -1;
-        if (clip) {
-            lock = c.save();
-            c.clipRect(cx - maxW / 2f, y - gap * 1.5f, cx + maxW / 2f, y + gap * 0.9f);
-        }
-
-        // 1) 未唱部分：半透明白
+        text.setFakeBoldText(false);
+        text.setTextSize(L.size);
         text.setColor(0xFFFFFFFF);
-        text.setAlpha(150);
-        text.setShadowLayer(Icons.dp(getContext(), 6), 0, Icons.dp(getContext(), 1.5f), 0x80000000);
-        c.drawText(str, cx, y, text);
-
-        // 2) 已唱部分：主色提亮，从左到右裁着画过去
-        float prog = progressOf(i, t);
-        if (prog > 0.001f) {
-            float left = cx - tw / 2f;
-            int sv = c.save();
-            c.clipRect(left - 2f, y - size * 2.2f, left + tw * prog + 1f, y + size * 1.2f);
-            text.setAlpha(255);
-            text.setColor(mix(accent, 0xFFFFFFFF, 0.42f));
-            text.setShadowLayer(Icons.dp(getContext(), 10), 0, 0, (accent & 0x00FFFFFF) | 0x66000000);
-            c.drawText(str, cx, y, text);
-            c.restoreToCount(sv);
+        float rowH = L.size * 1.30f;
+        float y0 = y - (L.rows - 1) * rowH / 2f + L.size * 0.34f;
+        for (int k = 0; k < L.s.length(); k++) {
+            char ch = L.s.charAt(k);
+            if (Character.isWhitespace(ch)) continue;
+            text.setAlpha((int) (255 * alpha));
+            c.drawText(String.valueOf(ch), cx + L.chX[k], y0 + L.rowOf[k] * rowH, text);
         }
-        text.setShadowLayer(0, 0, 0, 0);
-
-        // 3) 唱到哪：句下一条跟着走的细线
-        if (tw > 1f) {
-            float lineW = Math.min(tw, maxW) * 0.72f;
-            float lx = cx - lineW / 2f;
-            float ly = y + size * 0.62f;
-            float th = Math.max(Icons.dp(getContext(), 2f), size * 0.045f);
-            stroke.setStrokeWidth(th);
-            stroke.setColor(0x26FFFFFF);
-            c.drawLine(lx, ly, lx + lineW, ly, stroke);
-            stroke.setColor(mix(accent, 0xFFFFFFFF, 0.30f));
-            stroke.setAlpha(230);
-            c.drawLine(lx, ly, lx + lineW * prog, ly, stroke);
-            stroke.setAlpha(255);
-        }
-
-        if (clip && lock >= 0) c.restoreToCount(lock);
     }
 
-    private void drawHint(Canvas c, int w, int h, int idx) {
+    private void drawCurrent(Canvas c, float cx, float cy, long t, float alpha,
+                             float inScale) {
+        Lyr L = cur;
+        int n = L.s.length();
+        float size = L.size * inScale;
+        float rowH = size * 1.34f;
+        float y0 = cy - (L.rows - 1) * rowH / 2f + size * 0.34f;   // 第一行的基线
+
+        text.setShader(null);
+        text.setShadowLayer(0, 0, 0, 0);
+        text.setFakeBoldText(true);
+        text.setTextSize(size);
+
+        int accentBright = mix(accent, 0xFFFFFFFF, 0.55f);
+
+        for (int k = 0; k < n; k++) {
+            char ch = L.s.charAt(k);
+            if (Character.isWhitespace(ch)) continue;
+            float cs = L.cs[k], ce = L.ce[k];
+            float target;
+            if (t <= cs) target = 0f;
+            else if (t >= ce) target = 1f;
+            else target = (t - cs) / Math.max(1f, ce - cs);
+
+            // 轻微平滑，让逐字颜色过渡顺一点
+            float prev = k < charAnim.length ? charAnim[k] : 0f;
+            float anim = prev + (target - prev) * 0.34f;
+            if (Math.abs(anim - target) < 0.02f) anim = target;
+            if (k < charAnim.length) charAnim[k] = anim;
+
+            float age = t - ce;
+            float glow;
+            if (t >= cs && t < ce) {
+                glow = 1f;
+            } else if (age >= 0 && age < 560f) {
+                glow = 1f - age / 560f;
+            } else {
+                glow = 0f;
+            }
+            glow *= glow;
+
+            // 正在唱的字轻微上浮，像一个字被气流托起来
+            float rise = 0f;
+            if (t >= cs && t < ce) {
+                float p = (t - cs) / Math.max(1f, ce - cs);
+                rise = (float) Math.sin(Math.PI * p) * 5f * getResources().getDisplayMetrics().density;
+            }
+
+            int col = mix(0xFFFFFFFF, accentBright, glow * 0.92f);
+            float a = (0.40f + 0.60f * anim) * alpha;
+            text.setColor(col);
+            text.setAlpha((int) (255 * clamp(a, 0f, 1f)));
+            float dx = getResources().getDisplayMetrics().density;
+            if (glow > 0.02f) {
+                text.setShadowLayer(8f * dx * (0.4f + 0.6f * glow), 0, 0,
+                        (accent & 0x00FFFFFF) | (((int) (150 * glow)) << 24));
+            } else {
+                text.setShadowLayer(3f * dx, 0, 1.2f * dx, 0x99000000);
+            }
+            float x = cx + L.chX[k];
+            float y = y0 + L.rowOf[k] * rowH - rise;
+            c.drawText(String.valueOf(ch), x, y, text);
+        }
+        text.setShadowLayer(0, 0, 0, 0);
+        text.setAlpha(255);
+    }
+
+    private void drawHint(Canvas c, int w, int h) {
         float cx = w / 2f;
-        float cy = h * 0.66f;
+        float cy = h * 0.50f;
         text.setShader(null);
         text.setShadowLayer(0, 0, 0, 0);
         text.setFakeBoldText(false);
@@ -774,7 +609,9 @@ public class FoliaStageView extends View implements SensorEventListener {
                 (int) (ab + (bb - ab) * t));
     }
 
-    // ==================== 触摸：拖一下封面会晃；点其它句直接跳过去 ====================
+    // ==================== 触摸：点中间暂停，点上/下邻句跳到那一句 ====================
+
+    private float downX = 0f, downY = 0f;
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
@@ -782,69 +619,34 @@ public class FoliaStageView extends View implements SensorEventListener {
             case MotionEvent.ACTION_DOWN:
                 downX = e.getX();
                 downY = e.getY();
-                lastX = downX;
-                lastY = downY;
-                lastMoveAt = SystemClock.uptimeMillis();
-                dragging = true;
-                moved = false;
-                yawVel = 0f;
-                pitchVel = 0f;
                 return true;
-            case MotionEvent.ACTION_MOVE: {
-                float x = e.getX(), y = e.getY();
-                float dx = x - downX, dy = y - downY;
-                if (!moved && (Math.abs(dx) > Icons.dp(getContext(), 6) || Math.abs(dy) > Icons.dp(getContext(), 6))) {
-                    moved = true;
+            case MotionEvent.ACTION_UP: {
+                float dx = e.getX() - downX, dy = e.getY() - downY;
+                if (Math.abs(dx) > Icons.dp(getContext(), 8) || Math.abs(dy) > Icons.dp(getContext(), 8)) {
+                    return true;
                 }
-                if (moved) {
-                    float stepX = x - lastX;
-                    float stepY = y - lastY;
-                    long dt = Math.max(8, SystemClock.uptimeMillis() - lastMoveAt);
-                    dragYaw = clamp(dragYaw + stepX * 0.22f, -34f, 34f);
-                    dragPitch = clamp(dragPitch + stepY * 0.12f, -16f, 16f);
-                    yawVel = clamp(stepX * 0.22f * 16f / dt, -3.0f, 3.0f);
-                    pitchVel = clamp(stepY * 0.12f * 16f / dt, -1.8f, 1.8f);
-                    lastX = x;
-                    lastY = y;
-                    lastMoveAt = SystemClock.uptimeMillis();
-                    invalidate();
-                }
-                return true;
-            }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL: {
-                dragging = false;
-                if (!moved && e.getActionMasked() == MotionEvent.ACTION_UP) {
-                    yawVel = 0f;
-                    pitchVel = 0f;
-                    if (state == STATE_EMPTY) {
-                        if (onRetry != null) onRetry.run();
-                    } else if (state == STATE_READY) {
-                        boolean hit = false;
-                        if (onSeek != null && !lines.isEmpty()) {
-                            int w = getWidth();
-                            int h = getHeight();
-                            float base = Math.min(Math.min(w * 0.070f, h * 0.050f), Icons.dp(getContext(), 30)) * scaleMul;
-                            float gap = base * 2.05f;
-                            float cy = h * 0.665f;
-                            int cur = Math.max(0, indexAt(now()));
-                            cur = Math.min(cur, lines.size() - 1);
-                            int slot = cur + Math.round((e.getY() - cy) / gap);
-                            if (slot >= 0 && slot < lines.size() && slot != cur) {
-                                float slotY = cy + (slot - cur) * gap;
-                                if (Math.abs(e.getY() - slotY) < gap * 0.46f) {
-                                    Haptics.tap(FoliaStageView.this);
-                                    onSeek.onSeek(time(slot));
-                                    hit = true;
-                                }
-                            }
+                if (state == STATE_EMPTY) {
+                    if (onRetry != null) onRetry.run();
+                } else if (state == STATE_READY && cur != null) {
+                    int w = getWidth();
+                    int h = getHeight();
+                    float cy = h * 0.470f;
+                    float base = baseSize(w, h);
+                    float halfBlock = cur.blockH * 0.5f + base * 0.25f;
+                    if (Math.abs(e.getY() - cy) <= halfBlock) {
+                        if (onTap != null) onTap.run();
+                    } else if (onSeek != null) {
+                        int curI = Math.max(0, indexAt(now()));
+                        int target = e.getY() < cy ? curI - 1 : curI + 1;
+                        if (target >= 0 && target < lines.size()) {
+                            Haptics.tap(FoliaStageView.this);
+                            onSeek.onSeek(time(target));
                         }
-                        if (!hit && onTap != null) onTap.run();
-                    } else if (onTap != null) {
-                        onTap.run();
                     }
-                    performClick();
+                } else if (onTap != null) {
+                    onTap.run();
                 }
+                performClick();
                 return true;
             }
             default:

@@ -3,7 +3,6 @@ package com.xiaoling.pro;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
@@ -16,7 +15,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 工具页：和蛋蛋分享库一模一样的十二张卡，配色、字号、图标全按它的来。
+ * 工具页：版式还是原版那两列十二张卡（左上标题+两行说明、右下大图标），
+ * 但材质换成小灵 Pro 自己的液态玻璃，跟首页、软件页一套手感。
  *
  * 三张音乐卡进同一个播放器，进去以后在顶部切源（酷我 / QQ / 网易云）。
  */
@@ -60,18 +60,12 @@ public final class ToolsPanel {
             "buyer", "beauty", "avatar"
     };
 
-    private static final int[] C1 = {
+    /** 每张卡一个主色，只用来点右下角那团光晕，不再铺整张渐变 */
+    private static final int[] ACCENT = {
             0xFFE06965, 0xFF11B14F, 0xFFDA2A13,
             0xFFB65367, 0xFF604687, 0xFF0079FE,
             0xFF97746E, 0xFF2697B5, 0xFF1A5460,
             0xFF6E76BF, 0xFF516473, 0xFF4CAF50
-    };
-
-    private static final int[] C2 = {
-            0xFFFCB189, 0xFFF7C913, 0xFFFEF6F4,
-            0xFF531852, 0xFF535F93, 0xFF01B9FF,
-            0xFFB1928D, 0xFF61CBE3, 0xFF61A27A,
-            0xFF3D87C6, 0xFF30384F, 0xFF4CAF50
     };
 
     private static final int[] ICON = {
@@ -83,11 +77,14 @@ public final class ToolsPanel {
 
     public static void build(final Activity a, final LinearLayout box, final Host host) {
         box.removeAllViews();
-        box.setBackgroundColor(0xFFF3F4F6);
+        box.setBackgroundColor(0x00000000);
+        box.setClipToPadding(false);
+        int side = Icons.dp(a, 16);
+        box.setPadding(side, 0, side, 0);
 
         box.addView(header(a));
 
-        int pad = Icons.dp(a, 10);
+        int gap = Icons.dp(a, 6);
         LinearLayout row = null;
         for (int i = 0; i < NAME.length; i++) {
             if (i % 2 == 0) {
@@ -95,9 +92,7 @@ public final class ToolsPanel {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.leftMargin = pad;
-                rlp.rightMargin = pad;
-                if (i == 0) rlp.topMargin = Icons.dp(a, 12);
+                if (i == 0) rlp.topMargin = Icons.dp(a, 4);
                 row.setLayoutParams(rlp);
                 box.addView(row);
             }
@@ -105,10 +100,10 @@ public final class ToolsPanel {
             View card = card(a, idx);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            clp.leftMargin = Icons.dp(a, 5);
-            clp.rightMargin = Icons.dp(a, 5);
-            clp.topMargin = Icons.dp(a, 5);
-            clp.bottomMargin = Icons.dp(a, 5);
+            clp.leftMargin = gap;
+            clp.rightMargin = gap;
+            clp.topMargin = gap;
+            clp.bottomMargin = gap;
             card.setLayoutParams(clp);
             card.setOnClickListener(v -> {
                 Haptics.tap(a);
@@ -117,34 +112,44 @@ public final class ToolsPanel {
             row.addView(card);
         }
 
-        View gap = new View(a);
-        gap.setLayoutParams(new LinearLayout.LayoutParams(
+        View tail = new View(a);
+        tail.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(a, 96)));
-        box.addView(gap);
+        box.addView(tail);
     }
 
-    /** 绿色顶栏：工具 + 副标题 + 分享 */
+    /** 顶栏跟首页 pageHead 同款：大标题 + 小字 + 右边一颗玻璃分享钮 */
     private static View header(final Activity a) {
         LinearLayout head = new LinearLayout(a);
-        head.setOrientation(LinearLayout.VERTICAL);
-        head.setBackgroundColor(0xFF4CAF50);
-        head.setPadding(Icons.dp(a, 20), Icons.dp(a, 22), Icons.dp(a, 16), Icons.dp(a, 12));
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(Icons.dp(a, 4), Icons.dp(a, 4), Icons.dp(a, 4), Icons.dp(a, 10));
 
-        LinearLayout r1 = new LinearLayout(a);
-        r1.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(a);
-        title.setText("工具");
-        title.setTextSize(24f);
-        title.setTextColor(Color.WHITE);
-        title.getPaint().setFakeBoldText(true);
-        r1.addView(title, new LinearLayout.LayoutParams(0,
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageView share = new ImageView(a);
-        share.setImageResource(R.drawable.ic_share);
-        share.setImageTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        share.setPadding(Icons.dp(a, 10), Icons.dp(a, 10), Icons.dp(a, 10), Icons.dp(a, 10));
+        TextView title = Icons.label(a, "工具", 26f, 0xFFF7F0EB);
+        Icons.bold(title);
+        title.setLetterSpacing(0.03f);
+        col.addView(title);
+
+        TextView sub = Icons.label(a, "你想要的工具应有尽有", 11f, 0x73F7F0EB);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(a, 5);
+        sub.setLayoutParams(slp);
+        col.addView(sub);
+        head.addView(col);
+
+        LinearLayout share = new LinearLayout(a);
+        share.setGravity(Gravity.CENTER);
+        share.setBackground(new GlassDrawable(share, Icons.dp(a, 20)));
+        Icons.press(share);
+        ImageView iv = new ImageView(a);
+        Icons.set(iv, "share", 0xCCFFF1E6);
+        share.addView(iv, new LinearLayout.LayoutParams(Icons.dp(a, 20), Icons.dp(a, 20)));
         share.setOnClickListener(v -> {
             try {
                 Intent i = new Intent(Intent.ACTION_SEND);
@@ -156,55 +161,50 @@ public final class ToolsPanel {
                 Toast.makeText(a, "没有能分享的应用", Toast.LENGTH_SHORT).show();
             }
         });
-        r1.addView(share, new LinearLayout.LayoutParams(Icons.dp(a, 42), Icons.dp(a, 42)));
-        head.addView(r1);
-
-        TextView sub = new TextView(a);
-        sub.setText("你想要的工具应有尽有");
-        sub.setTextSize(12f);
-        sub.setTextColor(0xE6FFFFFF);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Icons.dp(a, 1);
-        sub.setLayoutParams(slp);
-        head.addView(sub);
+        head.addView(share, new LinearLayout.LayoutParams(Icons.dp(a, 40), Icons.dp(a, 40)));
         return head;
     }
 
     private static View card(Activity a, int i) {
         FrameLayout card = new FrameLayout(a);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, new int[]{C1[i], C2[i]});
-        bg.setCornerRadius(Icons.dp(a, 12));
-        card.setBackground(bg);
-        card.setClipToOutline(true);
+        card.setBackground(new GlassDrawable(card, Icons.dp(a, 22)));
         card.setClickable(true);
+        card.setMinimumHeight(Icons.dp(a, 112));
+
+        // 右下角一团主色光晕，玻璃底下透出来，每张卡有各自的色而不吵
+        View glow = new View(a);
+        GradientDrawable gGlow = new GradientDrawable();
+        gGlow.setShape(GradientDrawable.OVAL);
+        gGlow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        gGlow.setGradientRadius(Icons.dp(a, 40));
+        gGlow.setGradientCenter(0.5f, 0.5f);
+        gGlow.setColors(new int[]{(ACCENT[i] & 0x00FFFFFF) | 0x55FFFFFF, 0x00000000});
+        glow.setBackground(gGlow);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
+                Icons.dp(a, 86), Icons.dp(a, 86));
+        glp.gravity = Gravity.END | Gravity.BOTTOM;
+        glp.rightMargin = Icons.dp(a, -4);
+        glp.bottomMargin = Icons.dp(a, -8);
+        card.addView(glow, glp);
 
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Icons.dp(a, 12), Icons.dp(a, 12), Icons.dp(a, 12), Icons.dp(a, 12));
+        col.setPadding(Icons.dp(a, 14), Icons.dp(a, 13), Icons.dp(a, 14), Icons.dp(a, 14));
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         col.setLayoutParams(clp);
 
-        TextView name = new TextView(a);
-        name.setText(NAME[i]);
-        name.setTextSize(16f);
-        name.setTextColor(Color.WHITE);
-        name.getPaint().setFakeBoldText(true);
+        TextView name = Icons.label(a, NAME[i], 15f, 0xFFF7F2ED);
+        Icons.bold(name);
         name.setMaxLines(1);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
 
-        TextView desc = new TextView(a);
-        desc.setText(DESC[i]);
-        desc.setTextSize(10f);
-        desc.setTextColor(Color.WHITE);
-        desc.getPaint().setFakeBoldText(true);
-        desc.setLineSpacing(Icons.dp(a, 1), 1f);
+        TextView desc = Icons.label(a, DESC[i], 10.5f, 0x8CFFFFFF);
+        desc.setLineSpacing(Icons.dp(a, 1.5f), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = Icons.dp(a, 4);
+        dlp.topMargin = Icons.dp(a, 5);
         desc.setLayoutParams(dlp);
         col.addView(desc);
 
@@ -213,15 +213,13 @@ public final class ToolsPanel {
         ImageView ic = new ImageView(a);
         ic.setImageResource(ICON[i]);
         ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ic.setAdjustViewBounds(true);
-        ic.setTranslationY(Icons.dp(a, 8));
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
-                Icons.dp(a, 58), Icons.dp(a, 56));
+                Icons.dp(a, 54), Icons.dp(a, 54));
         ilp.gravity = Gravity.END | Gravity.BOTTOM;
-        ilp.rightMargin = Icons.dp(a, 6);
+        ilp.rightMargin = Icons.dp(a, 4);
+        ilp.bottomMargin = Icons.dp(a, 2);
         card.addView(ic, ilp);
 
-        card.setMinimumHeight(Icons.dp(a, 96));
         return card;
     }
 

@@ -37,10 +37,16 @@ public class DownloadUtil {
     /** 后台线程下载到「下载/XiaoLingPro」目录，回调已切回主线程 */
     public static void download(final Context ctx, final String url, final String fileName,
                                 final String mime, final Callback cb) {
+        download(ctx, url, fileName, mime, null, cb);
+    }
+
+    /** 带 Referer 的重载：蓝奏这类防盗链的站要带上它 */
+    public static void download(final Context ctx, final String url, final String fileName,
+                                final String mime, final String referer, final Callback cb) {
         final DownloadCenter.Task task = DownloadCenter.begin(ctx, fileName);
         new Thread(() -> {
             try {
-                String savedPath = doDownload(ctx, url, fileName, mime, task);
+                String savedPath = doDownload(ctx, url, fileName, mime, task, referer);
                 DownloadCenter.finish(task, savedPath);
                 if (cb != null) cb.onDone(savedPath);
             } catch (Exception e) {
@@ -186,15 +192,20 @@ public class DownloadUtil {
     }
 
     private static String doDownload(Context ctx, String url, String fileName, String mime) throws Exception {
-        return doDownload(ctx, url, fileName, mime, null);
+        return doDownload(ctx, url, fileName, mime, (DownloadCenter.Task) null, null);
     }
 
     private static String doDownload(Context ctx, String url, String fileName, String mime,
                                      DownloadCenter.Task task) throws Exception {
+        return doDownload(ctx, url, fileName, mime, task, null);
+    }
+
+    private static String doDownload(Context ctx, String url, String fileName, String mime,
+                                     DownloadCenter.Task task, String referer) throws Exception {
         Request req = new Request.Builder()
                 .url(url)
-                .header("User-Agent", UA)
-                .header("Referer", "https://www.douyin.com/")
+                .header("User-Agent", referer == null ? UA : Src.UA)
+                .header("Referer", referer == null ? "https://www.douyin.com/" : referer)
                 .build();
 
         Response resp = CLIENT.newCall(req).execute();

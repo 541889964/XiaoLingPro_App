@@ -143,59 +143,45 @@ public class BeautyActivity extends Activity {
         pv.setPlayer(player);
         player.setRepeatMode(Player.REPEAT_MODE_ONE);
         player.addListener(new Player.Listener() {
+            private int fails = 0;
+
             @Override
             public void onPlayerError(com.google.android.exoplayer2.PlaybackException e) {
-                tip.setText("这个片源没播出来，点「换一个」");
-                tip.setVisibility(View.VISIBLE);
+                if (fails < 2) {
+                    fails++;
+                    pv.post(() -> next());
+                } else {
+                    fails = 0;
+                    tip.setText("这个源没播出来，换一个接口试试");
+                    tip.setVisibility(View.VISIBLE);
+                }
             }
 
             @Override
             public void onPlaybackStateChanged(int st) {
-                if (st == Player.STATE_READY) tip.setVisibility(View.GONE);
+                if (st == Player.STATE_READY) {
+                    fails = 0;
+                    tip.setVisibility(View.GONE);
+                }
             }
         });
 
         next();
     }
 
+    /** 直接把接口地址丢给 ExoPlayer：它自己会跟 302 到真实 mp4，比先 probe 一圈快很多 */
     private void next() {
         tip.setText("正在取一个视频…");
         tip.setVisibility(View.VISIBLE);
         player.stop();
-        player.clearMediaItems();
-        final int n = seq++;
         final String base = currentApi();
-        new Thread(() -> {
-            String hit = null;
-            String last = null;
-            String api = base;
-            if (api.endsWith("pg=")) api = api + (1 + (int) (Math.random() * 400));
-            else api = api + (api.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
-            try {
-                String[] p = Src.probe(api);
-                String ct = p[1] == null ? "" : p[1].toLowerCase();
-                if (ct.startsWith("video") || p[0].matches(".*\\.(mp4|m3u8|mov)(\\?.*)?$")) {
-                    hit = p[0];
-                }
-                last = ct.isEmpty() ? "没给视频" : ct;
-            } catch (Exception e) {
-                last = e.getMessage();
-            }
-            final String okUrl = hit;
-            final String why = last;
-            Src.UI.post(() -> {
-                if (isFinishing()) return;
-                if (okUrl == null) {
-                    tip.setText("接口都没响应" + (why == null ? "" : "（" + why + "）"));
-                    tip.setVisibility(View.VISIBLE);
-                    return;
-                }
-                currentUrl = okUrl;
-                player.setMediaItem(MediaItem.fromUri(Uri.parse(okUrl)));
-                player.prepare();
-                player.setPlayWhenReady(true);
-            });
-        }).start();
+        String api = base;
+        if (api.endsWith("pg=")) api = api + (1 + (int) (Math.random() * 400));
+        else api = api + (api.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+        currentUrl = api;
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(api)));
+        player.prepare();
+        player.setPlayWhenReady(true);
     }
 
     private String currentApi() {
@@ -303,18 +289,31 @@ public class BeautyActivity extends Activity {
             Toast.makeText(this, "还没取到视频", Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(currentUrl));
-            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES,
-                    "xiaoling_" + System.currentTimeMillis() + ".mp4");
-            r.allowScanningByMediaScanner();
-            dm.enqueue(r);
-            Toast.makeText(this, "已开始下载，存到 Movies", Toast.LENGTH_SHORT).show();
-        } catch (Exception e) {
-            Toast.makeText(this, "保存失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        final String api = currentUrl;
+        Toast.makeText(this, "正在解析视频地址…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String real = null;
+            try {
+                real = Src.probe(api)[0];
+            } catch (Exception ignored) {
+            }
+            final String u = real == null ? api : real;
+            Src.UI.post(() -> {
+                try {
+                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                    DownloadManager.Request r = new DownloadManager.Request(Uri.parse(u));
+                    r.addRequestHeader("User-Agent", Src.UA);
+                    r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    r.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES,
+                            "xiaoling_" + System.currentTimeMillis() + ".mp4");
+                    r.allowScanningByMediaScanner();
+                    dm.enqueue(r);
+                    Toast.makeText(this, "已开始下载，存到 Movies", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(this, "保存失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
     }
 
     @Override
