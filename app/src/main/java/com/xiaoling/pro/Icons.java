@@ -21,6 +21,18 @@ public final class Icons {
     private Icons() {
     }
 
+    /** 两色线性混合，t=0 取 a，t=1 取 b */
+    public static int mix(int a, int b, float t) {
+        if (t <= 0f) return a;
+        if (t >= 1f) return b;
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        return 0xFF000000
+                | (Math.round(ar + (br - ar) * t) << 16)
+                | (Math.round(ag + (bg - ag) * t) << 8)
+                | Math.round(ab + (bb - ab) * t);
+    }
+
     public static void set(ImageView v, String name, int color) {
         if (v == null) return;
         v.setImageDrawable(new IconDrawable(name, color));

@@ -871,7 +871,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         startService(si);
         seekBar.setProgress((int) target);
         tvPos.setText(fmt(target));
-        lyricView.setPosition(target, true);
+        lyricView.jumpTo(target, true);
         if (foliaSeek != null) {
             foliaSeek.setProgress((int) target);
             foliaPos.setText(fmt(target));
@@ -1074,8 +1074,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
                     foliaLyric.setLyric(info.lyric, info.source == null ? "" : info.source);
                 }
                 // 缓存命中时歌词可能在第一条进度广播前就装好，直接定位到当前位置，不滚动追帧
-                lyricView.snapTo(currentPos, playingNow);
-                if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
+                // （用预测钟此刻的位置，而不是上一条广播里的旧位置，否则等于把钟拨慢半拍）
+                lyricView.snapTo(lyricView.positionNow(), playingNow);
+                if (foliaLyric != null) foliaLyric.resetPosition(foliaLyric.positionNow(), true);
             } else {
                 retryLyric(rid, name, singer, 0);
             }
@@ -1096,8 +1097,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 if (!rid.equals(boundRid)) return;
                 if (again != null && again.lyric != null && !again.lyric.isEmpty()) {
                     lyricView.setLyric(again.lyric, again.source == null ? "" : again.source);
-                    lyricView.snapTo(currentPos, playingNow);
-                    if (foliaLyric != null) foliaLyric.resetPosition(currentPos, true);
+                    lyricView.snapTo(lyricView.positionNow(), playingNow);
+                    if (foliaLyric != null) {
+                        foliaLyric.setLyric(again.lyric, again.source == null ? "" : again.source);
+                        foliaLyric.resetPosition(foliaLyric.positionNow(), true);
+                    }
                 } else {
                     retryLyric(rid, name, singer, round + 1);
                 }
@@ -1227,6 +1231,8 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 boolean want = intent.getBooleanExtra("want", playing);
                 long pos = intent.getLongExtra("pos", 0);
                 long dur = intent.getLongExtra("dur", 0);
+                // 服务端采样时刻：预测钟从这里往前外推，广播晚到多少都不影响
+                long at = intent.getLongExtra("at", 0);
                 currentPos = pos;
                 // 刚松手的那 0.9 秒里，如果广播还是拖动前的旧位置，界面先按住目标位置
                 long uiPos = pos;
@@ -1271,6 +1277,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                         currentCover = "";
                         syncFolia();
                         lyricView.setOffset(offsetOf(rid));
+                        if (foliaLyric != null) foliaLyric.setOffset(offsetOf(rid));
                         bindMeta(rid);
                     }
                 }
@@ -1281,12 +1288,15 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 speedIndex = speedIndexOf(speed);
                 tvSpeed.setText(formatSpeed(speed));
 
-                lyricView.setPosition(uiPos, playing);
+                long atEff = (uiPos == pos && at > 0) ? at : SystemClock.uptimeMillis();
+                lyricView.setSpeed(speed);
+                lyricView.setPosition(uiPos, playing, atEff);
+                if (foliaLyric != null) foliaLyric.setSpeed(speed);
                 playingNow = playing;
                 if (normalDisc != null) normalDisc.setSpinning(playing && !foliaOn);
                 if (aura != null) aura.setPlaying(want);
                 if (foliaOn) {
-                    if (foliaLyric != null) foliaLyric.setPosition(uiPos, playing);
+                    if (foliaLyric != null) foliaLyric.setPosition(uiPos, playing, atEff);
                     if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
                     if (foliaSinger != null) foliaSinger.setText(currentSinger);
                     if (foliaPlay != null) Icons.set(foliaPlay, want ? "pause" : "play", 0xFF5A2A34);

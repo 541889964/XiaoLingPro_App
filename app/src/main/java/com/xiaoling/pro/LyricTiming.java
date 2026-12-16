@@ -135,6 +135,42 @@ public final class LyricTiming {
         return new long[][]{st, en};
     }
 
+    /**
+     * 把逐字时间从「相对行首」换算到绝对时间轴（整个歌词控件都以播放位置 ms 为时间轴）。
+     *
+     * KRC / YRC 经 MusicApi.parseWordLyric 解析后，store 里存的第 3 项都是相对本行行首
+     * 的偏移（首字从 0 开始）。这里统一加上行首时间；同时兼容极少数直接给绝对时间的
+     * 旧数据（首字偏移已经落在行首之后）。
+     *
+     * @param lineStart 本行行首时间（ms）
+     * @param wt        decodeWords() 的结果 {starts[], ends[]}（相对行首）
+     * @return {绝对起唱[], 绝对唱完[]}；数据不合法返回 null
+     */
+    public static float[][] absoluteWords(long lineStart, long[][] wt) {
+        if (wt == null || wt[0] == null || wt[1] == null) return null;
+        int n = wt[0].length;
+        if (n == 0 || wt[1].length != n) return null;
+        long base = (lineStart > 0 && wt[0][0] >= lineStart) ? 0 : lineStart;
+        float[] cs = new float[n];
+        float[] ce = new float[n];
+        for (int k = 0; k < n; k++) {
+            cs[k] = base + wt[0][k];
+            ce[k] = Math.max(cs[k] + 30f, base + wt[1][k]);
+        }
+        return new float[][]{cs, ce};
+    }
+
+    /** 有逐字时间时，一句真正唱到哪（ms，绝对时间轴）：最后一个字结束 + 余韵，不越过下一句 */
+    public static long wordsEnd(long lineStart, long nextStart, long[][] wt, long holdMs) {
+        if (wt == null || wt[1] == null || wt[1].length == 0) return lineStart;
+        long base = (lineStart > 0 && wt[0][0] >= lineStart) ? 0 : lineStart;
+        long maxEnd = 0;
+        for (int k = 0; k < wt[1].length; k++) maxEnd = Math.max(maxEnd, wt[1][k]);
+        long end = base + maxEnd + holdMs;
+        if (nextStart > lineStart) end = Math.min(end, nextStart - 60);
+        return Math.max(lineStart + 300, end);
+    }
+
     static long timeOf(String[] line) {
         try {
             return Long.parseLong(line[0]);

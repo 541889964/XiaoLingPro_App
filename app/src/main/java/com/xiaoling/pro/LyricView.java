@@ -58,8 +58,8 @@ public class LyricView extends View {
     private android.graphics.LinearGradient fadeTop;
     private android.graphics.LinearGradient fadeBottom;
 
-    private long basePos = 0;
-    private long baseAt = 0;
+    /** 预测钟（带采样时刻 + 倍速），和 Folia 舞台共用同一套时间算法 */
+    private final LyricClock clock = new LyricClock();
     private boolean playing = false;
     private int offsetMs = 0;
     private float pace = LyricTiming.DEFAULT_PACE;
@@ -217,8 +217,14 @@ public class LyricView extends View {
     }
 
     public void setPosition(long ms, boolean isPlaying) {
-        basePos = ms;
-        baseAt = SystemClock.uptimeMillis();
+        setPosition(ms, isPlaying, SystemClock.uptimeMillis());
+    }
+
+    /** 带采样时刻的上报同步：服务端在 atUptime 采到的位置是 ms */
+    public void setPosition(long ms, boolean isPlaying, long atUptime) {
+        long nowAt = SystemClock.uptimeMillis();
+        if (atUptime <= 0 || atUptime > nowAt) atUptime = nowAt;
+        clock.report(ms, isPlaying, atUptime, nowAt);
         playing = isPlaying;
         // 播放进度已经走到你手动停的那一行附近，就把控制权还给自动滚动
         if (holdIndex >= 0 && holdUntil > 0) {
@@ -235,10 +241,20 @@ public class LyricView extends View {
         setPosition(ms, playing);
     }
 
+    public void setSpeed(float s) {
+        clock.setSpeed(s);
+    }
+
+    /** 拖动/点歌词跳转：直接把钟钉到目标位置，不等下一帧广播 */
+    public void jumpTo(long ms, boolean isPlaying) {
+        clock.hard(ms, isPlaying, SystemClock.uptimeMillis());
+        playing = isPlaying;
+        invalidate();
+    }
+
     /** 直接定位到某句，不做从第一行滚动追上去的动画（重进页面/切歌时用） */
     public void snapTo(long ms, boolean isPlaying) {
-        basePos = ms;
-        baseAt = SystemClock.uptimeMillis();
+        clock.hard(ms, isPlaying, SystemClock.uptimeMillis());
         playing = isPlaying;
         int idx = indexAt(ms + offsetMs);
         current = idx;
@@ -247,9 +263,12 @@ public class LyricView extends View {
     }
 
     private long pos() {
-        long p = basePos;
-        if (playing) p += SystemClock.uptimeMillis() - baseAt;
-        return p + offsetMs;
+        return clock.now(SystemClock.uptimeMillis()) + offsetMs;
+    }
+
+    /** 当前预测到的播放位置（ms，不含歌词偏移；snapTo / 校时都用原始播放位置） */
+    public long positionNow() {
+        return clock.now(SystemClock.uptimeMillis());
     }
 
     private int indexAt(long ms) {

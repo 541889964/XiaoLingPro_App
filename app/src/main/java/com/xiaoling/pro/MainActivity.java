@@ -242,7 +242,7 @@ public class MainActivity extends AppCompatActivity {
     private void initStyle() {
         Glass.apply(searchBox, 27);
         Glass.apply(playerBar, 22);
-        // 底栏的底色跟页面走：首页/解析/我的 是暖黑玻璃，软件/工具 是白底绿胶囊（见 applyNavSkin）
+        // 底栏是液态玻璃 + 环境色（见 applyNavSkin / NavBarView）
         if (navBar != null) {
             navBar.setClipToOutline(true);
             applyNavSkin(TAB_HOME);
@@ -1678,17 +1678,30 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 导航 ====================
-    /** 底栏两套皮肤：软件/工具 是原版那种浅色页面 → 白底 + 实心绿胶囊；其余是暗色玻璃页面 → 暖黑玻璃 + 半透明绿胶囊 */
+    /**
+     * 底栏皮肤：跟搜索框/播放条同一套液态玻璃（GlassDrawable），按底栏在屏幕上的位置
+     * 从当前背景底片取样，壁纸/背景是什么环境色它就是什么环境色；选中胶囊用环境色。
+     * 原来那套白底/暖黑 + 硬编码绿的蛋蛋皮肤彻底删掉。
+     */
     private void applyNavSkin(int t) {
         if (navBar == null) return;
-        // 全部 tab 统一用 App 自己的暗色玻璃底栏，不再为软件/工具页切白底（会跟页面脱节）
         navBar.setLight(false);
-        GradientDrawable nav = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF2352D27, 0xF2181512});
-        nav.setCornerRadius(Icons.dp(this, 28));
-        nav.setStroke(Math.max(1, Icons.dp(this, 0.9f)), 0x38FFFFFF);
-        navBar.setBackground(nav);
+        if (!(navBar.getBackground() instanceof GlassDrawable)) {
+            navBar.setBackground(new GlassDrawable(navBar, Icons.dp(this, 28)));
+        }
         navBar.setElevation(Icons.dp(this, 10));
+    }
+
+    /** 环境色取样完成后，把选中那格的图标也染成同一环境色 */
+    private void tintNavIcons(int accent) {
+        if (navIcons == null) return;
+        int onCol = Icons.mix(accent, 0xFFFFFFFF, 0.42f);
+        for (int i = 0; i < TAB_COUNT && i < navIcons.length; i++) {
+            if (navIcons[i] == null) continue;
+            boolean on = i == tab;
+            Icons.set(navIcons[i], TAB_ICON[i], on ? onCol : 0xB3FFFFFF);
+            navLabels[i].setTextColor(on ? 0xFFFFFFFF : 0xB3FFFFFF);
+        }
     }
 
     private void initNav() {
@@ -1729,6 +1742,7 @@ public class MainActivity extends AppCompatActivity {
             navIcons[i] = ic;
             navLabels[i] = tv;
         }
+        navBar.setOnAccentListener(this::tintNavIcons);
     }
 
     /** 底栏点击：点别的页正常切；再点一次当前页 → 把它平滑滚回顶部（并给一下轻震） */
@@ -1785,11 +1799,13 @@ public class MainActivity extends AppCompatActivity {
     private void setTab(int t) {
         tab = t;
         applyNavSkin(t);
+        int navAcc = navBar != null ? navBar.accentColor() : Icons.CYAN;
+        int onNavCol = Icons.mix(navAcc, 0xFFFFFFFF, 0.42f);
         for (int i = 0; i < TAB_COUNT; i++) {
             if (navIcons[i] == null) continue;
             boolean on = i == t;
             int offColor = 0xB3FFFFFF;
-            Icons.set(navIcons[i], TAB_ICON[i], on ? 0xFFFFFFFF : offColor);
+            Icons.set(navIcons[i], TAB_ICON[i], on ? onNavCol : offColor);
             navLabels[i].setTextColor(on ? 0xFFFFFFFF : offColor);
         }
         // 选中的那格整体托起来一点，图标再弹一下，比只换颜色有"按下去"的手感

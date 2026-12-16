@@ -1152,6 +1152,8 @@ public class MusicService extends Service {
                 && player.getPlaybackState() == Player.STATE_BUFFERING);
         i.putExtra("playing", playing);
         i.putExtra("want", want);
+        // 采样时刻和位置一起发：歌词预测钟要用「采样时刻」外推，才能扣掉广播投递延迟
+        i.putExtra("at", android.os.SystemClock.uptimeMillis());
         i.putExtra("pos", player == null ? 0L : player.getCurrentPosition());
         i.putExtra("dur", player == null ? 0L : Math.max(player.getDuration(), 0L));
         i.putExtra("index", index);
