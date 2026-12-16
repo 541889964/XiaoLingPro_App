@@ -219,9 +219,11 @@ public class FoliaStageView extends View implements SensorEventListener {
     public void setPosition(long ms, boolean isPlaying) {
         long predicted = now();
         if (playing && isPlaying && Math.abs(ms - predicted) < 1500) {
-            // 上报间隔 170ms，硬跳到上报位置会让歌词每 170ms 顿一下；
-            // 小偏差只吸收 30%，时间轴保持连续，长期也不会漂。
-            ms = predicted + (long) ((ms - predicted) * 0.30f);
+            // 上报间隔约 170ms：小偏差按 58% 吸收，既不平滑到滞后，也不每帧硬跳；
+            // 偏差超过 260ms 说明真的 seek 或卡过，直接认上报值，不再慢慢追。
+            long diff = ms - predicted;
+            float k = Math.abs(diff) > 260 ? 1f : 0.58f;
+            ms = predicted + (long) (diff * k);
         }
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
@@ -307,6 +309,8 @@ public class FoliaStageView extends View implements SensorEventListener {
         float tp = clamp((ay - 4.9f) / 9.81f, -1f, 1f);
         tiltYaw += (ty - tiltYaw) * 0.16f;
         tiltPitch += (tp - tiltPitch) * 0.16f;
+        if (Math.abs(ty - tiltYaw) < 0.004f) tiltYaw = ty;
+        if (Math.abs(tp - tiltPitch) < 0.004f) tiltPitch = tp;
     }
 
     @Override
@@ -376,8 +380,10 @@ public class FoliaStageView extends View implements SensorEventListener {
             if (Math.abs(gyroYaw) < 0.02f) gyroYaw = 0f;
             if (Math.abs(gyroPitch) < 0.02f) gyroPitch = 0f;
         }
-        float idleYaw = (float) Math.sin(an / 1900.0) * 5.0f;
-        float idlePitch = (float) Math.sin(an / 2700.0 + 1.0) * 2.2f;
+        // 常驻摇摆会让整块画面永远在动，盯着歌词看反而晃眼，而且每帧都在重绘。
+        // 现在静止就是静止，只有重力 + 陀螺仪 + 手指会带动它。
+        float idleYaw = 0f;
+        float idlePitch = 0f;
         float yaw = idleYaw + tiltYaw * 9.0f + yawDrag + gyroYaw;
         float pitch = idlePitch + tiltPitch * 4.5f + pitchDrag + gyroPitch;
 
@@ -414,21 +420,9 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
         }
 
-        // 唱完一个字，唱片板轻轻跳一下——依据是逐字时间，所以永远跟声音同步
-        float beat = 0f;
-        if (state == STATE_READY) {
-            Layout lay0 = layoutFor(idx, base, w, h);
-            if (lay0 != null && lay0.wEndArr != null && lay0.wEndArr.length > 0) {
-                long lineStart = time(idx);
-                long bestD = Long.MAX_VALUE;
-                for (long ce : lay0.wEndArr) {
-                    long d2 = t - (lineStart + ce);
-                    if (d2 >= 0 && d2 < 420 && d2 < bestD) bestD = d2;
-                }
-                if (bestD < 420) beat = (float) Math.exp(-bestD / 135.0);
-            }
-        }
-        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, an, Math.max(0, t), beat);
+        // 逐字跳动已去掉：每帧都要临时 layout 一行再遍历逐字时间，白烧 CPU，
+        // 换来的那 1.8% 缩放几乎看不出来，还会抢走歌词的刷帧预算。
+        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, an, Math.max(0, t), 0f);
 
         if (state != STATE_READY) {
             drawHint(c, w, h);
@@ -839,7 +833,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         for (int row = 0; row < lay.rows.size(); row++) {
             Row r = lay.rows.get(row);
-            float tilt = r.tilt * 0.55f * (float) Math.sin(t / 2900.0 + row * 1.7);
+            float tilt = r.tilt * 0.55f;
             camera.save();
             camera.rotateX(tilt);
             camera.rotateY(r.tilt * 0.45f);

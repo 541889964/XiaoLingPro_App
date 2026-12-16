@@ -73,7 +73,15 @@ public final class LyricTiming {
     /** 这一句真正唱完的时间：按语速估，最多不超过下一句开口 */
     public static long vocalEnd(long start, long nextStart, String text, float pace) {
         long est = start + vocalMs(text, pace);
-        if (nextStart > start) return Math.min(nextStart, est);
+        if (nextStart > start) {
+            // 平均字速估出来的句末常常比真实演唱短，于是「字已经跑完、人还在唱」。
+            // 下一句的开始时间就是这一句唱完的时间，把句末往它身上靠，但留一口换气。
+            long gap = nextStart - start;
+            long tail = Math.max(160, Math.min(900, gap / 8));
+            long target = nextStart - tail;
+            if (est < target) est = Math.min(target, start + (long) (gap * 0.94f));
+            return Math.min(est, nextStart - 60);
+        }
         return est;
     }
 

@@ -55,9 +55,13 @@ public class MainActivity extends AppCompatActivity {
     public static final String SITE_URL = AuthorActivity.SITE_URL;
 
     private static final int TAB_HOME = 0;
-    private static final int TAB_FAV = 1;
-    private static final int TAB_DOU = 2;
-    private static final int TAB_ME = 3;
+    private static final int TAB_TOOLS = 1;
+    private static final int TAB_APPS = 2;
+    private static final int TAB_DOU = 3;
+    private static final int TAB_ME = 4;
+    private static final int TAB_COUNT = 5;
+    private static final String[] TAB_ICON = {"home", "grid", "layers", "video", "user"};
+    private static final String[] TAB_TEXT = {"主页", "工具", "软件", "解析", "我的"};
 
     private int tab = TAB_HOME;
 
@@ -77,7 +81,13 @@ public class MainActivity extends AppCompatActivity {
     private int searchTopOrig = -1;
     private NavBarView navBar;
     private ImageView iconNavHome, iconNavFav, iconNavDou, iconNavMe;
+    private ImageView[] navIcons = new ImageView[TAB_COUNT];
+    private TextView[] navLabels = new TextView[TAB_COUNT];
     private LinearLayout meList, douList;
+    private android.view.ViewGroup toolsArea, appsArea;
+    private LinearLayout toolsList, appsList;
+    private boolean toolsBuilt = false;
+    private boolean appsBuilt = false;
 
     private EditText etLink;
     private TextView tvParseInfo;
@@ -128,6 +138,8 @@ public class MainActivity extends AppCompatActivity {
         // 首帧只铺主页：收藏页和解析页首次切过去时再建，冷启动能省一大截
         meBuilt = false;
         douBuilt = false;
+        toolsBuilt = false;
+        appsBuilt = false;
         setTab(TAB_HOME);
         bindAvatar();
         TextView st = findViewById(R.id.tvStatus);
@@ -186,6 +198,45 @@ public class MainActivity extends AppCompatActivity {
         tvNavFav = findViewById(R.id.tvNavFav);
         tvNavDou = findViewById(R.id.tvNavDou);
         tvNavMe = findViewById(R.id.tvNavMe);
+        ensureTabAreas();
+    }
+
+    /** 工具 / 软件两页在代码里插进内容层，XML 不用堆两大段空容器 */
+    private void ensureTabAreas() {
+        if (toolsArea != null) return;
+        android.view.ViewGroup content = findViewById(R.id.content);
+        int at = content.indexOfChild(playerBar);
+        if (at < 0) at = content.getChildCount();
+        toolsArea = makeArea();
+        appsArea = makeArea();
+        toolsList = (LinearLayout) ((android.view.ViewGroup) toolsArea).getChildAt(0);
+        appsList = (LinearLayout) ((android.view.ViewGroup) appsArea).getChildAt(0);
+        toolsArea.setVisibility(View.GONE);
+        appsArea.setVisibility(View.GONE);
+        content.addView(toolsArea, at, areaLp());
+        content.addView(appsArea, at + 1, areaLp());
+    }
+
+    private androidx.core.widget.NestedScrollView makeArea() {
+        androidx.core.widget.NestedScrollView s = new androidx.core.widget.NestedScrollView(this);
+        s.setVerticalScrollBarEnabled(false);
+        s.setFillViewport(true);
+        s.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        s.setClipToPadding(false);
+        s.setPadding(0, 0, 0, Icons.dp(this, 6));
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        s.addView(inner);
+        return s;
+    }
+
+    private LinearLayout.LayoutParams areaLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        lp.topMargin = Icons.dp(this, 10);
+        return lp;
     }
 
     private void initStyle() {
@@ -1572,14 +1623,43 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== 导航 ====================
     private void initNav() {
-        findViewById(R.id.navHome).setContentDescription("主页");
-        findViewById(R.id.navFav).setContentDescription("收藏");
-        findViewById(R.id.navDou).setContentDescription("解析");
-        findViewById(R.id.navMe).setContentDescription("我的");
-        findViewById(R.id.navHome).setOnClickListener(v -> onNavClick(TAB_HOME));
-        findViewById(R.id.navFav).setOnClickListener(v -> onNavClick(TAB_FAV));
-        findViewById(R.id.navDou).setOnClickListener(v -> onNavClick(TAB_DOU));
-        findViewById(R.id.navMe).setOnClickListener(v -> onNavClick(TAB_ME));
+        if (navBar == null) return;
+        navBar.removeAllViews();
+        navIcons = new ImageView[TAB_COUNT];
+        navLabels = new TextView[TAB_COUNT];
+        for (int i = 0; i < TAB_COUNT; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setContentDescription(TAB_TEXT[i]);
+
+            ImageView ic = new ImageView(this);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    Icons.dp(this, 22), Icons.dp(this, 22));
+            ilp.gravity = Gravity.CENTER_HORIZONTAL;
+            ic.setLayoutParams(ilp);
+            Icons.set(ic, TAB_ICON[i], i == 0 ? Icons.CYAN : Icons.DIM);
+            item.addView(ic);
+
+            TextView tv = Icons.label(this, TAB_TEXT[i], 9f,
+                    i == 0 ? Icons.CYAN : 0x8CA9BDD1);
+            tv.setLetterSpacing(0.12f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = Icons.dp(this, 5);
+            tlp.gravity = Gravity.CENTER_HORIZONTAL;
+            tv.setLayoutParams(tlp);
+            item.addView(tv);
+
+            navBar.addView(item, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            item.setOnClickListener(v -> onNavClick(idx));
+            navIcons[i] = ic;
+            navLabels[i] = tv;
+        }
     }
 
     /** 底栏点击：点别的页正常切；再点一次当前页 → 把它平滑滚回顶部（并给一下轻震） */
@@ -1594,6 +1674,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void scrollTabTop(int t) {
+        if (t == TAB_TOOLS || t == TAB_APPS) {
+            android.view.ViewGroup g = t == TAB_TOOLS ? toolsArea : appsArea;
+            if (g instanceof androidx.core.widget.NestedScrollView) {
+                ((androidx.core.widget.NestedScrollView) g).smoothScrollTo(0, 0);
+            }
+            return;
+        }
         if (t == TAB_DOU) {
             if (douArea instanceof androidx.core.widget.NestedScrollView) {
                 ((androidx.core.widget.NestedScrollView) douArea).smoothScrollTo(0, 0);
@@ -1625,33 +1712,56 @@ public class MainActivity extends AppCompatActivity {
 
     private void setTab(int t) {
         tab = t;
-        Icons.set(iconNavHome, "home", t == TAB_HOME ? Icons.CYAN : Icons.DIM);
-        Icons.set(iconNavFav, "heart", t == TAB_FAV ? Icons.CYAN : Icons.DIM);
-        Icons.set(iconNavDou, "video", t == TAB_DOU ? Icons.CYAN : Icons.DIM);
-        Icons.set(iconNavMe, "user", t == TAB_ME ? Icons.CYAN : Icons.DIM);
-        tvNavHome.setTextColor(t == TAB_HOME ? Icons.CYAN : 0x8CA9BDD1);
-        tvNavFav.setTextColor(t == TAB_FAV ? Icons.CYAN : 0x8CA9BDD1);
-        tvNavDou.setTextColor(t == TAB_DOU ? Icons.CYAN : 0x8CA9BDD1);
-        tvNavMe.setTextColor(t == TAB_ME ? Icons.CYAN : 0x8CA9BDD1);
-
-        View iconSel = t == TAB_HOME ? iconNavHome : t == TAB_FAV ? iconNavFav
-                : t == TAB_DOU ? iconNavDou : iconNavMe;
-        iconSel.setScaleX(0.72f);
-        iconSel.setScaleY(0.72f);
-        iconSel.animate().scaleX(1f).scaleY(1f).setDuration(320)
-                .setInterpolator(new OvershootInterpolator(2.2f)).start();
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (navIcons[i] == null) continue;
+            boolean on = i == t;
+            Icons.set(navIcons[i], TAB_ICON[i], on ? Icons.CYAN : Icons.DIM);
+            navLabels[i].setTextColor(on ? Icons.CYAN : 0x8CA9BDD1);
+        }
+        if (t >= 0 && t < TAB_COUNT && navIcons[t] != null) {
+            View iconSel = navIcons[t];
+            iconSel.setScaleX(0.72f);
+            iconSel.setScaleY(0.72f);
+            iconSel.animate().scaleX(1f).scaleY(1f).setDuration(320)
+                    .setInterpolator(new OvershootInterpolator(2.2f)).start();
+        }
         // 选中胶囊由 NavBarView 统一画，切换时会滑过去
         if (navBar != null) navBar.setSelectedIndex(t, true);
 
         final View in;
-        if (t == TAB_DOU) in = douArea;
+        if (t == TAB_TOOLS) in = toolsArea;
+        else if (t == TAB_APPS) in = appsArea;
+        else if (t == TAB_DOU) in = douArea;
         else if (t == TAB_ME) in = meArea;
         else in = listArea;
         switchArea(in);
 
-        boolean people = t == TAB_ME || t == TAB_DOU;
-        searchBox.setEnabled(!people);
+        // 搜索框和品牌头只属于「主页」；其它页整块让位给页面自己的标题，顶上也就不空了
+        boolean home = t == TAB_HOME;
+        if (searchBox != null) searchBox.setVisibility(home ? View.VISIBLE : View.GONE);
+        if (headerBox != null) {
+            if (home) {
+                headerBox.setVisibility(View.VISIBLE);
+                setHeaderCollapsed(false);
+            } else {
+                headerBox.setVisibility(View.GONE);
+            }
+        }
 
+        if (t == TAB_TOOLS) {
+            if (!toolsBuilt) {
+                buildTools();
+                toolsBuilt = true;
+            }
+            return;
+        }
+        if (t == TAB_APPS) {
+            if (!appsBuilt) {
+                buildApps();
+                appsBuilt = true;
+            }
+            return;
+        }
         if (t == TAB_DOU) {
             if (!douBuilt) {
                 buildDouyin();
@@ -1669,18 +1779,68 @@ public class MainActivity extends AppCompatActivity {
         }
 
         data.clear();
-        if (t == TAB_FAV) {
-            data.addAll(MusicStore.favorites(this));
-        } else if (!searchCache.isEmpty()) {
-            data.addAll(searchCache);
-        }
+        if (!searchCache.isEmpty()) data.addAll(searchCache);
         render();
         animateList();
     }
 
+    private void buildTools() {
+        if (toolsList == null) return;
+        toolsList.removeAllViews();
+        toolsList.addView(pageHead("工具", "8 个本地小工具 · 不联网也能用", "grid"));
+        ToolsPanel.build(this, toolsList, new ToolsPanel.Host() {
+            @Override
+            public void openParse() {
+                setTab(TAB_DOU);
+            }
+
+            @Override
+            public void toast(String msg) {
+                MainActivity.this.toast(msg);
+            }
+        });
+    }
+
+    private void buildApps() {
+        if (appsList == null) return;
+        appsList.removeAllViews();
+        appsList.addView(pageHead("软件", "本机应用 · 提取 / 分享 / 卸载", "layers"));
+        AppsPanel.build(this, appsList, msg -> MainActivity.this.toast(msg));
+    }
+
+    /** 工具 / 软件页顶部的标题块，跟主页的问候语同一套字重节奏 */
+    private View pageHead(String title, String sub, String icon) {
+        LinearLayout h = new LinearLayout(this);
+        h.setOrientation(LinearLayout.HORIZONTAL);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(Icons.dp(this, 2), Icons.dp(this, 2), Icons.dp(this, 2), Icons.dp(this, 12));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = Icons.label(this, title, 26f, 0xFFF7F0EB);
+        Icons.bold(t);
+        t.setLetterSpacing(0.03f);
+        col.addView(t);
+        TextView st = Icons.label(this, sub, 11f, 0x73F7F0EB);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(this, 5);
+        st.setLayoutParams(slp);
+        col.addView(st);
+        h.addView(col);
+
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(Icons.dp(this, 26), Icons.dp(this, 26)));
+        Icons.set(iv, icon, 0x66FFC9A5);
+        h.addView(iv);
+        return h;
+    }
+
     /** 三选一切换内容区：先收起其余，再淡入目标 */
     private void switchArea(View in) {
-        View[] all = {listArea, douArea, meArea};
+        View[] all = {listArea, douArea, meArea, toolsArea, appsArea};
         for (View v : all) {
             if (v == in) continue;
             if (v.getVisibility() == View.VISIBLE) {
@@ -1749,11 +1909,7 @@ public class MainActivity extends AppCompatActivity {
         if (tvEmpty != null) tvEmpty.setVisibility(showHero ? View.GONE : View.VISIBLE);
         View emptyAction = findViewById(R.id.btnEmptyAction);
         if (empty) {
-            if (tab == TAB_FAV) {
-                Icons.set(findViewById(R.id.emptyIcon), "heart", 0x99FFC1A3);
-                tvEmpty.setText("还没有收藏\n在歌曲上长按，就能放进这里");
-                setEmptyAction(emptyAction, "去搜一首", () -> setTab(TAB_HOME));
-            } else if (!curKey.isEmpty()) {
+            if (!curKey.isEmpty()) {
                 Icons.set(findViewById(R.id.emptyIcon), "search", 0x99FFC1A3);
                 tvEmpty.setText("没有找到「" + curKey + "」\n换个关键词，或者只打歌手名");
                 setEmptyAction(emptyAction, "清空重搜", () -> {
@@ -1898,11 +2054,7 @@ public class MainActivity extends AppCompatActivity {
                                     song[0], song[1], song[2]);
                             toast(added ? "已收藏" : "已取消收藏");
                             if (added) AiMemory.recordFavorite(MainActivity.this, song[1], song[2]);
-                            if (tab == TAB_FAV) {
-                                data.clear();
-                                data.addAll(MusicStore.favorites(MainActivity.this));
-                                render();
-                            }
+                            if (tab == TAB_ME && meBuilt) buildMe();
                             break;
                         case 2:
                             download(song);
@@ -2589,6 +2741,52 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ==================== 我的 ====================
+    /** 收藏全部：玻璃弹窗里滚，不另开一个页面 */
+    private void showFavorites() {
+        final List<String[]> favs = MusicStore.favorites(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int max = Math.min(favs.size(), 200);
+        for (int i = 0; i < max; i++) {
+            final int pos = i;
+            final String[] f = favs.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Icons.dp(this, 9), 0, Icons.dp(this, 9));
+            ImageView ic = new ImageView(this);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    Icons.dp(this, 16), Icons.dp(this, 16));
+            ilp.rightMargin = Icons.dp(this, 10);
+            ic.setLayoutParams(ilp);
+            Icons.set(ic, "music", 0x8CFFC9A5);
+            row.addView(ic);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView n = Icons.label(this, f[1], 13f, 0xFFF7F0EB);
+            n.setMaxLines(1);
+            n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(n);
+            TextView sg = Icons.label(this, f[2], 10f, 0x73F7F0EB);
+            sg.setMaxLines(1);
+            col.addView(sg);
+            row.addView(col);
+            Icons.press(row);
+            row.setOnClickListener(v -> {
+                // 从这首开始，后面的顺序播
+                List<String[]> queue = new ArrayList<>();
+                for (int j = pos; j < favs.size(); j++) queue.add(favs.get(j));
+                for (int j = 0; j < pos; j++) queue.add(favs.get(j));
+                playFrom(queue, 0);
+            });
+            box.addView(row);
+        }
+        GlassDialog.make(this).title("我的收藏 · " + favs.size() + " 首")
+                .icon("heart").content(box).primary("关闭", null).show();
+    }
+
     private void buildMe() {
         meList.removeAllViews();
 
@@ -2613,6 +2811,39 @@ public class MainActivity extends AppCompatActivity {
         wr.addView(miniRow("听歌周报", WeeklyReport.summary(this), "spark",
                 v -> WeeklyReport.show(this)));
         meList.addView(wr, blockLp(8));
+
+        // 我的收藏：原来单独占一个 tab，现在收进「我的」，第一屏就能点开听
+        List<String[]> favsAll = MusicStore.favorites(this);
+        meList.addView(sectionTitle("我的收藏", "heart"));
+        LinearLayout favCard = new LinearLayout(this);
+        favCard.setOrientation(LinearLayout.VERTICAL);
+        Glass.apply(favCard, 20);
+        favCard.setPadding(Icons.dp(this, 6), Icons.dp(this, 6),
+                Icons.dp(this, 6), Icons.dp(this, 6));
+        if (favsAll.isEmpty()) {
+            favCard.addView(miniRow("还没有收藏", "在歌曲上长按就能收藏", "heart", null));
+        } else {
+            final int show = Math.min(favsAll.size(), 4);
+            for (int i = 0; i < show; i++) {
+                final String[] f = favsAll.get(i);
+                favCard.addView(miniRow(f[1], f[2], "music", v -> {
+                    List<String[]> one = new ArrayList<>();
+                    one.add(f);
+                    playFrom(one, 0);
+                }));
+            }
+            if (favsAll.size() > show) {
+                TextView more = new TextView(this);
+                more.setText("查看全部 " + favsAll.size() + " 首");
+                more.setTextSize(12);
+                more.setTextColor(0x88FFB387);
+                more.setPadding(Icons.dp(this, 12), Icons.dp(this, 10),
+                        Icons.dp(this, 12), Icons.dp(this, 10));
+                more.setOnClickListener(v -> showFavorites());
+                favCard.addView(more);
+            }
+        }
+        meList.addView(favCard, blockLp(8));
 
         meList.addView(sectionTitle("最近播放", "clock"));
         LinearLayout hist = new LinearLayout(this);
