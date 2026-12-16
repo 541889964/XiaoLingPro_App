@@ -515,6 +515,8 @@ public class LyricService extends Service {
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                // 纯报错广播只带 error：不能当成「暂停、进度归零」来处理，不然桌面歌词会跳回第一句
+                if (!intent.hasExtra("want")) return;
                 String rid = intent.getStringExtra("rid");
                 String name = intent.getStringExtra("name");
                 String singer = intent.getStringExtra("singer");

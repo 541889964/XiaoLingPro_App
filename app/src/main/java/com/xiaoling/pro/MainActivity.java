@@ -1735,6 +1735,7 @@ public class MainActivity extends AppCompatActivity {
                 String name = intent.getStringExtra("name");
                 String singer = intent.getStringExtra("singer");
                 boolean isPlaying = intent.getBooleanExtra("playing", false);
+                boolean want = intent.getBooleanExtra("want", isPlaying);
                 String error = intent.getStringExtra("error");
 
                 if (error != null && !error.isEmpty()) toast(error);
@@ -1744,9 +1745,11 @@ public class MainActivity extends AppCompatActivity {
                     toast(pauseWhy);
                     Haptics.tick(MainActivity.this);
                 }
+                // 只有纯报错（或打断提示）的广播不带状态：别把播放条图标冲成播放键
+                if (!intent.hasExtra("want")) return;
 
                 playing = isPlaying;
-                Icons.set(btnPlayMini, isPlaying ? "pause" : "play", Icons.TEXT);
+                Icons.set(btnPlayMini, want ? "pause" : "play", Icons.TEXT);
 
                 if (name != null && !name.isEmpty()) {
                     playerBar.setVisibility(View.VISIBLE);

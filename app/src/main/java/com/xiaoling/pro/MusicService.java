@@ -70,6 +70,8 @@ public class MusicService extends Service {
     private int failStreak = 0;
     /** 换歌解析途中：按钮先当作「在播」，别让图标闪回播放键 */
     private boolean pendingPlay = false;
+    /** 播放页正拖着进度条：先别接力切歌，不然刚拖到结尾就把歌换掉了 */
+    private boolean dragHold = false;
     /** 直链缓存 rid -> [url, 取得时间]，曲尾接力靠它零等待 */
     private final java.util.LinkedHashMap<String, String[]> urlCache =
             new java.util.LinkedHashMap<String, String[]>(16, 0.75f, true) {
@@ -372,6 +374,9 @@ public class MusicService extends Service {
         // 被系统回收后 START_STICKY 会带 null intent 回来：把上次的歌接上
         if (intent == null || intent.getAction() == null) {
             if (queue.isEmpty()) resumeLast();
+            // 被系统回收后回来也必须把节奏跑起来：否则接力、广播、定时全都停摆
+            handler.removeCallbacks(ticker);
+            handler.post(ticker);
             return START_STICKY;
         }
         String action = intent.getAction();
@@ -449,11 +454,15 @@ public class MusicService extends Service {
                 prev();
                 break;
             case "SEEK":
+                dragHold = false;
                 if (player != null) {
                     player.seekTo(intent.getLongExtra("pos", 0));
                     // 拖回中间之后，曲尾接力要重新武装一次
                     rearmHandoff();
                 }
+                break;
+            case "DRAG_HOLD":
+                dragHold = intent.getBooleanExtra("on", false);
                 break;
             case "SPEED": {
                 speed = intent.getFloatExtra("speed", 1f);
@@ -651,6 +660,7 @@ public class MusicService extends Service {
             MusicMeta.prefetch(song[0], song[1], song[2]);
         }
         broadcastState();
+        updateNotification();
 
         final boolean natural = why == WHY_AUTO;
         if (LocalMusic.isLocal(song[0])) {
@@ -740,6 +750,7 @@ public class MusicService extends Service {
             if (startPos > 0) player.seekTo(startPos);
             requestFocus();
             player.play();
+            updateNotification();
             handler.postDelayed(this::prefetchNext, 900);
             return;
         }
@@ -783,6 +794,7 @@ public class MusicService extends Service {
 
         fadeTo(next, 0f, 1f, crossMs, true);
         fadeTo(old, oldVol, 0f, crossMs, true);
+        updateNotification();
 
         handler.postDelayed(() -> {
             if (old != player) {
@@ -839,7 +851,10 @@ public class MusicService extends Service {
     private void checkHandoff() {
         if (player == null || queue.isEmpty()) return;
         if (handoffArmed || handoffInFlight) return;
+        if (dragHold) return;
         if (stopAfterTrack) return;
+        // 暂停在曲尾（被智能暂停打断等）时别偷偷接力开下一首
+        if (!player.isPlaying()) return;
         // 睡眠定时正在最后淡出，就别再起一段新旋律
         if (sleepAt > 0 && sleepAt - System.currentTimeMillis() <= FADE_MS) return;
         if (player.getPlaybackState() != Player.STATE_READY) return;

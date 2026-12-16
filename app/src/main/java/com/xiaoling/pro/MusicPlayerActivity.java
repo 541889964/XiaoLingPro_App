@@ -189,6 +189,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
                 dragging = true;
+                // 拖的时候让服务先别接力/切歌，松手定位完再说
+                Intent dh = new Intent(MusicPlayerActivity.this, MusicService.class);
+                dh.setAction("DRAG_HOLD");
+                dh.putExtra("on", true);
+                startService(dh);
                 tvPos.setTextColor(0xFFFFE0C8);
                 tvPos.animate().scaleX(1.12f).scaleY(1.12f).setDuration(140).start();
             }
@@ -1204,6 +1209,12 @@ public class MusicPlayerActivity extends AppCompatActivity {
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                String err = intent.getStringExtra("error");
+                if (err != null && !err.isEmpty()) {
+                    Toast.makeText(MusicPlayerActivity.this, err, Toast.LENGTH_SHORT).show();
+                }
+                // 纯报错广播不带状态字段：别拿默认值把按钮图标冲成「播放」
+                if (!intent.hasExtra("want")) return;
                 boolean playing = intent.getBooleanExtra("playing", false);
                 boolean want = intent.getBooleanExtra("want", playing);
                 long pos = intent.getLongExtra("pos", 0);
