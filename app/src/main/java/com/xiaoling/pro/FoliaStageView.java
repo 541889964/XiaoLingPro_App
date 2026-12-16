@@ -54,6 +54,7 @@ public class FoliaStageView extends View implements SensorEventListener {
     private float scaleMul = 1f;
     private int accent = 0xFFFFC9A5;
     private long durationMs = 0;
+    private float pace = LyricTiming.DEFAULT_PACE;
 
     private int state = STATE_LOADING;
     private String source = "";
@@ -83,9 +84,19 @@ public class FoliaStageView extends View implements SensorEventListener {
     private SensorManager sm;
     private boolean sensorOn = false;
 
-    /** 滚动位置（连续值），换句时在 3D 里滚过去 */
+    /** 滚动位置（连续值），换句时用弹簧在 3D 里滚过去 */
     private float scrollF = -1f;
+    private float scrollVel = 0f;
     private int lastIdx = -1;
+    /** 换句时的一圈 3D 涟漪 */
+    private int rippleIdx = -1;
+    private long rippleAt = 0L;
+    /** 动画钟：暂停时走得慢，呼吸/浮尘不会僵死也不会乱窜 */
+    private long lastFrameAt = 0L;
+    private float animClock = 0f;
+    private final Matrix glowMat = new Matrix();
+    private RadialGradient accentHalo;
+    private static final float HALO_R = 100f;
     /** 切歌时唱片板翻进来的一次性动画 */
     private long kickAt = 0;
 
@@ -122,6 +133,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setAccent(int color) {
         accent = color;
+        accentHalo = null;
         invalidate();
     }
 
@@ -168,9 +180,12 @@ public class FoliaStageView extends View implements SensorEventListener {
         }
         source = from == null ? "" : from;
         state = lines.isEmpty() ? STATE_EMPTY : STATE_READY;
+        pace = LyricTiming.paceOf(lines);
         cached = null;
         scrollF = -1f;
+        scrollVel = 0f;
         lastIdx = -1;
+        rippleIdx = -1;
         kickAt = SystemClock.uptimeMillis();
         invalidate();
     }
@@ -295,6 +310,10 @@ public class FoliaStageView extends View implements SensorEventListener {
         if (w <= 0 || h <= 0) return;
         long t = now();
         long sys = SystemClock.uptimeMillis();
+        long dt = lastFrameAt == 0 ? 16 : Math.max(0, Math.min(50, sys - lastFrameAt));
+        lastFrameAt = sys;
+        animClock += dt * (playing ? 1f : 0.35f);
+        long an = (long) animClock;
 
         // 姿态弹簧：手指惯性 + 慢慢回弹
         if (!dragging) {
@@ -313,8 +332,8 @@ public class FoliaStageView extends View implements SensorEventListener {
                 pitchVel = 0f;
             }
         }
-        float idleYaw = (float) Math.sin(sys / 1900.0) * 7.0f;
-        float idlePitch = (float) Math.sin(sys / 2700.0 + 1.0) * 3.0f;
+        float idleYaw = (float) Math.sin(an / 1900.0) * 7.0f;
+        float idlePitch = (float) Math.sin(an / 2700.0 + 1.0) * 3.0f;
         float yaw = idleYaw + tiltYaw * 9.0f + yawDrag;
         float pitch = idlePitch + tiltPitch * 4.5f + pitchDrag;
 
@@ -324,27 +343,58 @@ public class FoliaStageView extends View implements SensorEventListener {
         float slabCy = h * 0.255f;
         float cyLine = h * 0.685f;
 
-        drawAurora(c, cx, w, h, sys, yaw, pitch);
-        drawDust(c, cx, w, h, sys, yaw, pitch, false);
+        drawAurora(c, cx, w, h, an, yaw, pitch);
+        drawDust(c, cx, w, h, an, yaw, pitch, false);
 
         int idx = 0;
         if (state == STATE_READY) {
             idx = indexAt(t);
             if (idx < 0) idx = 0;
-            if (scrollF < -0.5f) scrollF = idx;
-            lastIdx = idx;
-            float diff = idx - scrollF;
-            scrollF += diff * 0.20f;
-            if (Math.abs(idx - scrollF) < 0.004f) scrollF = idx;
+            if (idx != lastIdx) {
+                if (lastIdx >= 0) {
+                    rippleIdx = idx;
+                    rippleAt = sys;
+                }
+                lastIdx = idx;
+            }
+            if (scrollF < -0.5f) {
+                scrollF = idx;
+                scrollVel = 0f;
+            }
+            // 二价弹簧：换句时整列在 3D 里带一点余速滚到位，比指数逼近更有分量
+            scrollVel = (scrollVel + (idx - scrollF) * 0.11f) * 0.66f;
+            scrollF += scrollVel;
+            if (Math.abs(idx - scrollF) < 0.003f && Math.abs(scrollVel) < 0.003f) {
+                scrollF = idx;
+                scrollVel = 0f;
+            }
         }
 
-        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, Math.max(0, t));
+        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, an, Math.max(0, t));
 
         if (state != STATE_READY) {
             drawHint(c, w, h);
-            drawDust(c, cx, w, h, sys, yaw, pitch, true);
+            drawDust(c, cx, w, h, an, yaw, pitch, true);
             if (isShown()) postInvalidateOnAnimation();
             return;
+        }
+
+        // 换句涟漪：以当前句为中心，一圈很淡的椭圆光晕在 3D 里扩开
+        if (rippleIdx == idx) {
+            float u = (sys - rippleAt) / 560f;
+            if (u >= 0f && u < 1f) {
+                float rx = base * (2.6f + u * 2.2f);
+                float ry = base * (0.62f + u * 0.60f);
+                deco.setShader(null);
+                deco.setStyle(Paint.Style.STROKE);
+                deco.setStrokeWidth(Math.max(1f, base * 0.045f));
+                deco.setColor((accent & 0x00FFFFFF) | (((int) (70 * (1f - u) * (1f - u))) << 24));
+                c.drawOval(cx - rx, cyLine - ry, cx + rx, cyLine + ry, deco);
+                deco.setStyle(Paint.Style.FILL);
+                deco.setAlpha(255);
+            } else if (u >= 1f) {
+                rippleIdx = -1;
+            }
         }
 
         float gap = base * 2.12f;
@@ -397,7 +447,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             c.restoreToCount(save);
         }
 
-        drawDust(c, cx, w, h, sys, yaw, pitch, true);
+        drawDust(c, cx, w, h, an, yaw, pitch, true);
 
         // 左下角一行很小的来源字，不抢戏
         if (source != null && !source.isEmpty()) {
@@ -418,7 +468,7 @@ public class FoliaStageView extends View implements SensorEventListener {
     // ---------------- 唱片板 / 光环 ----------------
 
     private void drawSlabStage(Canvas c, float cx, float cy, float size, float yaw, float pitch,
-                               long sys, long pos) {
+                               long sys, long an, long pos) {
         float half = size / 2f;
 
         // 身后的暖光：跟着封面主色走
@@ -473,6 +523,13 @@ public class FoliaStageView extends View implements SensorEventListener {
         clipPath.reset();
         clipPath.addRoundRect(tmpRect, rad, rad, Path.Direction.CW);
 
+        // 厚度：底下垫一层向下错开一点的暗玻璃边，板子就不是一张纸片了
+        deco.setShader(null);
+        deco.setStyle(Paint.Style.FILL);
+        deco.setColor(0x88000000);
+        c.drawRoundRect(cx - half, cy - half + size * 0.024f, cx + half, cy + half + size * 0.024f,
+                rad, rad, deco);
+
         c.save();
         c.clipPath(clipPath);
 
@@ -505,7 +562,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         }
 
         // 玻璃眩光：一条斜着慢慢扫过去的高光带
-        float sweep = (float) Math.sin(sys / 2600.0) * 0.55f;
+        float sweep = (float) Math.sin(an / 2600.0) * 0.55f;
         int hi = mix(accent, 0xFFFFFFFF, 0.55f);
         LinearGradient sh = new LinearGradient(
                 cx + half * (-1.3f + sweep * 1.4f), cy - half,
@@ -674,9 +731,16 @@ public class FoliaStageView extends View implements SensorEventListener {
     private void drawLine(Canvas c, Layout lay, long t, long start, long nextStart, float base,
                           boolean enter, float alphaMul) {
         int n = Math.max(1, lay.glyphs.size());
-        long vEnd = LyricTiming.vocalEnd(start, nextStart, lay.text);
-        long span = Math.max(650, vEnd - start);
-        long d = Math.max(66, Math.min(520, span / n));
+        boolean perChar = lay.wStart != null && lay.wStart.length == lay.text.length();
+        long vEnd;
+        long d = 0;
+        if (perChar) {
+            vEnd = start + lay.wEnd;
+        } else {
+            vEnd = LyricTiming.vocalEnd(start, nextStart, lay.text, pace);
+            long span = Math.max(650, vEnd - start);
+            d = Math.max(60, Math.min(900, span / n));
+        }
 
         for (int row = 0; row < lay.rows.size(); row++) {
             Row r = lay.rows.get(row);
@@ -694,8 +758,16 @@ public class FoliaStageView extends View implements SensorEventListener {
             c.concat(matrix);
 
             for (Glyph g : r.glyphs) {
-                long cs = start + (long) (d * g.index);
-                long ce = cs + d;
+                long cs;
+                long ce;
+                if (perChar && g.index < lay.wStart.length) {
+                    // 每个字自己的起止时间：慢歌/拖长音/句中停顿都能对上
+                    cs = start + lay.wStart[g.index];
+                    ce = start + Math.max(lay.wEndArr[g.index], lay.wStart[g.index] + 30);
+                } else {
+                    cs = start + (long) (d * g.index);
+                    ce = cs + d;
+                }
                 float f = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
                 // 间奏里：这一句早就唱完了，不再有“正在唱”的跳动
                 boolean singing = t <= vEnd + 400;
@@ -747,9 +819,7 @@ public class FoliaStageView extends View implements SensorEventListener {
         glowPaint.setFakeBoldText(true);
         glowPaint.setColor(live ? mix(accent, 0xFFFFFFFF, 0.10f) : accent);
         glowPaint.setAlpha((int) (255 * (0.55f + 0.45f * f) * in));
-        float blur = s * (live ? 0.62f : 0.40f);
-        glowPaint.setMaskFilter(new android.graphics.BlurMaskFilter(
-                blur, android.graphics.BlurMaskFilter.Blur.NORMAL));
+        glowPaint.setMaskFilter(live ? softMask(g) : sharpMask(g));
         c.drawText(g.text, x, y, glowPaint);
         glowPaint.setMaskFilter(null);
 
@@ -768,27 +838,50 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         c.restoreToCount(save);
 
-        // 唱到那一瞬的扩散光
+        // 唱到那一瞬的扩散光 / 唱完后的余温：共用一张光晕 shader（靠局部矩阵挪位置），不再每字每帧 new 对象
         if (live && f < 0.55f) {
             float k = f / 0.55f;
-            float gx = x + width / 2f;
-            float gy = y - s * 0.32f;
-            float rad = s * (1.05f + 0.55f * k);
-            deco.setShader(new RadialGradient(gx, gy, rad,
-                    (accent & 0x00FFFFFF) | (int) (0x52000000 * (1f - k)), 0x00000000,
-                    Shader.TileMode.CLAMP));
-            c.drawCircle(gx, gy, rad, deco);
-            deco.setShader(null);
+            drawHalo(c, x + width / 2f, y - s * 0.32f, s * (1.05f + 0.55f * k),
+                    (int) (0x5C * (1f - k) * in));
+        } else if (!live) {
+            drawHalo(c, x + width / 2f, y - s * 0.30f, s * 1.6f, (int) (0x22 * in));
         }
+    }
 
-        if (!live) {
-            float gx = x + width / 2f;
-            float gy = y - s * 0.30f;
-            deco.setShader(new RadialGradient(gx, gy, s * 1.6f,
-                    (accent & 0x00FFFFFF) | 0x1C000000, 0x00000000, Shader.TileMode.CLAMP));
-            c.drawCircle(gx, gy, s * 1.6f, deco);
-            deco.setShader(null);
+    private static android.graphics.MaskFilter softMask(Glyph g) {
+        if (g.mfLive == null) {
+            g.mfLive = new android.graphics.BlurMaskFilter(
+                    Math.max(1f, g.size * 0.62f), android.graphics.BlurMaskFilter.Blur.NORMAL);
         }
+        return g.mfLive;
+    }
+
+    private static android.graphics.MaskFilter sharpMask(Glyph g) {
+        if (g.mfDone == null) {
+            g.mfDone = new android.graphics.BlurMaskFilter(
+                    Math.max(1f, g.size * 0.40f), android.graphics.BlurMaskFilter.Blur.NORMAL);
+        }
+        return g.mfDone;
+    }
+
+    /** 一个字周围的圆形光晕：固定一张 RadialGradient，用局部矩阵缩放平移到位置 */
+    private void drawHalo(Canvas c, float gx, float gy, float rad, int alpha) {
+        if (alpha <= 0 || rad <= 0) return;
+        if (accentHalo == null) {
+            accentHalo = new RadialGradient(0, 0, HALO_R,
+                    (accent & 0x00FFFFFF) | 0xFF000000, 0x00000000, Shader.TileMode.CLAMP);
+        }
+        glowMat.reset();
+        float sc = rad / HALO_R;
+        glowMat.setScale(sc, sc);
+        glowMat.postTranslate(gx, gy);
+        accentHalo.setLocalMatrix(glowMat);
+        deco.setStyle(Paint.Style.FILL);
+        deco.setShader(accentHalo);
+        deco.setAlpha(Math.min(255, alpha));
+        c.drawCircle(gx, gy, rad, deco);
+        deco.setAlpha(255);
+        deco.setShader(null);
     }
 
     // ---------------- 排版 ----------------
@@ -836,6 +929,18 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         Layout lay = new Layout();
         lay.text = text;
+        // 有逐字时间（KRC/YRC）就用逐字时间，没有就走整首语速估算
+        String[] srcLine = lines.get(idx);
+        if (srcLine.length > 2 && srcLine[2] != null && !srcLine[2].isEmpty()) {
+            long[][] wt = LyricTiming.decodeWords(srcLine[2], n);
+            if (wt != null) {
+                lay.wStart = wt[0];
+                lay.wEndArr = wt[1];
+                long mx = 0;
+                for (long e : wt[1]) if (e > mx) mx = e;
+                lay.wEnd = mx;
+            }
+        }
         float cx = w / 2f;
         float cy = h * 0.685f;
 
@@ -918,6 +1023,8 @@ public class FoliaStageView extends View implements SensorEventListener {
         String text;
         int index;
         float x, y, size, width;
+        android.graphics.MaskFilter mfLive;
+        android.graphics.MaskFilter mfDone;
     }
 
     private static class Row {
@@ -929,6 +1036,9 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     private static class Layout {
         String text = "";
+        long[] wStart;
+        long[] wEndArr;
+        long wEnd;
         final List<Row> rows = new ArrayList<>();
         final List<Glyph> glyphs = new ArrayList<>();
     }

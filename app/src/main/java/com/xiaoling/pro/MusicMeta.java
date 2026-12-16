@@ -213,9 +213,20 @@ public class MusicMeta {
                 }
                 int p = line.indexOf('\t');
                 if (p <= 0) continue;
-                String body = line.substring(p + 1);
+                String rest = line.substring(p + 1);
+                String body = rest;
+                String words = null;
+                int q = rest.indexOf('\t');
+                if (q >= 0) {
+                    body = rest.substring(0, q);
+                    words = rest.substring(q + 1);
+                }
                 if (isMetaLine(body)) continue;
-                info.lyric.add(new String[]{line.substring(0, p), body});
+                if (words != null && !words.isEmpty()) {
+                    info.lyric.add(new String[]{line.substring(0, p), body, words});
+                } else {
+                    info.lyric.add(new String[]{line.substring(0, p), body});
+                }
             }
             r.close();
             if (info.lyric.isEmpty()) return null;
@@ -363,7 +374,8 @@ public class MusicMeta {
             o.write(("COVER\t" + (info.cover == null ? "" : info.cover) + "\n").getBytes("UTF-8"));
             o.write(("SRC\t" + (info.source == null ? "" : info.source) + "\n").getBytes("UTF-8"));
             for (String[] l : info.lyric) {
-                o.write((l[0] + "\t" + l[1] + "\n").getBytes("UTF-8"));
+                String extra = (l.length > 2 && l[2] != null && !l[2].isEmpty()) ? ("\t" + l[2]) : "";
+                o.write((l[0] + "\t" + l[1] + extra + "\n").getBytes("UTF-8"));
             }
             o.flush();
             o.close();

@@ -62,6 +62,7 @@ public class LyricView extends View {
     private long baseAt = 0;
     private boolean playing = false;
     private int offsetMs = 0;
+    private float pace = LyricTiming.DEFAULT_PACE;
 
     /** 0 = 加载中，1 = 有歌词，2 = 取不到 */
     private int state = 0;
@@ -141,6 +142,7 @@ public class LyricView extends View {
     public void setLyric(List<String[]> data, String from) {
         lines.clear();
         if (data != null) lines.addAll(data);
+        pace = LyricTiming.paceOf(lines);
         source = from == null ? "" : from;
         state = lines.isEmpty() ? 2 : 1;
         int idx = indexAt(pos());
@@ -357,7 +359,7 @@ public class LyricView extends View {
                 long start = time(i);
                 long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
                 // 按估算的真唱时长走，间奏里进度条不会变成慢慢爬
-                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1]);
+                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1], pace);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.42f, p.measureText(lines.get(i)[1]));
@@ -432,7 +434,7 @@ public class LyricView extends View {
             if (isCur) {
                 long start = time(i);
                 long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
-                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1]);
+                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1], pace);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.34f, p.getTextSize() * 7.2f);

@@ -363,9 +363,15 @@ public class MusicApi {
                 long id = sg.optLong("id", 0);
                 if (id == 0) continue;
                 String lyr = okhttp3Get("https://music.163.com/api/song/lyric?id=" + id
-                        + "&lv=-1&kv=-1&tv=-1", "https://music.163.com/", "os=pc; appver=2.0.2");
+                        + "&lv=-1&kv=-1&tv=-1&yv=1", "https://music.163.com/", "os=pc; appver=2.0.2");
                 if (lyr == null) continue;
                 JSONObject j = new JSONObject(lyr);
+                // 逐字歌词 yrc：每个字自带起止时间，最准
+                JSONObject yrc = j.optJSONObject("yrc");
+                if (yrc != null) {
+                    List<String[]> yp = parseWordLyric(yrc.optString("lyric", ""), false);
+                    if (yp.size() >= 2) return yp;
+                }
                 String txt = "";
                 JSONObject lrc = j.optJSONObject("lrc");
                 if (lrc != null) txt = lrc.optString("lyric", "");
@@ -413,9 +419,24 @@ public class MusicApi {
                 for (int j = 0; j < ct; j++) {
                     JSONObject c = cands.optJSONObject(j);
                     if (c == null) continue;
-                    String body3 = okhttp3Get("http://lyrics.kugou.com/download?ver=1&client=pc&id="
-                            + c.optString("id") + "&accesskey=" + c.optString("accesskey")
-                            + "&fmt=lrc&charset=utf8");
+                    String dlBase = "http://lyrics.kugou.com/download?ver=1&client=pc&id="
+                            + c.optString("id") + "&accesskey=" + c.optString("accesskey");
+                    // 先要逐字 krc（加密 + zlib 压缩）：解出来每个字都有起止时间
+                    String krcBody = okhttp3Get(dlBase + "&fmt=krc&charset=utf8");
+                    if (krcBody != null) {
+                        try {
+                            String b64k = new JSONObject(krcBody).optString("content", "");
+                            if (!b64k.isEmpty()) {
+                                String krcText = decodeKrc(b64k);
+                                if (krcText != null && !krcText.isEmpty()) {
+                                    List<String[]> kp = parseWordLyric(krcText, true);
+                                    if (kp.size() >= 2) return kp;
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    String body3 = okhttp3Get(dlBase + "&fmt=lrc&charset=utf8");
                     if (body3 == null) continue;
                     String b64 = new JSONObject(body3).optString("content", "");
                     if (b64.isEmpty()) continue;
@@ -557,6 +578,119 @@ public class MusicApi {
             if (head.equalsIgnoreCase(w)) return true;
         }
         return false;
+    }
+
+    /** 解酷狗 KRC：base64 → 前 4 字节异或 → zlib 解压 → UTF-8 文本 */
+    private static String decodeKrc(String b64) {
+        try {
+            byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            if (data == null || data.length < 8) return null;
+            if (data[0] == 'k' && data[1] == 'r' && data[2] == 'c' && data[3] == '1') {
+                byte[] key = {0x6c, 0x4a, 0x66, 0x54};
+                for (int i = 0; i < 4; i++) data[i] ^= key[i];
+            }
+            java.util.zip.Inflater inf = new java.util.zip.Inflater();
+            inf.setInput(data, 4, data.length - 4);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int guard = 0;
+            while (!inf.finished() && guard++ < 8192) {
+                int n = inf.inflate(buf);
+                if (n > 0) bos.write(buf, 0, n);
+                else if (inf.needsInput() || inf.needsDictionary()) break;
+            }
+            inf.end();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 逐字歌词解析（KRC / YRC 同一套结构）：
+     *   [行开始,行时长]<字偏移,字时长,0>字<(字偏移,字时长,0)字 ...
+     * relative=true 表示字偏移相对行首（KRC）；false 表示绝对时间（YRC）。
+     * 产出 {行开始ms, 文本, 逐字时间 "s,d;s,d;..."}，逐字时间给歌词染色用。
+     */
+    private static List<String[]> parseWordLyric(String text, boolean relative) {
+        List<String[]> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        java.util.regex.Pattern headPat = java.util.regex.Pattern.compile("^\\[(\\d+),(\\d+)\\]");
+        java.util.regex.Pattern kPat = java.util.regex.Pattern.compile("<(\\d+),(\\d+),(\\d+)>");
+        java.util.regex.Pattern yPat = java.util.regex.Pattern.compile("\\((\\d+),(\\d+),(\\d+)\\)");
+        java.util.regex.Pattern wp = relative ? kPat : yPat;
+        String[] rows = text.split("\\r?\\n");
+        for (String raw : rows) {
+            String row = raw.trim();
+            if (row.startsWith("\ufeff")) row = row.substring(1).trim();
+            if (row.isEmpty()) continue;
+            java.util.regex.Matcher hm = headPat.matcher(row);
+            if (!hm.find()) continue;
+            long lineStart;
+            try {
+                lineStart = Long.parseLong(hm.group(1));
+            } catch (Exception e) {
+                continue;
+            }
+            String rest = row.substring(hm.end());
+            if (rest.isEmpty()) continue;
+            java.util.regex.Matcher wm = wp.matcher(rest);
+            java.util.List<int[]> spans = new ArrayList<>();
+            java.util.List<long[]> times = new ArrayList<>();
+            while (wm.find()) {
+                spans.add(new int[]{wm.start(), wm.end()});
+                try {
+                    times.add(new long[]{Long.parseLong(wm.group(1)), Long.parseLong(wm.group(2))});
+                } catch (Exception e) {
+                    times.add(new long[]{0, 0});
+                }
+            }
+            if (spans.isEmpty()) continue;
+            StringBuilder sb = new StringBuilder();
+            java.util.List<Long> st = new ArrayList<>();
+            java.util.List<Long> du = new ArrayList<>();
+            for (int k = 0; k < spans.size(); k++) {
+                int segStart = spans.get(k)[1];
+                int segEnd = k + 1 < spans.size() ? spans.get(k + 1)[0] : rest.length();
+                if (segEnd < segStart) segEnd = segStart;
+                String chunk = rest.substring(segStart, segEnd);
+                if (chunk.isEmpty()) continue;
+                long wStart = times.get(k)[0];
+                long wDur = times.get(k)[1];
+                if (!relative) wStart = wStart - lineStart;
+                if (wStart < 0) wStart = 0;
+                if (wDur < 0) wDur = 0;
+                int chars = chunk.length();
+                for (int ci = 0; ci < chars; ci++) {
+                    char ch = chunk.charAt(ci);
+                    long cs = wStart + (long) (wDur * (double) ci / chars);
+                    long ce = wStart + (long) (wDur * (double) (ci + 1) / chars);
+                    sb.append(ch);
+                    st.add(cs);
+                    du.add(Math.max(0, ce - cs));
+                }
+            }
+            String lineText = sb.toString();
+            int lead = 0;
+            while (lead < lineText.length() && Character.isWhitespace(lineText.charAt(lead))) lead++;
+            int tail = lineText.length();
+            while (tail > lead && Character.isWhitespace(lineText.charAt(tail - 1))) tail--;
+            int len = tail - lead;
+            if (len <= 0) continue;
+            String trimmed = lineText.substring(lead, tail);
+            if (isMeta(trimmed)) continue;
+            long[] sa = new long[len];
+            long[] da = new long[len];
+            for (int i = 0; i < len; i++) {
+                sa[i] = st.get(lead + i);
+                da[i] = du.get(lead + i);
+            }
+            out.add(new String[]{String.valueOf(lineStart), trimmed, LyricTiming.encodeWords(sa, da)});
+        }
+        if (out.size() > 1) {
+            out.sort((a, b) -> Long.compare(LyricTiming.timeOf(a), LyricTiming.timeOf(b)));
+        }
+        return out;
     }
 
     private static void parseLrc(String lrc, List<String[]> out) {

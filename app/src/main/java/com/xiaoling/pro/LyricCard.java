@@ -54,6 +54,10 @@ public class LyricCard extends LinearLayout {
     private long posAt = 0;
     private long setAt = 0;
     private boolean playing = false;
+    /** 逐字时间（KRC/YRC 解出来的）：base + start[i] 时第 i 个字亮起来 */
+    private long wordsBase = Long.MIN_VALUE;
+    private long[] wStart;
+    private long[] wEnd;
 
     private String lastKaraoke = "";
     private boolean ticking = false;
@@ -196,6 +200,9 @@ public class LyricCard extends LinearLayout {
         if (c.equals(current) && n.equals(next)) return;
         current = c;
         next = n;
+        wStart = null;
+        wEnd = null;
+        wordsBase = Long.MIN_VALUE;
         lastKaraoke = "";
         updateText();
         // 换句轻推一下，不做整块淡出（那会黑一下）
@@ -203,6 +210,24 @@ public class LyricCard extends LinearLayout {
         tvCur.setTranslationY(Icons.dp(getContext(), 6));
         tvCur.animate().alpha(1f).translationY(0).setDuration(190)
                 .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    /** 有逐字时间就用逐字时间染色（和 Folia 舞台同源）；传 null 回退到按进度估 */
+    public void setWords(long base, String words) {
+        long[] st = null;
+        long[] en = null;
+        if (words != null && !words.isEmpty() && current != null) {
+            long[][] w = LyricTiming.decodeWords(words, current.length());
+            if (w != null) {
+                st = w[0];
+                en = w[1];
+            }
+        }
+        wStart = st;
+        wEnd = en;
+        wordsBase = st == null ? Long.MIN_VALUE : base;
+        lastKaraoke = "";
+        tick();
     }
 
     public void setTiming(long start, long end, long pos, boolean isPlaying) {
@@ -226,6 +251,13 @@ public class LyricCard extends LinearLayout {
 
     private float progress() {
         long n = now();
+        if (wStart != null && wEnd != null && wEnd.length > 0) {
+            long total = wEnd[wEnd.length - 1];
+            if (total <= 0) total = 1500;
+            if (n <= wordsBase) return 0f;
+            if (n >= wordsBase + total) return 1f;
+            return (n - wordsBase) / (float) total;
+        }
         if (n <= lineStart) return 0f;
         if (n >= lineEnd) return 1f;
         return (n - lineStart) / (float) Math.max(1, lineEnd - lineStart);
@@ -240,12 +272,24 @@ public class LyricCard extends LinearLayout {
 
     private void updateText() {
         if (current.isEmpty()) return;
-        float p = progress();
-        String key = current + "#" + ((int) (p * current.length() * 4));
+        int lit;
+        String key;
+        if (wStart != null && wordsBase != Long.MIN_VALUE) {
+            long n = now();
+            lit = 0;
+            int lim = Math.min(wStart.length, current.length());
+            for (int i = 0; i < lim; i++) {
+                if (n >= wordsBase + wStart[i]) lit = i + 1;
+                else break;
+            }
+            key = current + "#w" + lit + "#" + wordsBase;
+        } else {
+            float p = progress();
+            key = current + "#" + ((int) (p * current.length() * 4));
+            lit = (int) Math.floor(p * current.length());
+        }
         if (key.equals(lastKaraoke)) return;
         lastKaraoke = key;
-
-        int lit = (int) Math.floor(p * current.length());
         SpannableStringBuilder sb = new SpannableStringBuilder(current);
         int dim = 0xCCFFFFFF;
         for (int i = 0; i < current.length(); i++) {

@@ -89,6 +89,7 @@ public class LyricService extends Service {
     private BroadcastReceiver uiReceiver;
     private boolean locked = false;
     private String currentRid = "";
+    private float pace = LyricTiming.DEFAULT_PACE;
     private final List<String[]> lines = new ArrayList<>();
     private int currentLine = -1;
 
@@ -557,6 +558,7 @@ public class LyricService extends Service {
             if (!rid.equals(currentRid)) return;
             lines.clear();
             if (info != null && info.lyric != null) lines.addAll(info.lyric);
+            pace = LyricTiming.paceOf(lines);
             if (!lines.isEmpty()) {
                 currentLine = -1;
                 if (lyricCard != null) lyricCard.setTag("歌词来源 " + sourceOf(info));
@@ -598,7 +600,7 @@ public class LyricService extends Service {
         long nextT = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
         // 逐字染色只按「这一句大概唱多久」走：碰到间奏不再把一句字拖十几秒才染完
         String curText = idx >= 0 ? lines.get(idx)[1] : "";
-        long end = LyricTiming.vocalEnd(start, nextT, curText);
+        long end = LyricTiming.vocalEnd(start, nextT, curText, pace);
         if (end <= start) end = start + 1500;
 
         if (lyricCard != null) {
@@ -608,6 +610,8 @@ public class LyricService extends Service {
                 String now = idx >= 0 ? lines.get(idx)[1] : "小灵 Pro";
                 String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
                 lyricCard.setLines(now, nxt);
+                String words = idx >= 0 && lines.get(idx).length > 2 ? lines.get(idx)[2] : null;
+                lyricCard.setWords(idx >= 0 ? timeOf(idx) : 0, words);
             }
         }
         if (island != null) {
