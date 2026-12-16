@@ -484,14 +484,14 @@ public class AppStoreActivity extends Activity {
         }).start();
     }
 
-    private void showDetail(JSONObject row, JSONObject d, String err) {
+    private void showDetail(JSONObject row, JSONObject dIn, String err) {
+        final JSONObject d = dIn == null ? row : dIn;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, Icons.dp(this, 4), 0, 0);
 
-        if (d == null) {
+        if (dIn == null) {
             box.addView(Icons.label(this, "拿不到详情（" + err + "）\n先用列表里的信息：", 11f, 0x99F7F0EB));
-            d = row;
         }
 
         LinearLayout head = new LinearLayout(this);
