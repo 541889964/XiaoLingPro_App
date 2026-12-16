@@ -129,17 +129,18 @@ public class GlassDrawable extends Drawable {
                 0x18FFFFFF, 0x07FFFFFF, Shader.TileMode.CLAMP));
         c.drawRect(rect, fill);
 
-        // 左上镜面高光
-        sheen.setShader(new RadialGradient(b.left + b.width() * 0.18f, b.top - b.height() * 0.2f,
-                Math.max(b.width(), b.height()) * 0.85f,
-                new int[]{0x2EFFFFFF, 0x0CFFFFFF, 0x00FFFFFF},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        // 左上镜面高光：半径收小、亮度压低。
+        // 原来半径是长边的 0.85 倍，横长的搜索框整个左半截都被照亮，看着像缺了一块发白的空。
+        sheen.setShader(new RadialGradient(b.left + b.width() * 0.14f, b.top - b.height() * 0.18f,
+                Math.min(Math.max(b.width(), b.height()) * 0.52f, b.height() * 2.6f),
+                new int[]{0x1AFFFFFF, 0x07FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
         // 斜向流光：一条很淡的宽带扫过表面，才有液态的湿润感
         sheen.setShader(new LinearGradient(b.left - b.height() * 0.2f, b.top,
                 b.left + b.width() * 0.55f, b.bottom,
-                new int[]{0x00FFFFFF, 0x16FFFFFF, 0x08FFFFFF, 0x00FFFFFF},
+                new int[]{0x00FFFFFF, 0x0EFFFFFF, 0x05FFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.32f, 0.55f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(rect, sheen);
 
