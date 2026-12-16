@@ -29,6 +29,8 @@ public class XLApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        Crash.markBoot();
+        Crash.install(this);
         MusicMeta.init(this);
         RemoteConfig.init(this);
         GlassDrawable.load(this);

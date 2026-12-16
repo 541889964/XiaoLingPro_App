@@ -60,6 +60,8 @@ public class MusicService extends Service {
     private int loopMode = LOOP_SEQUENCE;
     private float speed = 1f;
     private long sleepAt = 0L;
+    /** 「播完这首就停」：下一首不该再自动接上 */
+    private boolean stopAfterTrack = false;
     private String currentName = "";
     private String currentRid = "";
     private String currentSinger = "";
@@ -158,6 +160,16 @@ public class MusicService extends Service {
             // 只认当前播放器播完：接力时旧曲淡出结束也会发 ENDED，不能当成切歌信号
             if (state == Player.STATE_ENDED && player != null
                     && player.getPlaybackState() == Player.STATE_ENDED) {
+                if (stopAfterTrack) {
+                    // 正好唱完：停在这里，不接下一首
+                    stopAfterTrack = false;
+                    sleepAt = 0;
+                    player.setVolume(1f);
+                    player.pause();
+                    broadcastState();
+                    updateNotification();
+                    return;
+                }
                 handleEnded();
             }
         }
@@ -408,7 +420,14 @@ public class MusicService extends Service {
                 break;
             case "SLEEP": {
                 int minutes = intent.getIntExtra("minutes", 0);
-                sleepAt = minutes <= 0 ? 0L : System.currentTimeMillis() + minutes * 60_000L;
+                boolean after = intent.getBooleanExtra("afterTrack", false);
+                if (after && minutes <= 0) {
+                    stopAfterTrack = true;
+                    sleepAt = 0;
+                } else {
+                    stopAfterTrack = false;
+                    sleepAt = minutes <= 0 ? 0L : System.currentTimeMillis() + minutes * 60_000L;
+                }
                 broadcastState();
                 break;
             }
@@ -737,8 +756,9 @@ public class MusicService extends Service {
         }
         // 最后 30 秒把音量线性收下去，别一刀切断
         if (left <= FADE_MS) {
-            float v = Math.max(0f, left / (float) FADE_MS);
-            player.setVolume(v);
+            // 线性听着像"突然没声"，平方曲线才像自然睡过去
+            float k = Math.max(0f, Math.min(1f, left / (float) FADE_MS));
+            player.setVolume(k * k);
         }
     }
 
@@ -756,6 +776,7 @@ public class MusicService extends Service {
         i.putExtra("loop", loopMode);
         i.putExtra("speed", speed);
         i.putExtra("sleepAt", sleepAt);
+        i.putExtra("stopAfter", stopAfterTrack);
         sendBroadcast(i);
     }
 

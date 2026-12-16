@@ -208,6 +208,26 @@ public class SettingsActivity extends AppCompatActivity {
 
         findViewById(R.id.btnChangelog).setOnClickListener(v -> UpdateChecker.showChangelog(this));
 
+        // 只有真崩过才把这一行露出来，平时不占地方
+        final TextView btnCrash = findViewById(R.id.btnCrash);
+        if (btnCrash != null) {
+            final boolean crashed = Crash.has(this);
+            btnCrash.setVisibility(crashed ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (crashed) {
+                btnCrash.setText("上次崩溃记录 · 点开看看");
+                btnCrash.setOnClickListener(v -> GlassDialog.make(SettingsActivity.this)
+                        .icon("layers")
+                        .title("上次崩溃记录")
+                        .message(Crash.read(SettingsActivity.this))
+                        .secondary("清空", d -> {
+                            Crash.clear(SettingsActivity.this);
+                            btnCrash.setVisibility(android.view.View.GONE);
+                        })
+                        .primary("我知道了", null)
+                        .show());
+            }
+        }
+
         findViewById(R.id.btnBg).setOnClickListener(v -> {
             WallpaperUtil.clearCachedFiles(this);
             getSharedPreferences("wallpaper_prefs", MODE_PRIVATE).edit().clear().apply();

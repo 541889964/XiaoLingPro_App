@@ -97,6 +97,10 @@ public class MainActivity extends AppCompatActivity {
     private BroadcastReceiver rx;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
+    /** 收藏页 / 解析页是否已经建过（懒加载，别在冷启动时一起建） */
+    private boolean meBuilt = false;
+    private boolean douBuilt = false;
+
     private ActivityResultLauncher<Boolean> pickAvatar, pickWallImage, pickWallVideo;
 
     @Override
@@ -115,13 +119,15 @@ public class MainActivity extends AppCompatActivity {
         askNotify();
         warnIfNotifyOff();
 
-        buildMe();
-        buildDouyin();
+        // 首帧只铺主页：收藏页和解析页首次切过去时再建，冷启动能省一大截
+        meBuilt = false;
+        douBuilt = false;
         setTab(TAB_HOME);
         bindAvatar();
         render();
         handleIntent(getIntent());
         UpdateChecker.autoCheck(this);
+        findViewById(android.R.id.content).post(() -> Crash.markFirstFrame(this));
     }
 
     /** 外部（歌手电台等）带关键词进来时直接搜 */
@@ -376,6 +382,15 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(this, MusicPlayerActivity.class));
         });
         btnAlgoPlay.setOnClickListener(v -> algoCard.performClick());
+        // 长按算法卡 = 换一批。缓存只清结果，曝光与跳过记录留着，负反馈不会被洗掉
+        algoCard.setOnLongClickListener(v -> {
+            Haptics.hold(this);
+            ExclusiveAlgo.clearCache(this);
+            ((TextView) findViewById(R.id.tvAlgoWhy)).setText("正在重新挑…");
+            refreshAlgoCard();
+            toast("换一批，按最新口味重算");
+            return true;
+        });
 
         Touches.polishTree(findViewById(android.R.id.content));
         refreshWeather();
@@ -1303,6 +1318,27 @@ public class MainActivity extends AppCompatActivity {
             return false;
         });
         findViewById(R.id.btnGo).setOnClickListener(v -> doSearch(etSearch.getText().toString()));
+        // 长按搜索框直接翻出最近搜过的东西，不用再一个字一个字敲
+        etSearch.setOnLongClickListener(v -> {
+            java.util.List<String> ks = MusicStore.keywords(this);
+            if (ks.isEmpty()) {
+                toast("还没有搜索记录");
+                return true;
+            }
+            int n = Math.min(ks.size(), 10);
+            final String[] labels = new String[n];
+            String[] icons = new String[n];
+            for (int i = 0; i < n; i++) {
+                labels[i] = ks.get(i);
+                icons[i] = "search";
+            }
+            Haptics.tap(this);
+            Sheet.show(this, "最近搜过", icons, labels, which -> {
+                etSearch.setText(labels[which]);
+                doSearch(labels[which]);
+            });
+            return true;
+        });
         findViewById(R.id.btnClear).setOnClickListener(v -> {
             etSearch.setText("");
             data.clear();
@@ -1339,9 +1375,14 @@ public class MainActivity extends AppCompatActivity {
             ui.post(() -> {
                 loading.setVisibility(View.GONE);
                 if (result == null) {
-                    toast("搜索失败：" + error);
+                    data.clear();
+                    render();
+                    tvEmpty.setText("这次没搜到 · 点这里重试\n" + (error == null ? "网络好像不太顺" : error));
+                    tvEmpty.setOnClickListener(v -> doSearch(key));
+                    tvEmpty.setVisibility(View.VISIBLE);
                     return;
                 }
+                tvEmpty.setOnClickListener(null);
                 data.clear();
                 data.addAll(result);
                 hasMore = result.size() >= 30;
@@ -1443,11 +1484,20 @@ public class MainActivity extends AppCompatActivity {
         searchBox.setEnabled(!people);
 
         if (t == TAB_DOU) {
-            buildDouyin();
+            if (!douBuilt) {
+                buildDouyin();
+                douBuilt = true;
+            }
             fillFromClipboard();
             return;
         }
-        if (t == TAB_ME) return;
+        if (t == TAB_ME) {
+            if (!meBuilt) {
+                buildMe();
+                meBuilt = true;
+            }
+            return;
+        }
 
         data.clear();
         if (t == TAB_FAV) {
@@ -1596,6 +1646,7 @@ public class MainActivity extends AppCompatActivity {
                 if (rid != null && !rid.isEmpty() && !rid.equals(barRid)) {
                     barRid = rid;
                     bindBarCover(rid);
+                    if (adapter != null) adapter.notifyDataSetChanged();
                 }
             }
         };
@@ -1954,6 +2005,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 只删一条，不用为了去掉一条把整本记录清空 */
+    private void dropParseHistory(String link) {
+        try {
+            org.json.JSONArray arr = readParseHistory();
+            org.json.JSONArray kept = new org.json.JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                if (!link.equals(o.optString("link"))) kept.put(o);
+            }
+            getSharedPreferences("parse_history", MODE_PRIVATE)
+                    .edit().putString("items", kept.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
     private org.json.JSONArray readParseHistory() {
         try {
             String s = getSharedPreferences("parse_history", MODE_PRIVATE).getString("items", "");
@@ -2000,6 +2066,13 @@ public class MainActivity extends AppCompatActivity {
                 View row = miniRow(t, l, "list", v -> {
                     etLink.setText(l);
                     doParse();
+                });
+                row.setOnLongClickListener(v -> {
+                    Haptics.hold(MainActivity.this);
+                    dropParseHistory(l);
+                    renderParseHistory();
+                    toast("已删掉这条记录");
+                    return true;
                 });
                 card.addView(row);
             }
@@ -2627,6 +2700,19 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 解析失败别只丢一句话：写清楚原因，并把这一行变成重试按钮 */
+    private void showParseFail(String msg) {
+        if (tvParseInfo == null) return;
+        tvParseInfo.setText(msg + "\n点这里重试");
+        tvParseInfo.setTextColor(0xFFFFB387);
+        tvParseInfo.setOnClickListener(v -> {
+            tvParseInfo.setOnClickListener(null);
+            tvParseInfo.setTextColor(0x99F0D6C6);
+            if (etLink != null && lastRawLink != null) etLink.setText(lastRawLink);
+            beginParse(lastRawLink == null ? "" : lastRawLink);
+        });
+    }
+
     private void doParse() {
         String raw = etLink == null ? "" : etLink.getText().toString().trim();
         beginParse(raw);
@@ -2662,8 +2748,8 @@ public class MainActivity extends AppCompatActivity {
             lastRawLink = link;
             if (link.isEmpty()) {
                 parsing = false;
-                ui.post(() -> tvParseInfo.setText(
-                        "解析失败：文案里没找到作品链接，请在抖音里「分享 → 复制链接」再整段粘过来"));
+                ui.post(() -> showParseFail(
+                        "没找到作品链接 · 在抖音里「分享 → 复制链接」，整段贴过来就行"));
                 releaseLatch(latch);
                 return;
             }
@@ -2681,7 +2767,7 @@ public class MainActivity extends AppCompatActivity {
                         if (r != null && r.hasUsable()) {
                             applyResult(r);
                         } else {
-                            tvParseInfo.setText(err == null ? "解析失败：没拿到播放地址" : err);
+                            showParseFail(err == null ? "没拿到播放地址，可能是私密作品或链接已过期" : err);
                         }
                     });
                 });
@@ -2701,6 +2787,8 @@ public class MainActivity extends AppCompatActivity {
         long cost = System.currentTimeMillis() - parseStartMs;
         recordStat(true, cost);
         tvParseInfo.setText(summaryOf(r));
+        tvParseInfo.setTextColor(0x99F0D6C6);
+        tvParseInfo.setOnClickListener(null);
         tvParseStatus.setText("多线路竞速胜出 · 耗时 " + (cost / 1000.0) + " 秒");
         saveParseHistory(r.title, lastRawLink);
         AiMemory.recordParsed(this, r.title);
@@ -2714,7 +2802,7 @@ public class MainActivity extends AppCompatActivity {
         if (!usable) {
             btnParsePlay.setVisibility(View.GONE);
             btnParseQuality.setVisibility(View.GONE);
-            tvParseInfo.setText("解析到作品，但没拿到可下载的图片 / 视频，可能链接已过期，换一条试试");
+            showParseFail("解析到作品，但没拿到下载地址 · 多半是链接过期了");
             return;
         }
         if (r.isImageSet()) {
@@ -3270,9 +3358,12 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         bindAvatar();
-        if (tab == TAB_ME) buildMe();
+        if (tab == TAB_ME && meBuilt) buildMe();
         if (tab == TAB_DOU) {
-            buildDouyin();
+            if (!douBuilt) {
+                buildDouyin();
+                douBuilt = true;
+            }
             fillFromClipboard();
         }
         // 回到前台按最新壁纸/玻璃配置重铺；从设置页返回时即时生效
@@ -3326,9 +3417,16 @@ public class MainActivity extends AppCompatActivity {
             Icons.set(h.cover, "music", 0xCCFFB387);
             CoverLoader.into(h.cover, song[0]);
             Icons.set(h.more, "more", 0x77AFC4D4);
+            boolean nowPlaying = !barRid.isEmpty() && barRid.equals(song[0]);
             h.name.setText(song[1]);
             h.singer.setText(song[2]);
             h.index.setText(String.format(Locale.US, "%02d", pos + 1));
+            h.name.setTextColor(nowPlaying ? 0xFFFFC49B : 0xFFF2F6FA);
+            h.singer.setTextColor(nowPlaying ? 0xB3FFC49B : 0x8CAFC4D4);
+            h.index.setTextColor(nowPlaying ? 0xFFFFC49B : 0x667F97A8);
+            h.itemView.setAlpha(nowPlaying ? 1f : 0.96f);
+            h.name.setTypeface(null, nowPlaying
+                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
 
             h.itemView.setOnClickListener(v -> playFrom(data, h.getAdapterPosition()));
             View.OnLongClickListener menu = v -> {

@@ -423,6 +423,20 @@
             android:textSize="15sp" />
 
         <TextView
+            android:id="@+id/btnCrash"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_row"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="上次崩溃记录"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btnBg"
             android:layout_width="match_parent"
             android:layout_height="52dp"

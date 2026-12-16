@@ -12,6 +12,11 @@
         android:alpha="0.55"
         android:scaleType="centerCrop" />
 
+    <com.xiaoling.pro.AuraView
+        android:id="@+id/aura"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"

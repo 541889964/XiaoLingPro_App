@@ -89,7 +89,9 @@ public class AuthorActivity extends AppCompatActivity {
     private void bindInfo() {
         TextView ver = findViewById(R.id.tvVersion);
         if (ver != null) {
-            ver.setText("小灵 Pro " + BuildConfig.VERSION_NAME + " · 一个人做的播放器");
+            long boot = Crash.lastBootMs(this);
+            ver.setText("小灵 Pro " + BuildConfig.VERSION_NAME + " · 一个人做的播放器"
+                    + (boot > 0 ? "\n冷启动 " + boot + " ms" : ""));
         }
         ((TextView) findViewById(R.id.tvDouyin)).setText(DOUYIN_ID);
         ((TextView) findViewById(R.id.tvEmail)).setText(EMAIL);

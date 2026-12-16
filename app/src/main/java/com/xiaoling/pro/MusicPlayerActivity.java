@@ -30,6 +30,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     private TextView tvTitle, tvSinger, tvPos, tvDur, tvLoop, tvSpeed, tvSleep;
     private ImageView btnPlay, btnFav, ivBigCover, ivBackdrop;
+    private AuraView aura;
     private android.animation.ObjectAnimator vinylAnim;
     private LyricView lyricView;
     private String boundRid = "";
@@ -60,6 +61,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private String currentName = "";
     private String currentSinger = "";
     private long sleepAt = 0;
+    private boolean stopAfter = false;
     private long currentPos = 0;
 
     private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
@@ -86,6 +88,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         ivBigCover = findViewById(R.id.ivBigCover);
         lyricView = findViewById(R.id.lyricView);
         ivBackdrop = findViewById(R.id.ivBackdrop);
+        aura = findViewById(R.id.aura);
         if (BackdropVideo.hasWallpaper(this)) {
             ivBackdrop.setVisibility(View.GONE);
             backdrop = BackdropVideo.attach(this);
@@ -161,17 +164,22 @@ public class MusicPlayerActivity extends AppCompatActivity {
         });
 
         tvSleep.setOnClickListener(v -> Sheet.show(this, "定时关闭",
-                new String[]{"timer", "timer", "clock", "close"},
-                new String[]{"15 分钟后暂停", "30 分钟后暂停", "60 分钟后暂停", "关闭定时"},
+                new String[]{"timer", "timer", "clock", "music", "close"},
+                new String[]{"15 分钟后暂停", "30 分钟后暂停", "60 分钟后暂停",
+                        "播完这首就停", "关闭定时"},
                 which -> {
                     int minutes = which == 0 ? 15 : (which == 1 ? 30 : (which == 2 ? 60 : 0));
+                    boolean after = which == 3;
                     Intent i = new Intent(this, MusicService.class);
                     i.setAction("SLEEP");
                     i.putExtra("minutes", minutes);
+                    i.putExtra("afterTrack", after);
                     startService(i);
                     sleepAt = minutes == 0 ? 0 : System.currentTimeMillis() + minutes * 60_000L;
+                    stopAfter = after;
                     updateSleepText();
-                    Toast.makeText(this, minutes == 0 ? "已取消定时" : minutes + " 分钟后暂停",
+                    Toast.makeText(this, after ? "这首唱完就停"
+                                    : (minutes == 0 ? "已取消定时" : minutes + " 分钟后暂停"),
                             Toast.LENGTH_SHORT).show();
                 }));
 
@@ -193,17 +201,24 @@ public class MusicPlayerActivity extends AppCompatActivity {
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser) tvPos.setText(fmt(progress));
+                if (!fromUser) return;
+                tvPos.setText(fmt(progress));
+                // 拖着进度条就能看到那句歌词，不用先松手再猜
+                lyricView.snapTo(progress, false);
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
                 dragging = true;
+                tvPos.setTextColor(0xFFFFE0C8);
+                tvPos.animate().scaleX(1.12f).scaleY(1.12f).setDuration(140).start();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
                 dragging = false;
+                tvPos.setTextColor(0x99FFFFFF);
+                tvPos.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
                 Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
                 i.setAction("SEEK");
                 i.putExtra("pos", (long) sb.getProgress());
@@ -1000,9 +1015,11 @@ public class MusicPlayerActivity extends AppCompatActivity {
             }
             if (src == null) return;
             final Bitmap blur = BlurUtil.blur(src, 40);
+            final int tint = accentOf(src);
             runOnUiThread(() -> {
                 ivBackdrop.setImageBitmap(blur);
                 ivBackdrop.animate().alpha(0.55f).setDuration(420).start();
+                if (aura != null) aura.setColor(tint);
                 try {
                     getWindow().setBackgroundDrawable(
                             new android.graphics.drawable.BitmapDrawable(getResources(), blur));
@@ -1032,6 +1049,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 int loop = intent.getIntExtra("loop", 0);
                 float speed = intent.getFloatExtra("speed", 1f);
                 sleepAt = intent.getLongExtra("sleepAt", sleepAt);
+                stopAfter = intent.getBooleanExtra("stopAfter", stopAfter);
 
                 String name = intent.getStringExtra("name");
                 String rid = intent.getStringExtra("rid");
@@ -1070,6 +1088,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
                 lyricView.setPosition(pos, playing);
                 playingNow = playing;
+                if (aura != null) aura.setPlaying(playing);
                 if (foliaOn) {
                     if (foliaLyric != null) foliaLyric.setPosition(pos, playing);
                     if (foliaTitle != null) foliaTitle.setText(currentName.isEmpty() ? "未在播放" : currentName);
@@ -1123,6 +1142,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
     }
 
     private void updateSleepText() {
+        if (stopAfter) {
+            tvSleep.setText("唱完就停");
+            return;
+        }
         if (sleepAt <= 0) {
             tvSleep.setText("定时关闭");
             return;
