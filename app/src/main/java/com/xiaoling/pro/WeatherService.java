@@ -162,7 +162,7 @@ public final class WeatherService {
                     double mx = num(daily.optJSONArray("temperature_2m_max"), i);
                     double mn = num(daily.optJSONArray("temperature_2m_min"), i);
                     if (mx == Double.MIN_VALUE) break;
-                    Day d = new Day();
+                    Info.Day d = new Info.Day();
                     d.label = i == 1 ? "明天" : i == 2 ? "后天" : "第 " + (i + 1) + " 天";
                     d.code = (int) num(daily.optJSONArray("weather_code"), i);
                     d.text = describe(d.code);

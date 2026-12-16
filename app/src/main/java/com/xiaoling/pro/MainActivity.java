@@ -254,7 +254,7 @@ public class MainActivity extends AppCompatActivity {
                 new androidx.recyclerview.widget.GridLayoutManager(this, cols);
         rv.setLayoutManager(gm);
         // 两列之间留 8dp 缝，贴着排会糊成一片
-        final int gap = dp(8);
+        final int gap = Icons.dp(this, 8);
         rv.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override
             public void getItemOffsets(android.graphics.Rect out, View view,
@@ -395,7 +395,7 @@ public class MainActivity extends AppCompatActivity {
                     col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                    if (i > 0) lp.leftMargin = dp(6);
+                    if (i > 0) lp.leftMargin = Icons.dp(this, 6);
                     col.setLayoutParams(lp);
 
                     TextView lab = new TextView(this);
@@ -408,8 +408,9 @@ public class MainActivity extends AppCompatActivity {
                     col.addView(lab);
 
                     WxIconView ic = new WxIconView(this);
-                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
-                    ilp.topMargin = dp(5);
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                            Icons.dp(this, 26), Icons.dp(this, 26));
+                    ilp.topMargin = Icons.dp(this, 5);
                     ic.setLayoutParams(ilp);
                     ic.setCode(d.code);
                     col.addView(ic);
@@ -423,7 +424,7 @@ public class MainActivity extends AppCompatActivity {
                     tmp.setLayoutParams(new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.WRAP_CONTENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT));
-                    ((LinearLayout.LayoutParams) tmp.getLayoutParams()).topMargin = dp(4);
+                    ((LinearLayout.LayoutParams) tmp.getLayoutParams()).topMargin = Icons.dp(this, 4);
                     col.addView(tmp);
 
                     if (d.rain > 0) {
@@ -436,7 +437,7 @@ public class MainActivity extends AppCompatActivity {
                         r.setLayoutParams(new LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.WRAP_CONTENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT));
-                        ((LinearLayout.LayoutParams) r.getLayoutParams()).topMargin = dp(2);
+                        ((LinearLayout.LayoutParams) r.getLayoutParams()).topMargin = Icons.dp(this, 2);
                         col.addView(r);
                     }
 
