@@ -202,6 +202,7 @@ public class FoliaStageView extends View {
         int rise = (int) (prog * base * 0.34f);
 
         drawAmbient(c, cx, cy, w, base);
+        drawParticles(c, cx, cy, base, t, prog, idx);
 
         if (idx > 0) {
             drawNeighbor(c, lines.get(idx - 1)[1], cx, cy - base * 2.30f - rise * 0.6f,
@@ -227,8 +228,57 @@ public class FoliaStageView extends View {
             }
         }
 
+        drawVoice(c, cx, cy + base * 3.12f, base, t, prog);
+
         if (playing || hasLiveChar(t, start, end)) {
             postInvalidateOnAnimation();
+        }
+    }
+
+    /**
+     * 浮尘：从字下往上飘的细小光点。
+     * 全部由 (i, 当前行) 确定性地算出来，不建对象、不进 List，
+     * 换句时自然整体换一批，播完一句就自己沉下去。
+     */
+    private void drawParticles(Canvas c, float cx, float cy, float base, long t, float prog, int idx) {
+        deco.setShader(null);
+        deco.setStyle(Paint.Style.FILL);
+        int n = 26;
+        float sec = t / 1000f;
+        for (int i = 0; i < n; i++) {
+            float sx = rnd(i, idx, 11);
+            float sp = 0.35f + rnd(i, idx, 23) * 0.95f;
+            float life = 2.6f + rnd(i, idx, 37) * 2.4f;
+            float age = sec * sp / life + rnd(i, idx, 53);
+            age = age - (float) Math.floor(age);
+            float px = cx + (sx - 0.5f) * base * 7.4f * (0.55f + age * 0.55f);
+            float py = cy + base * 1.55f - age * base * 3.2f;
+            float a = (1f - age) * 0.6f * (0.3f + prog * 0.7f);
+            float r = base * (0.02f + rnd(i, idx, 71) * 0.045f) * (0.6f + age);
+            deco.setColor((accent & 0x00FFFFFF) | (((int) (clamp(a, 0f, 1f) * 255)) << 24));
+            c.drawCircle(px, py, r, deco);
+        }
+    }
+
+    /** 声纹：句子里 21 根细柱，中间高两边低，跟着唱到哪根就往上顶 */
+    private void drawVoice(Canvas c, float cx, float y, float base, long t, float prog) {
+        deco.setShader(null);
+        deco.setStyle(Paint.Style.FILL);
+        int n = 21;
+        float mid = (n - 1) / 2f;
+        float step = base * 0.30f;
+        float bw = Math.max(1.6f, base * 0.072f);
+        float env = 0.22f + 0.78f * (float) Math.sin(Math.PI * clamp(prog, 0f, 1f));
+        for (int i = 0; i < n; i++) {
+            float d = Math.abs(i - mid) / mid;
+            float edge = 1f - d * 0.74f;
+            float wob = 0.22f + 0.78f * Math.abs((float) Math.sin(t / 300.0 + i * 0.63f));
+            float hh = base * 0.86f * wob * env * edge;
+            float x = cx + (i - mid) * step;
+            int a = (int) (165 * edge * env);
+            deco.setColor((accent & 0x00FFFFFF) | (a << 24));
+            c.drawRoundRect(x - bw / 2f, y - hh / 2f, x + bw / 2f, y + hh / 2f,
+                    bw / 2f, bw / 2f, deco);
         }
     }
 

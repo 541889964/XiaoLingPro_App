@@ -110,7 +110,7 @@ public class LyricCard extends LinearLayout {
         tlp.topMargin = Icons.dp(c, 5);
         addView(tvTag, tlp);
 
-        maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+        maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.76f);
         tvCur.setMaxWidth(maxTextW);
         tvNext.setMaxWidth(maxTextW);
         applyStyle();
@@ -159,8 +159,15 @@ public class LyricCard extends LinearLayout {
         return style;
     }
 
+    /** 屏宽系数：400dp 手机 = 1.0，平板按比例放大到 1.4 上限 */
+    private float uiScale() {
+        float sw = getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density;
+        return Math.max(1f, Math.min(1.4f, sw / 400f));
+    }
+
     public void setTextSizeSp(float sp) {
-        float s = Math.max(12f, Math.min(22f, sp));
+        float s = Math.max(12f, Math.min(26f, sp * uiScale()));
         tvCur.setTextSize(TypedValue.COMPLEX_UNIT_SP, s);
         tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(10f, s - 4.5f));
         lastKaraoke = "";
@@ -192,8 +199,8 @@ public class LyricCard extends LinearLayout {
         lastKaraoke = "";
         updateText();
         // 换句轻推一下，不做整块淡出（那会黑一下）
-        tvCur.setAlpha(0.45f);
-        tvCur.setTranslationY(Icons.dp(getContext(), 3));
+        tvCur.setAlpha(0.4f);
+        tvCur.setTranslationY(Icons.dp(getContext(), 6));
         tvCur.animate().alpha(1f).translationY(0).setDuration(190)
                 .setInterpolator(new DecelerateInterpolator()).start();
     }
@@ -264,13 +271,16 @@ public class LyricCard extends LinearLayout {
             tvTag.setVisibility(GONE);
             return;
         }
+        // 中性墨黑玻璃：不跟任何色相跑，压在任何壁纸上都干净
+        int a1 = clampA(bgAlpha);
+        int a2 = clampA((int) (bgAlpha * 0.72f));
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{(clampA(bgAlpha) << 24) | 0x1C1714,
-                        (clampA((int) (bgAlpha * 0.82f)) << 24) | 0x14100E});
-        g.setCornerRadius(Icons.dp(getContext(), style == STYLE_CARD ? 18 : 22));
-        g.setStroke(Icons.dp(getContext(), 0.8f), 0x22FFFFFF);
+                new int[]{(a1 << 24) | 0x101114, (a2 << 24) | 0x07080A});
+        g.setCornerRadius(Icons.dp(getContext(), style == STYLE_CARD ? 20 : 24));
+        g.setStroke(Icons.dp(getContext(), 0.8f), 0x1FFFFFFF);
         setBackground(g);
+        setElevation(Icons.dp(getContext(), 6));
         int padH = Icons.dp(getContext(), style == STYLE_CARD ? 17 : 16);
         int padV = Icons.dp(getContext(), style == STYLE_CARD ? 14 : 12);
         setPadding(padH, padV, padH, padV);

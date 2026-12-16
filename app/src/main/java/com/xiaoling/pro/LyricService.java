@@ -147,7 +147,7 @@ public class LyricService extends Service {
         lyricCard.setStyle(Math.min(sp.getInt("style", STYLE_CAPSULE), STYLE_CARD));
         int fsIdx = sp.getInt("fs", 1);
         lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
-        lyricCard.setMaxTextWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.86f));
+        lyricCard.setMaxTextWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.76f));
         lyricCard.setLines("小灵 Pro", "拖动移动 · 长按换样式 · 双击换字号");
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -208,6 +208,13 @@ public class LyricService extends Service {
         refreshLyricButtons();
     }
 
+    /** 与岛一致：小屏手机 1.0，平板放大到 1.45 */
+    private float uiSc() {
+        float swDp = getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density;
+        return Math.max(1f, Math.min(1.45f, swDp / 380f));
+    }
+
     private ImageView circleBtn(String icon) {
         ImageView iv = new ImageView(this);
         Icons.set(iv, icon, 0xCCFFF1E9);
@@ -215,14 +222,14 @@ public class LyricService extends Service {
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0x44000000);
         iv.setBackground(g);
-        iv.setPadding(Icons.dp(this, 7), Icons.dp(this, 7),
-                Icons.dp(this, 7), Icons.dp(this, 7));
+        int pp = Math.round(Icons.dp(this, 7) * uiSc());
+        iv.setPadding(pp, pp, pp, pp);
         return iv;
     }
 
     private LinearLayout.LayoutParams circleLp(int topMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                Icons.dp(this, 30), Icons.dp(this, 30));
+        int sz = Math.round(Icons.dp(this, 30) * uiSc());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
         lp.leftMargin = Icons.dp(this, 6);
         lp.topMargin = Icons.dp(this, topMargin);
         return lp;
@@ -340,6 +347,7 @@ public class LyricService extends Service {
 
     private void buildIslandWindow() {
         island = new IslandBar(this);
+        island.setAccent(0xFFFFC49B);
         island.setLyricMode(islandLyric);
         island.setListener(new IslandBar.Listener() {
             @Override
