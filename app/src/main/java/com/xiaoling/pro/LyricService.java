@@ -600,7 +600,20 @@ public class LyricService extends Service {
         long nextT = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
         // 逐字染色只按「这一句大概唱多久」走：碰到间奏不再把一句字拖十几秒才染完
         String curText = idx >= 0 ? lines.get(idx)[1] : "";
-        long end = LyricTiming.vocalEnd(start, nextT, curText, pace);
+        long end = 0L;
+        try {
+            String[] l = lines.get(idx);
+            if (l.length > 2 && l[2] != null && !l[2].isEmpty()) {
+                long[][] w = LyricTiming.decodeWords(l[2], curText.trim().length());
+                if (w != null && w[1].length > 0) {
+                    long mx = 0;
+                    for (long e : w[1]) if (e > mx) mx = e;
+                    if (mx > 0) end = start + mx;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (end <= start) end = LyricTiming.vocalEnd(start, nextT, curText, pace);
         if (end <= start) end = start + 1500;
 
         if (lyricCard != null) {

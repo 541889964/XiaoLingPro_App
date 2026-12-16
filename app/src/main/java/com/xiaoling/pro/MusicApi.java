@@ -210,6 +210,9 @@ public class MusicApi {
                 new java.util.concurrent.atomic.AtomicReference<>("");
         final java.util.concurrent.atomic.AtomicBoolean won =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
+        // 带逐字时间的候选先存着：就算它没赢得竞速，也可以把「逐字时间」移植到最终歌词上
+        final java.util.concurrent.atomic.AtomicReference<List<String[]>> wordRef =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
 
         if (hasRid) {
             Thread t = new Thread(() -> {
@@ -233,6 +236,7 @@ public class MusicApi {
         if (hasName) {
             Thread t = new Thread(() -> {
                 List<String[]> r = kugou(name, ar);
+                if (r != null && hasWords(r)) wordRef.compareAndSet(null, r);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         winSrc.set("酷狗");
@@ -246,6 +250,7 @@ public class MusicApi {
 
             Thread t2 = new Thread(() -> {
                 List<String[]> r = netease(name, ar);
+                if (r != null && hasWords(r)) wordRef.compareAndSet(null, r);
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         winSrc.set("网易云");
@@ -300,11 +305,83 @@ public class MusicApi {
                 } catch (Exception ignored) {
                 }
             }
+            // 赢的是没有逐字时间的版本（多半是酷我直连），而别的源拿到了逐字时间：
+            // 只要两份歌词逐行文本完全一致，就把逐字时间移植过来，时间轴仍然用酷我自己的。
+            if (!hasWords(r)) {
+                List<String[]> wl = wordRef.get();
+                if (wl != null) {
+                    List<String[]> merged = transplantWords(r, wl);
+                    if (merged != null) {
+                        r = merged;
+                        src = (src == null ? "" : src) + "·逐字";
+                    }
+                }
+            }
             if (src != null && !src.isEmpty()) lastSource = src;
             return r;
         } catch (Exception ignored) {
         }
         return empty;
+    }
+
+    private static boolean hasWords(List<String[]> r) {
+        if (r == null || r.isEmpty()) return false;
+        int n = 0;
+        for (String[] l : r) {
+            if (l != null && l.length > 2 && l[2] != null && !l[2].isEmpty()) n++;
+        }
+        return n >= 2;
+    }
+
+    private static String normLine(String s) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || c == '　') continue;
+            b.append(c);
+        }
+        return b.toString();
+    }
+
+    private static long numAt(String[] l) {
+        try {
+            return Long.parseLong(l[0]);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 把 withWords 里的逐字时间搬到 base 上：只要求两份歌词行数一致、逐行文本一致，
+     * 时间戳全用 base 自己的（逐字时间是相对行首，不受整体平移影响）。
+     */
+    private static List<String[]> transplantWords(List<String[]> base, List<String[]> withWords) {
+        if (base == null || withWords == null) return null;
+        int n = base.size();
+        if (n < 2 || n != withWords.size()) return null;
+        for (int i = 0; i < n; i++) {
+            String[] a = base.get(i);
+            String[] b = withWords.get(i);
+            if (a == null || b == null) return null;
+            if (!normLine(a[1]).equals(normLine(b[1]))) return null;
+        }
+        int withCount = 0;
+        for (String[] b : withWords) {
+            if (b.length > 2 && b[2] != null && !b[2].isEmpty()) withCount++;
+        }
+        if (withCount < 2) return null;
+        List<String[]> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            String[] a = base.get(i);
+            String[] b = withWords.get(i);
+            if (b.length > 2 && b[2] != null && !b[2].isEmpty()) {
+                out.add(new String[]{a[0], a[1], b[2]});
+            } else {
+                out.add(new String[]{a[0], a[1]});
+            }
+        }
+        return out;
     }
 
     /**

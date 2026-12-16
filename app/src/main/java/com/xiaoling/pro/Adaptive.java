@@ -50,10 +50,12 @@ public final class Adaptive {
     /** 正文最大宽度：手机铺满，平板收到 760dp 左右，一行别超 40 个字 */
     public static int contentMaxDp(Context c) {
         int w = widthDp(c);
-        if (w >= 1280) return 1040;
-        if (w >= 1100) return 900;
-        if (w >= 840) return 720;
-        if (w >= 600) return 660;
+        if (w >= 1280) return 1120;
+        if (w >= 1100) return 1000;
+        if (w >= 840) return 900;
+        // 600~840 这一档以前收到 660，800dp 的平板上两侧各空 70dp，像走廊。
+        // 改成贴着屏宽留一点点边，卡片才不会孤零零漂在中间。
+        if (w >= 600) return Math.min(760, w - 36);
         return w;
     }
 

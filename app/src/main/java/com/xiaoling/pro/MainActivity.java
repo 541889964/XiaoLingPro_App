@@ -261,7 +261,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** 平板：内容居中限宽；列表按屏宽分列；两张推荐卡并排 */
     private void fitScreen() {
-        Adaptive.apply(this, findViewById(R.id.content), 18);
+        Adaptive.apply(this, findViewById(R.id.content), 16);
         Adaptive.applyBar(this, navBar, 440);
         layoutHeroRow();
     }

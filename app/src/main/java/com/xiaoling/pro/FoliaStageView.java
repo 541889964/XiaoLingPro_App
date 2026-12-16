@@ -86,6 +86,9 @@ public class FoliaStageView extends View implements SensorEventListener {
     private boolean moved = false;
     private SensorManager sm;
     private boolean sensorOn = false;
+    /** 陀螺仪甩动：角速度积分成一个短时偏移，松手/静止后自己回中 */
+    private float gyroYaw = 0f, gyroPitch = 0f;
+    private long lastGyroAt = 0L;
 
     /** 滚动位置（连续值），换句时用弹簧在 3D 里滚过去 */
     private float scrollF = -1f;
@@ -215,8 +218,10 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setPosition(long ms, boolean isPlaying) {
         long predicted = now();
-        if (playing && isPlaying && ms < predicted && predicted - ms < 1500) {
-            ms = predicted;
+        if (playing && isPlaying && Math.abs(ms - predicted) < 1500) {
+            // 上报间隔 170ms，硬跳到上报位置会让歌词每 170ms 顿一下；
+            // 小偏差只吸收 30%，时间轴保持连续，长期也不会漂。
+            ms = predicted + (long) ((ms - predicted) * 0.30f);
         }
         basePos = ms;
         baseAt = SystemClock.uptimeMillis();
@@ -266,9 +271,13 @@ public class FoliaStageView extends View implements SensorEventListener {
                 if (sm != null) {
                     Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
                     if (acc != null) {
-                        sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI);
+                        sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
                         sensorOn = true;
                     }
+                    // 陀螺仪给的是角速度：快速转一下手机，舞台会「甩」过去再回中，
+                    // 比重力倾角灵敏得多，也更像真的把一个立体舞台拿在手里。
+                    Sensor g = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+                    if (g != null) sm.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME);
                 }
             } else if (sm != null) {
                 sm.unregisterListener(this);
@@ -281,13 +290,23 @@ public class FoliaStageView extends View implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent e) {
         if (e == null || e.values == null || e.values.length < 2) return;
+        if (e.sensor != null && e.sensor.getType() == Sensor.TYPE_GYROSCOPE && e.values.length >= 3) {
+            long nowAt = SystemClock.uptimeMillis();
+            float dt = lastGyroAt == 0L ? 0.016f
+                    : Math.max(0.004f, Math.min(0.05f, (nowAt - lastGyroAt) / 1000f));
+            lastGyroAt = nowAt;
+            // 角速度积分成角度偏移，收紧一点，晃而不晕
+            gyroYaw = clamp(gyroYaw - e.values[1] * 62f * dt, -20f, 20f);
+            gyroPitch = clamp(gyroPitch + e.values[0] * 40f * dt, -13f, 13f);
+            return;
+        }
         float ax = e.values[0];
         float ay = e.values[1];
         // 侧倾 → 偏航；前后倾（相对 45° 的中间姿态）→ 俯仰，范围都收得很小，晃而不晕
         float ty = clamp(ax / 9.81f, -1f, 1f);
         float tp = clamp((ay - 4.9f) / 9.81f, -1f, 1f);
-        tiltYaw += (ty - tiltYaw) * 0.10f;
-        tiltPitch += (tp - tiltPitch) * 0.10f;
+        tiltYaw += (ty - tiltYaw) * 0.16f;
+        tiltPitch += (tp - tiltPitch) * 0.16f;
     }
 
     @Override
@@ -350,10 +369,17 @@ public class FoliaStageView extends View implements SensorEventListener {
                 pitchVel = 0f;
             }
         }
-        float idleYaw = (float) Math.sin(an / 1900.0) * 7.0f;
-        float idlePitch = (float) Math.sin(an / 2700.0 + 1.0) * 3.0f;
-        float yaw = idleYaw + tiltYaw * 9.0f + yawDrag;
-        float pitch = idlePitch + tiltPitch * 4.5f + pitchDrag;
+        // 陀螺仪偏移自己回中：甩一下就回，不长期歪着
+        if (!dragging) {
+            gyroYaw *= 0.94f;
+            gyroPitch *= 0.94f;
+            if (Math.abs(gyroYaw) < 0.02f) gyroYaw = 0f;
+            if (Math.abs(gyroPitch) < 0.02f) gyroPitch = 0f;
+        }
+        float idleYaw = (float) Math.sin(an / 1900.0) * 5.0f;
+        float idlePitch = (float) Math.sin(an / 2700.0 + 1.0) * 2.2f;
+        float yaw = idleYaw + tiltYaw * 9.0f + yawDrag + gyroYaw;
+        float pitch = idlePitch + tiltPitch * 4.5f + pitchDrag + gyroPitch;
 
         float cx = w / 2f;
         float base = Math.min(Math.min(w * 0.112f, h * 0.085f), Icons.dp(getContext(), 44)) * scaleMul;
@@ -379,8 +405,8 @@ public class FoliaStageView extends View implements SensorEventListener {
                 scrollF = idx;
                 scrollVel = 0f;
             }
-            // 二价弹簧：换句时整列在 3D 里带一点余速滚到位，比指数逼近更有分量
-            scrollVel = (scrollVel + (idx - scrollF) * 0.11f) * 0.66f;
+            // 二价弹簧：换句时整列在 3D 里滚到位，系数拉高到 ~260ms 内到位，不再慢半拍
+            scrollVel = (scrollVel + (idx - scrollF) * 0.26f) * 0.52f;
             scrollF += scrollVel;
             if (Math.abs(idx - scrollF) < 0.003f && Math.abs(scrollVel) < 0.003f) {
                 scrollF = idx;
@@ -388,7 +414,21 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
         }
 
-        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, an, Math.max(0, t));
+        // 唱完一个字，唱片板轻轻跳一下——依据是逐字时间，所以永远跟声音同步
+        float beat = 0f;
+        if (state == STATE_READY) {
+            Layout lay0 = layoutFor(idx, base, w, h);
+            if (lay0 != null && lay0.wEndArr != null && lay0.wEndArr.length > 0) {
+                long lineStart = time(idx);
+                long bestD = Long.MAX_VALUE;
+                for (long ce : lay0.wEndArr) {
+                    long d2 = t - (lineStart + ce);
+                    if (d2 >= 0 && d2 < 420 && d2 < bestD) bestD = d2;
+                }
+                if (bestD < 420) beat = (float) Math.exp(-bestD / 135.0);
+            }
+        }
+        drawSlabStage(c, cx, slabCy, slab, yaw, pitch, sys, an, Math.max(0, t), beat);
 
         if (state != STATE_READY) {
             drawHint(c, w, h);
@@ -399,14 +439,14 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         // 换句涟漪：以当前句为中心，一圈很淡的椭圆光晕在 3D 里扩开
         if (rippleIdx == idx) {
-            float u = (sys - rippleAt) / 560f;
+            float u = (sys - rippleAt) / 360f;
             if (u >= 0f && u < 1f) {
                 float rx = base * (2.6f + u * 2.2f);
                 float ry = base * (0.62f + u * 0.60f);
                 deco.setShader(null);
                 deco.setStyle(Paint.Style.STROKE);
                 deco.setStrokeWidth(Math.max(1f, base * 0.045f));
-                deco.setColor((accent & 0x00FFFFFF) | (((int) (70 * (1f - u) * (1f - u))) << 24));
+                deco.setColor((accent & 0x00FFFFFF) | (((int) (34 * (1f - u) * (1f - u))) << 24));
                 c.drawOval(cx - rx, cyLine - ry, cx + rx, cyLine + ry, deco);
                 deco.setStyle(Paint.Style.FILL);
                 deco.setAlpha(255);
@@ -417,7 +457,9 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         float gap = base * 2.12f;
 
-        for (int i = 0; i < lines.size(); i++) {
+        int lo = Math.max(0, idx - 3);
+        int hi = Math.min(lines.size(), idx + 4);
+        for (int i = lo; i < hi; i++) {
             float d = i - scrollF;
             float ad = Math.abs(d);
             if (ad > 2.7f) continue;
@@ -433,10 +475,11 @@ public class FoliaStageView extends View implements SensorEventListener {
             long start = time(i);
             long nextStart = i + 1 < lines.size() ? time(i + 1) : start + 4800;
             boolean isCur = i == idx;
+            // 当前句出现即满不透明：以前前 420ms 只有 35% 亮度 + 逐字延迟淡入，
+            // 表现出来就是「歌词慢半拍」。现在只保留极短的 90ms 微放大，不做透明度渐入。
             float enter = 1f;
-            if (isCur && t >= start && t - start < 420) {
-                enter = clamp((t - start) / 420f, 0f, 1f);
-                enter = 1f - (1f - enter) * (1f - enter);
+            if (isCur && t >= start && t - start < 90) {
+                enter = clamp((t - start) / 90f, 0f, 1f);
             }
 
             matrix.reset();
@@ -447,7 +490,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             camera.restore();
             m3.preTranslate(-cx, -y);
             m3.postTranslate(cx, y);
-            float pop = isCur ? (0.88f + 0.12f * enter) : 1f;
+            float pop = isCur ? (0.975f + 0.025f * enter) : 1f;
             m3.postScale(sc * pop, sc * pop, cx, y);
 
             int save = c.save();
@@ -456,8 +499,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             if (isCur) {
                 Layout lay = layoutFor(idx, base, w, h);
                 if (lay != null) {
-                    float alphaMul = 0.35f + 0.65f * enter;
-                    drawLine(c, lay, t, start, nextStart, base, isCur, alphaMul);
+                    drawLine(c, lay, t, start, nextStart, base, isCur, 1f);
                 }
             } else {
                 drawNeighbor3d(c, text, cx, y, base, ad, yaw);
@@ -486,12 +528,14 @@ public class FoliaStageView extends View implements SensorEventListener {
     // ---------------- 唱片板 / 光环 ----------------
 
     private void drawSlabStage(Canvas c, float cx, float cy, float size, float yaw, float pitch,
-                               long sys, long an, long pos) {
+                               long sys, long an, long pos, float beat) {
+        size *= 1f + 0.018f * beat;
         float half = size / 2f;
 
         // 身后的暖光：跟着封面主色走
-        deco.setShader(new RadialGradient(cx, cy, size * 1.15f,
-                (accent & 0x00FFFFFF) | 0x3A000000, 0x00000000, Shader.TileMode.CLAMP));
+        deco.setShader(new RadialGradient(cx, cy, size * (1.15f + 0.10f * beat),
+                (accent & 0x00FFFFFF) | ((int) ((0x3A + 0x22 * beat)) << 24), 0x00000000,
+                Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, size * 1.15f, deco);
         deco.setShader(null);
 
@@ -516,11 +560,11 @@ public class FoliaStageView extends View implements SensorEventListener {
         float spinIn = 0f;
         float scaleIn = 1f;
         long k = sys - kickAt;
-        if (k >= 0 && k < 680) {
-            float u = k / 680f;
+        if (k >= 0 && k < 420) {
+            float u = k / 420f;
             float e = 1f - (1f - u) * (1f - u);
-            spinIn = -46f * (1f - e);
-            scaleIn = 0.86f + 0.14f * e;
+            spinIn = -20f * (1f - e);
+            scaleIn = 0.94f + 0.06f * e;
         }
 
         float ry = yaw + spinIn;
@@ -795,7 +839,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         for (int row = 0; row < lay.rows.size(); row++) {
             Row r = lay.rows.get(row);
-            float tilt = r.tilt * (float) Math.sin(t / 2900.0 + row * 1.7);
+            float tilt = r.tilt * 0.55f * (float) Math.sin(t / 2900.0 + row * 1.7);
             camera.save();
             camera.rotateX(tilt);
             camera.rotateY(r.tilt * 0.45f);
@@ -821,14 +865,10 @@ public class FoliaStageView extends View implements SensorEventListener {
                 }
                 float f = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
                 // 间奏里：这一句早就唱完了，不再有“正在唱”的跳动
-                boolean singing = t <= vEnd + 400;
+                boolean singing = t <= vEnd + 140;
                 if (!singing) f = 1f;
-                float in = alphaMul;
-                if (enter) {
-                    long delay = (long) (g.index * 22);
-                    in *= clamp((t - start - delay) / 340f, 0.25f, 1f);
-                }
-                drawGlyph(c, g, f, in, t, base, singing);
+                // 不再按字序做淡入：这是上一版「歌词跟不上」的主因
+                drawGlyph(c, g, f, alphaMul, t, base, singing);
             }
             c.restoreToCount(save);
         }

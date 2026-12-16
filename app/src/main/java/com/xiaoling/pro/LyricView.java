@@ -63,6 +63,9 @@ public class LyricView extends View {
     private boolean playing = false;
     private int offsetMs = 0;
     private float pace = LyricTiming.DEFAULT_PACE;
+    private int endCacheIdx = -1;
+    private long endCacheAt = 0L;
+    private long endCacheVal = 0L;
 
     /** 0 = 加载中，1 = 有歌词，2 = 取不到 */
     private int state = 0;
@@ -143,6 +146,8 @@ public class LyricView extends View {
         lines.clear();
         if (data != null) lines.addAll(data);
         pace = LyricTiming.paceOf(lines);
+        endCacheIdx = -1;
+        endCacheVal = 0L;
         source = from == null ? "" : from;
         state = lines.isEmpty() ? 2 : 1;
         int idx = indexAt(pos());
@@ -325,6 +330,31 @@ public class LyricView extends View {
     }
 
     /** 普通滚动歌词 */
+    /** 这一句真唱到什么时候：有逐字时间用最后一字结束时间，没有就按语速估 */
+    private long lineEnd(int i, long start, long nextT) {
+        if (i == endCacheIdx && endCacheVal > start) return endCacheVal;
+        long out = 0L;
+        try {
+            String[] l = lines.get(i);
+            if (l.length > 2 && l[2] != null && !l[2].isEmpty()) {
+                long[][] w = LyricTiming.decodeWords(l[2], l[1].trim().length());
+                if (w != null && w[1].length > 0) {
+                    long mx = 0;
+                    for (long e : w[1]) if (e > mx) mx = e;
+                    if (mx > 0) out = start + mx;
+                }
+            }
+            if (out <= start) {
+                out = LyricTiming.vocalEnd(start, nextT, l[1], pace);
+            }
+        } catch (Exception ignored) {
+        }
+        if (out <= start) out = start + 1500;
+        endCacheIdx = i;
+        endCacheVal = out;
+        return out;
+    }
+
     private void drawFlat(Canvas canvas, int w, int h, long now, boolean browsing) {
         float cx = w / 2f;
         float cy = h / 2f;
@@ -358,8 +388,8 @@ public class LyricView extends View {
             if (isCurrent) {
                 long start = time(i);
                 long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
-                // 按估算的真唱时长走，间奏里进度条不会变成慢慢爬
-                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1], pace);
+                // 按真唱时长走：有逐字时间就精确到最后一个字，没有就按语速估
+                long end = lineEnd(i, start, nextT);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.42f, p.measureText(lines.get(i)[1]));
@@ -434,7 +464,7 @@ public class LyricView extends View {
             if (isCur) {
                 long start = time(i);
                 long nextT = i + 1 < lines.size() ? time(i + 1) : start + 4000;
-                long end = LyricTiming.vocalEnd(start, nextT, lines.get(i)[1], pace);
+                long end = lineEnd(i, start, nextT);
                 float prog = end > start ? (now - start) / (float) (end - start) : 1f;
                 prog = Math.max(0f, Math.min(1f, prog));
                 float barW = Math.min(w * 0.34f, p.getTextSize() * 7.2f);
