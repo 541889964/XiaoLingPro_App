@@ -177,7 +177,7 @@ public class CloudView extends FrameLayout {
                     new java.util.concurrent.atomic.AtomicBoolean(false);
 
             for (final String line : all) {
-                Thread t = new Thread(() -> {
+                Thread th = new Thread(() -> {
                     try {
                         Lanzou.Share sh = Lanzou.openCached(line);
                         if (won.compareAndSet(false, true)) {
@@ -190,8 +190,8 @@ public class CloudView extends FrameLayout {
                         if (left.decrementAndGet() == 0) door.countDown();
                     }
                 });
-                t.setDaemon(true);
-                t.start();
+                th.setDaemon(true);
+                th.start();
             }
             if (all.isEmpty()) door.countDown();
             try {

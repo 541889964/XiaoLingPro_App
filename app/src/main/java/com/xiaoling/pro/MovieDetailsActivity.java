@@ -234,8 +234,7 @@ public class MovieDetailsActivity extends Activity {
      * 直接丢给播放器只会黑屏。先按原版那条链路解析成 m3u8 再播。
      */
     private void playHere(final String epName, final String page, final String full) {
-        final TextView tip = Toast.makeText(this, "正在解析 " + epName + " …", Toast.LENGTH_SHORT);
-        tip.show();
+        Toast.makeText(this, "正在解析 " + epName + " …", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             final String real = MovieApi.resolvePlay(page);
             Src.UI.post(() -> {
