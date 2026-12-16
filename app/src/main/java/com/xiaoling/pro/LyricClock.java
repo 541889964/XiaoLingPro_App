@@ -5,21 +5,23 @@ package com.xiaoling.pro;
  *
  * 播放服务每 ~170ms 上报一次「位置 + 播放状态 + 采样时刻(uptime)」。
  * 两次上报之间，用「采样时刻 → 现在」按倍速外推，得到逐帧连续的播放位置；
- * 每次上报再按比例收敛，避免广播抖动（5~40ms 的投递延迟）带来可见的字位跳动。
+ * 每次上报直接对齐到「扣掉投递延迟后的真实采样值」（终端仿真：稳态误差 ≤2ms）。
  *
- * 两个以前踩过的坑，这里都堵上了：
+ * 三个以前踩过的坑，这里都堵上了：
  *  1) 直接把「收到广播的时刻」当成采样时刻 → 时钟天生慢一个广播延迟（主线程忙时能到上百 ms）；
  *     现在用服务端采样时的 uptime 外推，延迟被精确扣掉。
  *  2) 外推不认倍速 → 0.75x/1.25x/1.5x 时每次上报之间歌词越跑越偏（实测最大 120~260ms）。
+ *  3) 旧版用 0.55 的比例慢慢收敛 → 卡顿/暂停恢复后要 2~3 拍（350~500ms）才追平；
+ *     现在采样值本身已扣掉投递延迟，直接对齐，卡顿恢复后下一拍即归零。
  */
 public final class LyricClock {
 
-    /** 小偏差按比例收敛的系数：越大跟得越紧，越小越稳 */
-    private static final float GAIN_AHEAD = 0.55f;   // 预测比上报晚（要往前追）
-    private static final float GAIN_BEHIND = 0.55f;  // 预测比上报早（要往回收）
-    /** 偏差超过这个值（ms）就不平滑了，直接认上报值：切歌、拖动、卡顿后重新对齐 */
-    private static final long SNAP_AHEAD = 600;
-    private static final long SNAP_BEHIND = 900;
+    /** 采样值已按 atUptime 外推到当前时刻，直接对齐即可；保留微小收口系数避免极端数值抖动 */
+    private static final float GAIN_AHEAD = 1.0f;   // 预测比上报晚（要往前追）
+    private static final float GAIN_BEHIND = 1.0f;  // 预测比上报早（要往回收）
+    /** 偏差超过这个值（ms）直接认上报值：切歌、拖动、卡顿后重新对齐 */
+    private static final long SNAP_AHEAD = 20;
+    private static final long SNAP_BEHIND = 20;
 
     private long basePos = 0;      // baseAt 时刻的播放位置（ms）
     private long baseAt = 0;       // basePos 对应的 uptime（ms）

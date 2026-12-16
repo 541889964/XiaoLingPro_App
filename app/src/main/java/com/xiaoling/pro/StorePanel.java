@@ -2,6 +2,9 @@ package com.xiaoling.pro;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -18,6 +21,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -29,11 +33,17 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * 「软件」页：照蛋蛋分享库那一页做的浅色版。
@@ -353,21 +363,211 @@ public final class StorePanel {
 
     static boolean isCloudUrl(String url) {
         if (url == null) return false;
-        String u = url.toLowerCase();
+        String u = url.toLowerCase(Locale.ROOT);
         return u.contains("lanzou") || u.contains("lanzn.com") || u.contains("lanpv.com");
+    }
+
+    /** 需要登录账号的网盘线路（百度/夸克/阿里/115/天翼/移动/123/微云）无法直链下载，复制链接交给浏览器 */
+    static boolean isNetDisk(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(Locale.ROOT);
+        return u.contains("pan.baidu.com") || u.contains("pan.quark.cn")
+                || u.contains("alipan.com") || u.contains("alipan.cn")
+                || u.contains("115.com") || u.contains("123pan.com")
+                || u.contains("123684.com") || u.contains("cloud.189.cn")
+                || u.contains("caiyun.139.com") || u.contains("weiyun.com");
+    }
+
+    static boolean isDirectFile(String url) {
+        if (url == null) return false;
+        return url.matches("(?i)^https?://[^\\s]+?\\.(apk|zip|mp4|mp3|xapk|rar|7z)(\\?.*)?$");
+    }
+
+    static String safeName(String raw) {
+        if (raw == null) return "";
+        String n = raw.replace('\\', '_').replace('/', '_').replace(':', '_')
+                .replace('*', '_').replace('?', '_').replace('"', '_')
+                .replace('<', '_').replace('>', '_').replace('|', '_').trim();
+        while (n.startsWith(".")) n = n.substring(1);
+        return n;
+    }
+
+    static String mimeOfName(String name, String headerCt) {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".apk") || n.endsWith(".xapk")) return "application/vnd.android.package-archive";
+        if (n.endsWith(".zip")) return "application/zip";
+        if (n.endsWith(".mp4")) return "video/mp4";
+        if (n.endsWith(".mp3")) return "audio/mpeg";
+        if (n.endsWith(".rar") || n.endsWith(".7z")) return "application/octet-stream";
+        if (headerCt != null && !headerCt.trim().isEmpty()
+                && !headerCt.toLowerCase(Locale.ROOT).contains("text/html")) {
+            return headerCt.trim();
+        }
+        return "application/vnd.android.package-archive";
+    }
+
+    static String urlDecode(String s) {
+        if (s == null) return "";
+        try {
+            return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+
+    static String dispositionName(String cd) {
+        if (cd == null || cd.isEmpty()) return "";
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(cd);
+            if (m.find()) {
+                String n = safeName(urlDecode(m.group(1).trim().replace("\"", "")));
+                if (!n.isEmpty()) return n;
+            }
+            java.util.regex.Matcher m2 = java.util.regex.Pattern
+                    .compile("filename\\s*=\\s*\"?([^\";]+)\"?", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(cd);
+            if (m2.find()) {
+                String n = safeName(urlDecode(m2.group(1).trim()));
+                if (!n.isEmpty()) return n;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
     }
 
     static String nameOf(String url) {
         try {
-            String path = url.split("\\?")[0];
+            String path = url.split("\\?")[0].split("#")[0];
             int at = path.lastIndexOf('/');
             String n = at >= 0 ? path.substring(at + 1) : path;
+            n = safeName(urlDecode(n));
             if (n.isEmpty()) n = "xiaoling_" + System.currentTimeMillis() + ".apk";
             if (!n.contains(".")) n = n + ".apk";
             return n;
         } catch (Exception e) {
             return "xiaoling_" + System.currentTimeMillis() + ".apk";
         }
+    }
+
+    private static final OkHttpClient PROBE = new OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build();
+
+    private static void copyLink(Activity act, String url) {
+        try {
+            ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("下载链接", url));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void startDirectDownload(Activity act, String url, String fileName, String mime) {
+        String fn = fileName == null || fileName.isEmpty() ? nameOf(url) : fileName;
+        Toast.makeText(act, "开始下载：" + fn, Toast.LENGTH_SHORT).show();
+        DownloadUtil.download(act, url, fn, mime == null || mime.isEmpty() ? mimeOfName(fn, null) : mime, null);
+        try {
+            act.startActivity(new Intent(act, DownloadsActivity.class));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 所有下载线路统一在这里分流（软件页内嵌详情 / 游戏榜 AppStoreActivity 详情共用）：
+     *  1) 蓝奏云 → 原生 CloudFolderActivity（文件夹出列表，单文件也直接出可下载项）
+     *  2) 百度/夸克等网盘 → 复制链接 + 浏览器打开（这类必须登录，App 内无法直链）
+     *  3) 带 .apk/.zip 等后缀的直链 → 直接进下载中心，不再绕 WebView
+     *  4) 无后缀的跳转线路（如 s3ngqgr.com/157/sciqssgh）→ 后台探一次 302 的最终地址和 Content-Type，
+     *     是文件就直接下载；确实是网页才回落到 WebView。
+     *  旧代码只认带后缀的直链，其余全丢 WebView，于是蓝奏单文件页、跳转线路、网盘页全部「点了不能下」。
+     */
+    static void routeLink(final Activity act, String rawUrl, final String appName) {
+        if (act == null) return;
+        final String url = cleanUrl(rawUrl);
+        if (url.isEmpty()) {
+            Toast.makeText(act, "这条下载线路地址无效", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isCloudUrl(url)) {
+            Intent i = new Intent(act, CloudFolderActivity.class);
+            i.putExtra(CloudFolderActivity.EXTRA_URL, url);
+            i.putExtra(CloudFolderActivity.EXTRA_TITLE, appName == null ? "" : appName);
+            act.startActivity(i);
+            return;
+        }
+        if (isNetDisk(url)) {
+            copyLink(act, url);
+            Toast.makeText(act, "网盘线路需要登录，已复制链接并用浏览器打开", Toast.LENGTH_LONG).show();
+            ToolsPanel.openUrl(act, url);
+            return;
+        }
+        if (isDirectFile(url)) {
+            startDirectDownload(act, url, nameOf(url), null);
+            return;
+        }
+        Toast.makeText(act, "正在解析下载线路…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean file = false;
+            String finalUrl = url;
+            String fileName = "";
+            String ct = "";
+            try {
+                Request req = new Request.Builder().url(url)
+                        .header("User-Agent", Src.UA)
+                        .header("Range", "bytes=0-0")
+                        .header("Accept", "*/*")
+                        .build();
+                try (Response resp = PROBE.newCall(req).execute()) {
+                    finalUrl = resp.request().url().toString();
+                    int code = resp.code();
+                    ct = resp.header("Content-Type", "");
+                    String cd = resp.header("Content-Disposition", "");
+                    String low = ct.toLowerCase(Locale.ROOT);
+                    fileName = dispositionName(cd);
+                    if (code >= 200 && code < 400) {
+                        file = isDirectFile(finalUrl)
+                                || low.contains("android.package-archive")
+                                || low.contains("application/zip")
+                                || low.contains("application/octet-stream")
+                                || !fileName.isEmpty();
+                    }
+                    if (file && fileName.isEmpty()) fileName = nameOf(finalUrl);
+                    if (file && (!fileName.contains(".") || fileName.endsWith("."))) {
+                        String ext = low.contains("android.package-archive") ? ".apk"
+                                : low.contains("zip") ? ".zip"
+                                : low.contains("mp4") ? ".mp4"
+                                : low.contains("mpeg") ? ".mp3" : ".apk";
+                        String base = (appName == null || appName.isEmpty())
+                                ? "xiaoling_download" : safeName(appName);
+                        fileName = base + ext;
+                    }
+                }
+            } catch (Exception e) {
+                file = false;
+            }
+            final boolean okFile = file;
+            final String fu = finalUrl;
+            final String fn = fileName;
+            final String fct = ct;
+            act.runOnUiThread(() -> {
+                if (okFile) {
+                    startDirectDownload(act, fu, fn, mimeOfName(fn, fct));
+                } else {
+                    try {
+                        Intent i = new Intent(act, WebViewActivity.class);
+                        i.putExtra(WebViewActivity.EXTRA_URL, url);
+                        i.putExtra(WebViewActivity.EXTRA_TITLE, appName == null ? "" : appName);
+                        act.startActivity(i);
+                    } catch (Exception e) {
+                        Toast.makeText(act, "打不开这条下载线路", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }).start();
     }
 
     private JSONObject findCat(int id) {
@@ -780,29 +980,12 @@ public final class StorePanel {
                 btn.setLayoutParams(blp);
                 btn.setOnClickListener(v -> {
                     dlg.dismiss();
-                    String url = cleanUrl(l[1]);
-                    // 蓝奏分享页直接进原生的资料列表（能复制链接、能看下载进度），不再套网页
-                    if (isCloudUrl(url)) {
-                        Intent i = new Intent(act, CloudFolderActivity.class);
-                        i.putExtra(CloudFolderActivity.EXTRA_URL, url);
-                        i.putExtra(CloudFolderActivity.EXTRA_TITLE, d.optString("name"));
-                        act.startActivity(i);
-                    } else if (url.matches("https?://.+(\\.apk|\\.zip|\\.mp4|\\.mp3)(\\?.*)?$")) {
-                        // 已经是直链的，走 App 自己的下载中心，进度看得见
-                        DownloadUtil.download(act, url, nameOf(url),
-                                "application/vnd.android.package-archive", null);
-                        act.startActivity(new Intent(act, DownloadsActivity.class));
-                    } else {
-                        Intent i = new Intent(act, WebViewActivity.class);
-                        i.putExtra(WebViewActivity.EXTRA_URL, url);
-                        i.putExtra(WebViewActivity.EXTRA_TITLE, d.optString("name"));
-                        act.startActivity(i);
-                    }
+                    routeLink(act, l[1], d.optString("name"));
                 });
                 box.addView(btn);
             }
             TextView hint = new TextView(act);
-            hint.setText("蓝奏线路会开成原生列表，能复制下载链接、能看实时进度");
+            hint.setText("蓝奏/直链/跳转线路直接进原生下载，网盘线路会复制链接用浏览器打开");
             hint.setTextSize(9.5f);
             hint.setTextColor(TEXT3);
             hint.setPadding(0, dp(8), 0, 0);

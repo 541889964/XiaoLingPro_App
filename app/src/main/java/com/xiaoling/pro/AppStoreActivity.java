@@ -591,16 +591,10 @@ public class AppStoreActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 blp.topMargin = Icons.dp(this, 10);
                 btn.setLayoutParams(blp);
-                btn.setOnClickListener(v -> {
-                    android.content.Intent i2 = new android.content.Intent(
-                            this, WebViewActivity.class);
-                    i2.putExtra(WebViewActivity.EXTRA_URL, l[1]);
-                    i2.putExtra(WebViewActivity.EXTRA_TITLE, d.optString("name"));
-                    startActivity(i2);
-                });
+                btn.setOnClickListener(v -> StorePanel.routeLink(this, l[1], d.optString("name")));
                 box.addView(btn);
             }
-            TextView hint2 = Icons.label(this, "进去后点页面里的「下载」，系统下载器才会接手",
+            TextView hint2 = Icons.label(this, "蓝奏/直链/跳转线路直接进原生下载，网盘线路复制链接用浏览器打开",
                     9.5f, 0x59F7F0EB);
             hint2.setPadding(0, Icons.dp(this, 8), 0, 0);
             box.addView(hint2);

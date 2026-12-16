@@ -213,6 +213,29 @@ public class CloudView extends FrameLayout {
                 }
                 share = sh;
                 url = used;
+                if (sh.single) {
+                    // 单文件分享页：直接构造一条可下载项，底部「下载」按钮走 Lanzou.direct 取直链
+                    data.clear();
+                    seen.clear();
+                    Lanzou.Item it = new Lanzou.Item();
+                    it.id = sh.fileId;
+                    it.name = (sh.fileName == null || sh.fileName.isEmpty())
+                            ? (title == null || title.isEmpty() ? "文件.apk" : title + ".apk")
+                            : sh.fileName;
+                    it.size = sh.fileSize == null ? "" : sh.fileSize;
+                    it.icon = "apk";
+                    it.folder = false;
+                    data.add(it);
+                    seen.add(it.id);
+                    page = 1;
+                    ended = true;
+                    loading = false;
+                    if (sh.title == null || sh.title.isEmpty()) sh.title = title;
+                    adapter.notifyDataSetChanged();
+                    tip.setVisibility(View.GONE);
+                    fireMeta();
+                    return;
+                }
                 fireMeta();
                 loadPage();
             });
@@ -227,7 +250,7 @@ public class CloudView extends FrameLayout {
     }
 
     private void loadPage() {
-        if (share == null || loading || ended) return;
+        if (share == null || share.single || loading || ended) return;
         if (data.size() >= MAX_ITEMS) {
             ended = true;
             return;
@@ -382,7 +405,22 @@ public class CloudView extends FrameLayout {
             @Override
             public void fail(String msg) {
                 btn.setText("下载");
-                toast("取不到下载地址：" + msg);
+                if (share != null && share.single) {
+                    // 单文件直链偶尔会碰到蓝奏的人机验证（SignError），
+                    // 直链取不到时自动改走网页下载（WebView 带真实 cookie/JS，DownloadListener 会接手）
+                    toast("直链没取到，改走网页下载…");
+                    try {
+                        Intent i = new Intent(getContext(), WebViewActivity.class);
+                        i.putExtra(WebViewActivity.EXTRA_URL, url);
+                        i.putExtra(WebViewActivity.EXTRA_TITLE, title);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(i);
+                    } catch (Exception e) {
+                        toast("取不到下载地址：" + msg);
+                    }
+                } else {
+                    toast("取不到下载地址：" + msg);
+                }
             }
         });
     }

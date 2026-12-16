@@ -59,6 +59,11 @@ public final class Lanzou {
         public String k = "";
         public String title = "";
         public int pages = 1;
+        /** 单文件分享页（/iQoa13q7s7da 这类，没有 fid / filemoreajax 列表） */
+        public boolean single = false;
+        public String fileId = "";
+        public String fileName = "";
+        public String fileSize = "";
     }
 
     private static final Pattern P_AJAX = Pattern.compile("filemoreajax\\.php\\?file=(\\d+)");
@@ -71,6 +76,9 @@ public final class Lanzou {
     private static final Pattern P_K = Pattern.compile("var\\s+_[A-Za-z0-9_]{4,14}\\s*=\\s*'([0-9a-fA-F]{16,64})'");
     private static final Pattern P_PGS = Pattern.compile("pgs\\s*=\\s*(\\d+)");
     private static final Pattern P_TITLE = Pattern.compile("<div class=\"user-title\">([^<]*)<");
+    private static final Pattern P_APPNAME = Pattern.compile("class=[\"'][^\"']*\\bappname\\b[^\"']*[\"'][^>]*>([^<]+)<");
+    private static final Pattern P_PAGETITLE = Pattern.compile("<title[^>]*>([^<]+)</title>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_FILESIZE = Pattern.compile("\\(\\s*([0-9.]+\\s*[KMG]B?)\\s*\\)");
 
     /** 蓝奏专用：超时短一点，失败能快点换线路；带 cookie，新版的 tp 跳转要它 */
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
@@ -78,6 +86,34 @@ public final class Lanzou {
             .followSslRedirects(true)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
+            .cookieJar(new CookieJar() {
+                // 旧实现 loadForRequest 永远返回空、saveFromResponse 什么都不存，
+                // 等于每次请求都裸连；新版蓝奏的 tp → 中转页 → ajax 验证需要同一会话的 cookie
+                private final Map<String, Cookie> jar = new HashMap<>();
+
+                @Override
+                public List<Cookie> loadForRequest(HttpUrl url) {
+                    List<Cookie> out = new ArrayList<>();
+                    synchronized (jar) {
+                        for (Cookie c : jar.values()) {
+                            if (c.matches(url)) out.add(c);
+                        }
+                    }
+                    return out;
+                }
+
+                @Override
+                public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
+                    synchronized (jar) {
+                        for (Cookie c : cookies) {
+                            if (c.expiresAt() > System.currentTimeMillis() || c.expiresAt() < 0) {
+                                jar.put(c.domain() + "|" + c.name() + "|" + c.path(), c);
+                            }
+                        }
+                        if (jar.size() > 300) jar.clear();
+                    }
+                }
+            })
             .build();
 
     private static final Map<String, Object[]> CACHE = new HashMap<>();
@@ -101,18 +137,7 @@ public final class Lanzou {
         return s;
     }
 
-    /** 每个 host 带一份自己的 cookie（新版蓝奏的 tp / ajax 验证要同一个会话） */
-    private static final CookieJar JAR = new CookieJar() {
-        @Override
-        public List<Cookie> loadForRequest(HttpUrl url) {
-            return new ArrayList<>();
-        }
-
-        @Override
-        public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
-        }
-    };
-
+    /** 每个 host 共用上面 CLIENT 里的 CookieJar 会话 */
     public static String hostOf(String url) {
         try {
             java.net.URL u = new java.net.URL(url);
@@ -142,8 +167,54 @@ public final class Lanzou {
             } catch (Exception ignored) {
             }
         }
-        if (s.fid == null) throw new IOException("这个分享页没给出文件列表参数");
+        if (s.fid == null) {
+            // 新版蓝奏把「单文件分享」做成了 /iQoa13q7s7da 这种页面：
+            // 没有 filemoreajax / fid，只有一个 link.href='/tp/…' 的下载入口。
+            // 以前一律抛「没给出文件列表参数」，这些线路就永远打不开。
+            String fileId = fileIdOf(url);
+            String appName = find(P_APPNAME, html);
+            String linkTp = find(P_TP, html);
+            boolean looksSingle = (linkTp != null && linkTp.contains("/tp/"))
+                    || appName != null || html.contains("appinfoapk");
+            if (fileId != null && looksSingle) {
+                s.single = true;
+                s.fileId = fileId;
+                String fn = appName == null ? "" : appName.trim();
+                if (fn.isEmpty()) {
+                    String pt = find(P_PAGETITLE, html);
+                    if (pt != null) {
+                        fn = pt.trim();
+                        int dash = fn.lastIndexOf(" - ");
+                        if (dash > 0) fn = fn.substring(0, dash).trim();
+                    }
+                }
+                s.fileName = fn;
+                s.title = fn;
+                String sz = find(P_FILESIZE, html);
+                s.fileSize = sz == null ? "" : sz.replaceAll("\\s+", " ").trim();
+                return s;
+            }
+            throw new IOException("这个分享页没给出文件列表参数");
+        }
         return s;
+    }
+
+    /** 从单文件分享链接里取末尾的 fileId（形如 https://wwaxs.lanzoub.com/iQoa13q7s7da） */
+    static String fileIdOf(String url) {
+        if (url == null) return null;
+        try {
+            java.net.URL u = new java.net.URL(url.trim());
+            String path = u.getPath();
+            if (path == null) return null;
+            while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            int cut = path.lastIndexOf('/');
+            String seg = cut >= 0 ? path.substring(cut + 1) : path;
+            if (seg.length() < 4) return null;
+            if ("s".equals(seg) || seg.startsWith("tp")) return null;
+            return seg;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 取第 pg 页（1 开始） */
@@ -233,18 +304,21 @@ public final class Lanzou {
         // 1) 直接给了 location.href
         String loc = find(P_LOC, h);
         if (loc != null) return loc;
-        // 2) 拿到 slssd 的下载中转地址
-        String vk = find(P_VK, h);
+        // 2) 拿到中转下载地址。tp 页会先写一次 vkjxld，再用 JS 按环境覆写成最终主机，
+        //    生效的是最后一次赋值（旧代码只抓第一处，结果请求了错误的主机）。
+        String vk = findLast(P_VK, h);
         String hy = find(P_HY, h);
         if (vk != null && hy != null) {
             String mid = vk + hy;
             String h2 = get(mid, tpUrl);
             loc = find(P_LOC, h2);
             if (loc != null) return loc;
+            // 3) 中转页是「网络异常验证」页时，'file'/'sign' 在 h2 里；
+            //    旧代码错把没有 file/sign 的 tp 页 h 传进来，验证永远过不去
             String done = postVerify(mid, tpUrl, h2);
             if (done != null) return done;
         }
-        // 3) 本页就是要验证的那页
+        // 4) 本页本身就是要验证的那页
         return postVerify(tpUrl, tpUrl, h);
     }
 
@@ -342,6 +416,15 @@ public final class Lanzou {
         if (s == null) return null;
         Matcher m = p.matcher(s);
         return m.find() ? m.group(1) : null;
+    }
+
+    /** 同一变量被脚本多次赋值时，生效的是最后一次 */
+    static String findLast(Pattern p, String s) {
+        if (s == null) return null;
+        Matcher m = p.matcher(s);
+        String last = null;
+        while (m.find()) last = m.group(1);
+        return last;
     }
 
     static String pick(String s, String re) {
