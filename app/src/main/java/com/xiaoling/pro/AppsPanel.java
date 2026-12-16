@@ -69,7 +69,7 @@ public final class AppsPanel {
         String query = "";
         int cat = 0;
         boolean loaded = false;
-        static final String[] CATS = {"全部", "用户应用", "系统应用", "最近更新", "占最大"};
+        static final String[] CATS = {"全部", "用户应用", "系统应用", "最近更新", "占最大", "APK 库"};
 
         Impl(Activity a, Host host) {
             this.a = a;
@@ -235,6 +235,10 @@ public final class AppsPanel {
 
         private void render() {
             if (listBox == null) return;
+            if (cat == 5) {
+                renderLibrary();
+                return;
+            }
             shown.clear();
             for (Entry e : all) {
                 if (cat == 1 && e.system) continue;
@@ -473,6 +477,94 @@ public final class AppsPanel {
                     SaveUtil.shareFile(a, f, "application/vnd.android.package-archive", "分享安装包");
                 });
             }, "apk-copy2").start();
+        }
+
+        /** APK 库：提取过的安装包都在这，能装、能发、能删 */
+        private void renderLibrary() {
+            listBox.removeAllViews();
+            File dir = new File(a.getExternalFilesDir(null), "apk");
+            File[] files = dir.isDirectory() ? dir.listFiles(
+                    (d, n) -> n != null && n.toLowerCase(Locale.ROOT).endsWith(".apk")) : null;
+            if (files == null || files.length == 0) {
+                if (countTv != null) countTv.setText("还没有提取过安装包");
+                TextView empty = Icons.label(a,
+                        "在「全部」里点任意应用 → 提取 APK，\n文件会收进这里，随时能重装或发给别人",
+                        11.5f, 0x66F7F0EB);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, Icons.dp(a, 34), 0, Icons.dp(a, 34));
+                listBox.addView(empty);
+                return;
+            }
+            java.util.Arrays.sort(files, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+            long total = 0;
+            for (File f : files) total += f.length();
+            if (countTv != null) countTv.setText(files.length + " 个安装包　·　合计 " + mb(total));
+            for (final File f : files) {
+                LinearLayout r = new LinearLayout(a);
+                r.setOrientation(LinearLayout.HORIZONTAL);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                r.setPadding(Icons.dp(a, 12), Icons.dp(a, 11), Icons.dp(a, 12), Icons.dp(a, 11));
+                r.setBackground(new GlassDrawable(r, Icons.dp(a, 18)));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = Icons.dp(a, 8);
+                r.setLayoutParams(lp);
+
+                ImageView ic = new ImageView(a);
+                Icons.set(ic, "download", 0x99FFC9A5);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        Icons.dp(a, 20), Icons.dp(a, 20));
+                ilp.rightMargin = Icons.dp(a, 12);
+                ic.setLayoutParams(ilp);
+                r.addView(ic);
+
+                LinearLayout col = new LinearLayout(a);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView n = Icons.label(a, f.getName(), 12.5f, 0xFFF7F0EB);
+                n.setMaxLines(1);
+                n.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                col.addView(n);
+                TextView sub = Icons.label(a, mb(f.length()), 9.5f, 0x73F7F0EB);
+                col.addView(sub);
+                r.addView(col);
+
+                Icons.press(r);
+                r.setOnClickListener(v -> libraryActions(f));
+                listBox.addView(r);
+            }
+        }
+
+        private void libraryActions(final File f) {
+            Sheet.show(a, f.getName(),
+                    new String[]{"play", "share", "trash", "close"},
+                    new String[]{"安装", "分享", "删除", "关闭"},
+                    which -> {
+                        if (which == 0) installApk(f);
+                        else if (which == 1) SaveUtil.shareFile(a, f,
+                                "application/vnd.android.package-archive", "分享安装包");
+                        else if (which == 2) {
+                            if (f.delete()) {
+                                host.toast("已删除");
+                                render();
+                            }
+                        }
+                    });
+        }
+
+        private void installApk(File f) {
+            try {
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(a,
+                        a.getPackageName() + SaveUtil.AUTHORITY_SUFFIX, f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                a.startActivity(i);
+            } catch (Throwable t) {
+                host.toast("打不开安装器");
+            }
         }
 
         private String mb(long bytes) {

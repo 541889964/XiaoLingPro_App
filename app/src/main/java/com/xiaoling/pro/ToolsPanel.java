@@ -47,16 +47,32 @@ public final class ToolsPanel {
     }
 
     private static final String[][] TOOLS = {
+            // ===== 原版工具页的格子，一项不少地搬过来 =====
+            {"user", "头像制作", "选图 · 圆角边框", "存成 512 的头像"},
+            {"play", "游戏中心", "2048", "滑动合并，最高分记着"},
             {"video", "视频解析", "抖音 / 快手 / B站", "贴链接，去水印存本地"},
+            {"camera", "短视频", "复制链接就能解析", "和解析页共用一套内核"},
+            {"tv", "电视直播", "导入 m3u 直播源", "源在你自己手上"},
+            {"layers", "资讯", "36氪 · IT之家 · 少数派", "公开 RSS，不经中间"},
+            {"music", "酷狗音乐", "跳到 App 找歌", "不在别人曲库里硬抠"},
+            {"wave", "网易云音乐", "跳到 App 找歌", "不在别人曲库里硬抠"},
+            {"album", "QQ音乐", "跳到 App 找歌", "不在别人曲库里硬抠"},
+            // ===== 原版没有，但确实顺手的小工具 =====
             {"grid", "二维码", "文字 · 链接 · 名片", "离线生成，能存能分享"},
             {"list", "单位换算", "长度 重量 温度 存储", "边打边算，不用切 App"},
             {"spark", "随机抽签", "吃什么 · 谁去 · 选哪个", "转一圈停在哪就是哪"},
             {"lock", "密码生成", "12 位随机强密码", "大小写数字符号各一颗"},
             {"edit", "文本统计", "字数 · 汉字 · 行数", "粘贴就出数，不上传"},
-            {"wave", "节拍器", "30 - 240 BPM", "四拍指示灯，练琴卡点"},
+            {"clock", "节拍器", "30 - 240 BPM", "四拍指示灯，练琴卡点"},
             {"layers", "屏幕信息", "分辨率 · DPI · 内存", "装机参数一眼看全"},
-            {"user", "头像生成", "渐变几何头像", "八个候选，能存相册"},
+            {"user", "渐变头像", "渐变几何头像", "八个候选，能存相册"},
             {"clock", "每日一句", "一句 + 历史上的今天", "每天换一条，离线可用"},
+    };
+
+    /** 和 TOOLS 一一对应的动作名，避免新增格子后 switch 错位 */
+    private static final String[] KEY = {
+            "avatar", "game", "parse", "parse", "tv", "news", "kugou", "netease", "qq",
+            "qr", "unit", "dice", "key", "text", "metronome", "screen", "avatarGen", "daily",
     };
 
     /** 每张卡一套渐变：从左上到右下，压一点亮度，白字才立得住 */
@@ -101,7 +117,7 @@ public final class ToolsPanel {
             lp.rightMargin = (i % cols == cols - 1) ? 0 : gap;
             card.setLayoutParams(lp);
             Icons.press(card);
-            card.setOnClickListener(v -> open(a, idx, host));
+            card.setOnClickListener(v -> open(a, KEY[idx], host));
             row.addView(card);
         }
         if (row != null) {
@@ -178,38 +194,92 @@ public final class ToolsPanel {
         return v;
     }
 
-    private static void open(Activity a, int idx, Host host) {
-        switch (idx) {
-            case 0:
+    private static void open(Activity a, String key, Host host) {
+        switch (key) {
+            case "parse":
                 host.openParse();
                 break;
-            case 1:
+            case "avatar":
+                a.startActivity(new android.content.Intent(a, AvatarActivity.class));
+                break;
+            case "game":
+                a.startActivity(new android.content.Intent(a, GameActivity.class));
+                break;
+            case "tv":
+                a.startActivity(new android.content.Intent(a, TvActivity.class));
+                break;
+            case "news":
+                a.startActivity(new android.content.Intent(a, NewsActivity.class));
+                break;
+            case "kugou":
+                openMusicApp(a, "com.kugou.android", "酷狗音乐");
+                break;
+            case "netease":
+                openMusicApp(a, "com.netease.cloudmusic", "网易云音乐");
+                break;
+            case "qq":
+                openMusicApp(a, "com.tencent.qqmusic", "QQ音乐");
+                break;
+            case "qr":
                 qrDialog(a);
                 break;
-            case 2:
+            case "unit":
                 unitDialog(a);
                 break;
-            case 3:
+            case "dice":
                 diceDialog(a);
                 break;
-            case 4:
+            case "key":
                 passwordDialog(a);
                 break;
-            case 5:
+            case "text":
                 textDialog(a);
                 break;
-            case 6:
+            case "metronome":
                 a.startActivity(new android.content.Intent(a, MetronomeActivity.class));
                 break;
-            case 7:
+            case "screen":
                 screenDialog(a);
                 break;
-            case 8:
-                avatarDialog(a);
-                break;
-            default:
+            case "daily":
                 dailyDialog(a);
                 break;
+            default:
+                avatarDialog(a);
+                break;
+        }
+    }
+
+    /** 三个音乐平台都不碰别人的曲库接口，只把你送进 App */
+    public static boolean openMusicApp(Activity a, String pkg, String name) {
+        try {
+            android.content.Intent i = a.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i == null) {
+                GlassDialog.alert(a, name + " 没装",
+                        "这台机器上没找到 " + name + "，装好之后再点这里，会直接跳进去。\n\n"
+                                + "不做盗链接口是有意的：曲库是人家花钱买的，抠过来只能撑一阵，"
+                                + "出了事也是你的包先下架。");
+                return false;
+            }
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            a.startActivity(i);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 用系统浏览器打开一个链接 */
+    public static void openUrl(android.content.Context c, String url) {
+        if (c == null || url == null || url.isEmpty()) return;
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Throwable t) {
+            android.widget.Toast.makeText(c, "没有可用的浏览器",
+                    android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 
