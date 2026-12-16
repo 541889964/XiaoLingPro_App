@@ -72,6 +72,7 @@ public class MusicService extends Service {
     private boolean pendingPlay = false;
     /** 播放页正拖着进度条：先别接力切歌，不然刚拖到结尾就把歌换掉了 */
     private boolean dragHold = false;
+    private long dragHoldAt = 0;
     /** 直链缓存 rid -> [url, 取得时间]，曲尾接力靠它零等待 */
     private final java.util.LinkedHashMap<String, String[]> urlCache =
             new java.util.LinkedHashMap<String, String[]>(16, 0.75f, true) {
@@ -463,6 +464,7 @@ public class MusicService extends Service {
                 break;
             case "DRAG_HOLD":
                 dragHold = intent.getBooleanExtra("on", false);
+                dragHoldAt = System.currentTimeMillis();
                 break;
             case "SPEED": {
                 speed = intent.getFloatExtra("speed", 1f);
@@ -722,14 +724,16 @@ public class MusicService extends Service {
     private void playResolved(final String url, final int myGen, final long startPos,
                               final boolean natural) {
         if (myGen != gen || player == null) return;
+        // 解析期间用户按了暂停（或关了定时）：把新歌装好但不自动出声，等他按播放
+        final boolean cancelled = !pendingPlay;
+        pendingPlay = false;
         final boolean relay = relayOn(this);
         final int pstate = player.getPlaybackState();
         final boolean playing = player.isPlaying();
         // 能交叠：还有一台空闲播放器，且旧曲是完整就绪的
-        final boolean canCross = spare != null && pstate == Player.STATE_READY
+        final boolean canCross = !cancelled && spare != null && pstate == Player.STATE_READY
                 && (natural || (relay && playing));
         final MediaItem item = MediaItem.fromUri(url);
-        pendingPlay = false;
 
         if (!canCross) {
             // 单机直切（或首曲起播）：清掉残留渐变和备用机，别留半截声音
@@ -748,6 +752,12 @@ public class MusicService extends Service {
             player.setMediaItem(item);
             player.prepare();
             if (startPos > 0) player.seekTo(startPos);
+            if (cancelled) {
+                // 保持暂停：新歌已经就位，按一下播放就从这里响
+                updateNotification();
+                broadcastState();
+                return;
+            }
             requestFocus();
             player.play();
             updateNotification();
@@ -851,7 +861,11 @@ public class MusicService extends Service {
     private void checkHandoff() {
         if (player == null || queue.isEmpty()) return;
         if (handoffArmed || handoffInFlight) return;
-        if (dragHold) return;
+        if (dragHold) {
+            // 拖拽保护最多 30 秒：万一用户在拖动中切走页面没发出松手，也不会永远卡住接力
+            if (System.currentTimeMillis() - dragHoldAt < 30000) return;
+            dragHold = false;
+        }
         if (stopAfterTrack) return;
         // 暂停在曲尾（被智能暂停打断等）时别偷偷接力开下一首
         if (!player.isPlaying()) return;
