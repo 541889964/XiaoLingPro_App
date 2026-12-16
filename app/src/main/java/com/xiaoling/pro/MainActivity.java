@@ -94,6 +94,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvParseInfo;
     private ImageView btnParsePlay, btnParseDl, btnParseWall;
     private ImageView btnParseQuality, btnParseCover, btnParseAudio, btnParseFav;
+    private TextView btnAudioOnly;      // 解析页「只下载背景音乐」专门按钮（只存配乐，不下载视频）
     private ImageView tvParseCover;
     private TextView tvParseStatus;
     private LinearLayout galleryBox;
@@ -2214,11 +2215,10 @@ public class MainActivity extends AppCompatActivity {
         toast("开始下载：" + song[1]);
         new Thread(() -> {
             try {
-                String url = MusicApi.resolve(song[0], UserProfile.quality(MainActivity.this));
-                final boolean aac = url.contains(".m4a") || url.contains("format$aac");
-                final String file = song[1] + (aac ? ".m4a" : ".mp3");
-                DownloadUtil.download(MainActivity.this, url, file,
-                        aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
+                MusicApi.Stream st = MusicApi.resolveStream(song[0], UserProfile.quality(MainActivity.this));
+                final String file = song[1] + st.ext();
+                DownloadUtil.download(MainActivity.this, st.url, file,
+                        st.mime(), new DownloadUtil.Callback() {
                             @Override
                             public void onDone(String path) {
                                 ui.post(() -> toast("已保存到相册：" + path));
@@ -2363,7 +2363,7 @@ public class MainActivity extends AppCompatActivity {
             if (parseResult != null) showQualitySheet(parseResult);
         });
         btnParseCover = iconAction("camera", "封面", v -> saveCover());
-        btnParseAudio = iconAction("music", "音频", v -> saveAudio());
+        btnParseAudio = iconAction("music", "只下载背景音乐", v -> saveAudioOnly());
         btnParseFav = iconAction("heart", "收藏", v -> favToggle());
         boolean first = true;
         for (ImageView iv : new ImageView[]{btnParsePlay, btnParseDl, btnParseWall,
@@ -2376,6 +2376,16 @@ public class MainActivity extends AppCompatActivity {
             actRow.addView(iv, alp);
         }
         card.addView(actRow);
+
+        // 只下载背景音乐：解析出结果就常显，点一下只存配乐 MP3，不下载视频
+        btnAudioOnly = textAction("只下载背景音乐 · 不下载视频", false);
+        btnAudioOnly.setTextSize(12.5f);
+        btnAudioOnly.setVisibility(View.GONE);
+        btnAudioOnly.setOnClickListener(v -> saveAudioOnly());
+        LinearLayout.LayoutParams aolp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 40));
+        aolp.topMargin = Icons.dp(this, 8);
+        card.addView(btnAudioOnly, aolp);
 
         galleryBox = new LinearLayout(this);
         galleryBox.setOrientation(LinearLayout.VERTICAL);
@@ -2785,27 +2795,89 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    private void saveAudio() {
-        if (parseResult == null) {
+    /** 刷新「只下载背景音乐」按钮文案：配乐就绪显示歌名，未就绪提示点击会自动找 */
+    private void updateAudioOnlyLabel(DouyinParser.Result r) {
+        if (btnAudioOnly == null) return;
+        if (r == null) {
+            btnAudioOnly.setText("只下载背景音乐 · 不下载视频");
+        } else if (r.musicUrl != null && !r.musicUrl.isEmpty()) {
+            String name = r.musicTitle == null || r.musicTitle.isEmpty() ? "背景音乐" : r.musicTitle;
+            btnAudioOnly.setText("只下载背景音乐（" + name + "）");
+        } else {
+            btnAudioOnly.setText("只下载背景音乐 · 点击自动找配乐");
+        }
+    }
+
+    /** 解析是竞速的：先胜出的结果可能没带配乐，后台补到后把按钮/摘要刷新一下 */
+    private void pollMusicRefresh(final DouyinParser.Result r, final int left) {
+        if (r == null || parseResult != r) return;
+        if (r.musicUrl != null && !r.musicUrl.isEmpty()) {
+            updateAudioOnlyLabel(r);
+            tvParseInfo.setText(summaryOf(r));
+            return;
+        }
+        if (left <= 0) return;
+        ui.postDelayed(() -> pollMusicRefresh(r, left - 1), 1500);
+    }
+
+    /** 只下载背景音乐（只存配乐 MP3/M4A，不下载视频）：解析结果没带配乐时当场单独去找 */
+    private void saveAudioOnly() {
+        final DouyinParser.Result r = parseResult;
+        if (r == null) {
             toast("先解析一条内容");
             return;
         }
-        if (parseResult.musicUrl == null || parseResult.musicUrl.isEmpty()) {
-            toast("这条作品没有独立音频");
+        if (r.musicUrl != null && !r.musicUrl.isEmpty()) {
+            downloadMusic(r, r.musicUrl);
             return;
         }
-        boolean aac = parseResult.musicUrl.contains(".m4a") || parseResult.musicUrl.contains(".aac");
-        String file = safeName(parseResult.musicTitle.isEmpty() ? parseTitle : parseResult.musicTitle)
-                + (aac ? ".m4a" : ".mp3");
-        DownloadUtil.download(this, parseResult.musicUrl, file,
+        toast("正在找这条作品的背景音乐…");
+        if (btnAudioOnly != null) btnAudioOnly.setEnabled(false);
+        new Thread(() -> {
+            DouyinParser.Result m = null;
+            try {
+                String id = DouyinParser.extractId(lastRawLink);
+                m = DouyinParser.findMusic(lastRawLink, id);
+            } catch (Exception ignored) {
+            }
+            final DouyinParser.Result found = m;
+            ui.post(() -> {
+                if (btnAudioOnly != null) btnAudioOnly.setEnabled(true);
+                if (found == null || found.musicUrl == null || found.musicUrl.isEmpty()) {
+                    toast("没找到这条作品的独立背景音乐（有些原创声音不单独提供）");
+                    return;
+                }
+                r.musicUrl = found.musicUrl;
+                if (r.musicTitle == null || r.musicTitle.isEmpty()) r.musicTitle = found.musicTitle;
+                if (parseResult == r) {
+                    updateAudioOnlyLabel(r);
+                    tvParseInfo.setText(summaryOf(r));
+                }
+                downloadMusic(r, found.musicUrl);
+            });
+        }).start();
+    }
+
+    /** 保存配乐：按真实后缀定扩展名/mime */
+    private void downloadMusic(DouyinParser.Result r, String url) {
+        boolean aac = url.contains(".m4a") || url.contains(".aac");
+        String baseName = r.musicTitle == null || r.musicTitle.isEmpty() ? parseTitle : r.musicTitle;
+        final String name = baseName;
+        String file = safeName(baseName) + (aac ? ".m4a" : ".mp3");
+        toast("开始保存背景音乐：" + baseName);
+        DownloadUtil.download(this, url, file,
                 aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
                     @Override public void onDone(String path) {
-                        ui.post(() -> toast("音频已保存：" + path));
+                        ui.post(() -> toast("背景音乐已保存：" + path));
                     }
                     @Override public void onError(String msg) {
-                        ui.post(() -> toast("音频保存失败：" + msg));
+                        ui.post(() -> toast("背景音乐保存失败：" + msg));
                     }
                 });
+    }
+
+    private void saveAudio() {
+        saveAudioOnly();
     }
 
     private void doBatch() {
@@ -3244,19 +3316,25 @@ public class MainActivity extends AppCompatActivity {
 
     private String qualityName() {
         int br = UserProfile.quality(this);
-        if (br >= 320) return "320k 高品质";
-        if (br >= 128) return "128k 标准";
+        if (br >= 320) return "无损 FLAC";
+        if (br >= 128) return "128k MP3";
         return "48k AAC · 省流";
     }
 
     private void pickQuality() {
+        // 档位实话实说：目前 320k MP3 对未登录请求只会给 128k，真高品只能走无损 FLAC（实测 55MB fLaC）
         Sheet.show(this, "音质", new String[]{"speed", "wave", "bolt"},
-                new String[]{"48k AAC（省流，最稳）", "128k MP3（标准）", "320k MP3（高品）"},
+                new String[]{"无损 FLAC（高品，单曲约 30~60MB）", "128k MP3（标准）", "48k AAC（省流，最稳）"},
                 index -> {
-                    int br = index == 0 ? 48 : (index == 1 ? 128 : 320);
-                    UserProfile.setQuality(this, br);
+                    int br = index == 0 ? 2000 : (index == 1 ? 128 : 48);
+                    int old = UserProfile.quality(MainActivity.this);
+                    UserProfile.setQuality(MainActivity.this, br);
+                    if (old != br && MusicService.alive) {
+                        // 让正在放的那首按新档位重新解析，从当前位置接上（缓存按音质分桶，不会串旧链接）
+                        startService(new Intent(MainActivity.this, MusicService.class).setAction("QUALITY"));
+                    }
                     buildMe();
-                    toast("音质已切换");
+                    toast(old == br ? "当前已是这个音质" : "音质已切换：" + qualityName());
                 });
     }
 
@@ -3418,6 +3496,7 @@ public class MainActivity extends AppCompatActivity {
                 btnParseQuality, btnParseCover, btnParseAudio, btnParseFav}) {
             if (iv != null) iv.setVisibility(View.GONE);
         }
+        if (btnAudioOnly != null) btnAudioOnly.setVisibility(View.GONE);
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
@@ -3474,7 +3553,12 @@ public class MainActivity extends AppCompatActivity {
         btnParseWall.setVisibility(usable ? View.VISIBLE : View.GONE);
         btnParseFav.setVisibility(View.VISIBLE);
         btnParseCover.setVisibility(r.cover != null && !r.cover.isEmpty() ? View.VISIBLE : View.GONE);
-        btnParseAudio.setVisibility(r.musicUrl != null && !r.musicUrl.isEmpty() ? View.VISIBLE : View.GONE);
+        btnParseAudio.setVisibility(usable ? View.VISIBLE : View.GONE);
+        if (btnAudioOnly != null) {
+            btnAudioOnly.setVisibility(usable ? View.VISIBLE : View.GONE);
+            updateAudioOnlyLabel(r);
+            if (usable) pollMusicRefresh(r, 7);   // 后台配乐补到后自动刷新按钮文案
+        }
         if (!usable) {
             btnParsePlay.setVisibility(View.GONE);
             btnParseQuality.setVisibility(View.GONE);
@@ -3587,6 +3671,7 @@ public class MainActivity extends AppCompatActivity {
         else if (r.videos.size() > 1) sb.append(" · ").append(r.videos.size()).append(" 个清晰度");
         else sb.append(" · 已去水印");
         if (!r.musicTitle.isEmpty()) sb.append(" · 配乐 ").append(r.musicTitle);
+        else if (r.musicUrl != null && !r.musicUrl.isEmpty()) sb.append(" · 配乐已就绪");
         if (r.durationMs > 0) {
             long total = r.durationMs / 1000;
             sb.append(" · ").append(String.format(Locale.US, "%02d:%02d", total / 60, total % 60));

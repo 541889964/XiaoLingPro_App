@@ -2,13 +2,19 @@ package com.xiaoling.pro;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Camera;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -36,8 +42,18 @@ import java.util.List;
  *    1x 从 26ms 降到 6~8ms，0.75x 从 263ms 降到 8ms。
  *  - 绘制热路径零分配、零 setShadowLayer：光晕/光带用预渲染的径向位图平移缩放，
  *    逐字字符串提前存好，入场缩放走画布矩阵不重排字号；暂停时不再空转重绘。
+ *
+ * 12.26.0 空间 3D 舞台 + 陀螺仪反向视差：
+ *  - 监听姿态传感器（GAME_ROTATION_VECTOR → ROTATION_VECTOR → 重力倾角兜底），以页面打开时的
+ *    姿态为基准取相对转角；不依赖磁力计，不漂移。
+ *  - 「我往右转，它就往左转」：往右转的画面整体向左平移 + 绕竖轴反向透视倾斜，抬头/低头同理；
+ *    底光（远）、邻句（中景）、光带（中前景）、当前句（前景）各按深度系数分层位移/旋转，
+ *    形成真实视差与透视纵深感。
+ *  - 跟随用帧率无关的指数平滑（时间常数 ~85ms），传感器稀疏采样也丝滑；换句入场带一点 3D 托举倾角；
+ *    播放时有轻微自主漂浮，静止后停止重绘，不空转。
+ *  - 只在可见、有窗口时注册传感器，不可见/分离即注销。
  */
-public class FoliaStageView extends View {
+public class FoliaStageView extends View implements SensorEventListener {
 
     private static final int STATE_LOADING = 0;
     private static final int STATE_READY = 1;
@@ -68,7 +84,25 @@ public class FoliaStageView extends View {
     private Bitmap stageGlowBmp;
     private Bitmap bandBmp;
     private Bitmap charGlowBmp;
+    private Bitmap sheenBmp;        // 玻璃高光（倾斜时从字面上扫过的柔光）
     private int glowAccent = 0;
+
+    // ── 陀螺仪 3D 视差（12.26.0）──
+    private SensorManager sensors;
+    private boolean sensorOn = false;
+    private boolean rotReady = false;        // 已记录基准姿态
+    private boolean accReady = false;
+    private boolean useAccel = false;        // 无融合姿态传感器时退到重力倾角
+    private final float[] rotMat = new float[9];
+    private final float[] baseMat = new float[9];
+    private final float[] angleChg = new float[3];
+    private final float[] accBase = new float[3];
+    private float tgtX = 0f, tgtY = 0f;      // 目标：x>0 手机往右转，y>0 抬头（屏幕上沿往后仰）
+    private float curX = 0f, curY = 0f;      // 平滑后的实际视差
+    private long frameAt = 0L;               // 上一帧时刻（算平滑 dt）
+    private float idlePhase = 0f;            // 播放时自主漂浮相位
+    private final Camera cam3d = new Camera();
+    private final Matrix mat3d = new Matrix();
 
     // ── 当前句 ──
     private int curIdx = -1;
@@ -445,6 +479,137 @@ public class FoliaStageView extends View {
         // 正在唱的那个字的光晕
         charGlowBmp = radial(96, new int[]{rgb | 0xFF000000, rgb | 0x80000000, rgb | 0x28000000, 0x00000000},
                 new float[]{0f, 0.32f, 0.62f, 1f});
+        // 玻璃高光：纯白柔光团，倾斜时扫过字面
+        if (sheenBmp == null) {
+            sheenBmp = radial(160, new int[]{0x30FFFFFF, 0x14FFFFFF, 0x00000000},
+                    new float[]{0f, 0.5f, 1f});
+        }
+    }
+
+    // ==================== 传感器：陀螺仪 / 姿态 / 重力倾角 ====================
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        startSensors();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopSensors();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == VISIBLE) {
+            if (getWindowToken() != null) startSensors();
+        } else {
+            stopSensors();
+        }
+    }
+
+    private void startSensors() {
+        if (sensorOn) return;
+        try {
+            if (sensors == null) {
+                sensors = (SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
+            }
+            if (sensors == null) return;
+            // 优先 GAME_ROTATION_VECTOR（不带磁力计，不漂移、不依赖地磁环境），没有再用 ROTATION_VECTOR
+            Sensor s = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+            if (s == null) s = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            if (s != null) {
+                useAccel = false;
+                rotReady = false;
+                if (sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)) {
+                    sensorOn = true;
+                    return;
+                }
+            }
+            Sensor a = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (a != null && sensors.registerListener(this, a, SensorManager.SENSOR_DELAY_GAME)) {
+                useAccel = true;
+                accReady = false;
+                sensorOn = true;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopSensors() {
+        if (sensors != null && sensorOn) {
+            try {
+                sensors.unregisterListener(this);
+            } catch (Exception ignored) {
+            }
+        }
+        sensorOn = false;
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        if (e == null || e.values == null || e.sensor == null) return;
+        int type = e.sensor.getType();
+        if (type == Sensor.TYPE_GAME_ROTATION_VECTOR || type == Sensor.TYPE_ROTATION_VECTOR) {
+            if (e.values.length < 3) return;
+            SensorManager.getRotationMatrixFromVector(rotMat, e.values);
+            if (!rotReady) {
+                System.arraycopy(rotMat, 0, baseMat, 0, 9);
+                rotReady = true;
+                return;
+            }
+            // 相对基准姿态的转角（弧度）。注意 AOSP getAngleChange 的输出顺序是
+            // 「绕 Z、绕 X、绕 Y」三轴的内在转角：angleChg[0]=绕Z(歪头)，[1]=绕X(俯仰)，[2]=绕Y(左右转)。
+            // （核对过 AOSP 源码：rd = prevR^T·R，yaw 绕 +Y 正角 → [2]=+，俯仰绕 +X 正角 → [1]=−）
+            SensorManager.getAngleChange(angleChg, rotMat, baseMat);
+            // 往右转 = 绕 +Y 负角，取反后 tgtX>0 表示「手机往右转」→ 舞台反向往左 (见 onDraw)
+            float nx = clamp(-angleChg[2] / 0.36f, -1f, 1f);
+            // 上沿朝后仰（屏幕朝上 / 像抬头看远方）= 绕 +X 负角，取反后 tgtY>0
+            float ny = clamp(-angleChg[1] / 0.36f, -1f, 1f);
+            tgtX += (nx - tgtX) * 0.62f;
+            tgtY += (ny - tgtY) * 0.62f;
+            if (Math.abs(tgtX - curX) > 0.002f || Math.abs(tgtY - curY) > 0.002f) invalidate();
+        } else if (type == Sensor.TYPE_ACCELEROMETER) {
+            if (e.values.length < 3) return;
+            float g = SensorManager.GRAVITY_EARTH;
+            if (!accReady) {
+                accBase[0] = e.values[0] / g;
+                accBase[1] = e.values[1] / g;
+                accBase[2] = e.values[2] / g;
+                accReady = true;
+                return;
+            }
+            float ax = e.values[0] / g - accBase[0];
+            float az = e.values[2] / g - accBase[2];
+            float nx = clamp(-ax * 2.2f, -1f, 1f);     // 往右倾 → 舞台往左
+            float ny = clamp(az * 2.2f, -1f, 1f);      // 上沿后仰 → 像抬头
+            tgtX += (nx - tgtX) * 0.22f;
+            tgtY += (ny - tgtY) * 0.22f;
+            if (Math.abs(tgtX - curX) > 0.002f || Math.abs(tgtY - curY) > 0.002f) invalidate();
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    /** 给一层画布套 3D 透视：绕 (px,py) 做 yaw/pitch 旋转，并平移 (dx,dy) */
+    private void apply3d(Canvas c, float px, float py, float yawDeg, float pitchDeg, float dx, float dy) {
+        if (Math.abs(yawDeg) < 0.02f && Math.abs(pitchDeg) < 0.02f
+                && Math.abs(dx) < 0.05f && Math.abs(dy) < 0.05f) {
+            return;
+        }
+        mat3d.reset();
+        cam3d.save();
+        cam3d.rotateX(pitchDeg);
+        cam3d.rotateY(yawDeg);
+        cam3d.getMatrix(mat3d);
+        cam3d.restore();
+        mat3d.preTranslate(-px, -py);
+        mat3d.postTranslate(px + dx, py + dy);
+        c.concat(mat3d);
     }
 
     private static Bitmap radial(int size, int[] colors, float[] stops) {
@@ -500,20 +665,44 @@ public class FoliaStageView extends View {
         float inDy = (1f - ease) * Icons.dp(getContext(), 22f);
         float inAlpha = 0.30f + 0.70f * ease;
         float inScale = 0.955f + 0.045f * ease;
+        float inTilt = (1f - ease) * 5.5f;     // 新句带着一点 3D 倾角托上来
 
         // 唱到哪了（整句进度），给光带用
         float lineStart = time(idx);
         float lineEndV = idx < lineEnd.length ? lineEnd[idx] : lineStart + 3000;
         float sungFrac = clamp((t - lineStart) / Math.max(1f, lineEndV - lineStart), 0f, 1f);
 
-        // 舞台底光：一团随句子走的暖光，把当前句托在中间（贴图平移缩放，不每帧建 shader）
+        // ── 陀螺仪 3D 视差：帧率无关指数平滑跟随（τ≈85ms），抬起/放平都顺滑不抖 ──
+        long fdt = frameAt == 0 ? 16 : Math.max(4, Math.min(56, sys - frameAt));
+        frameAt = sys;
+        float follow = 1f - (float) Math.exp(-fdt / 85f);
+        curX += (tgtX - curX) * follow;
+        curY += (tgtY - curY) * follow;
+        if (Math.abs(tgtX - curX) < 0.0015f) curX = tgtX;
+        if (Math.abs(tgtY - curY) < 0.0015f) curY = tgtY;
+
+        // 播放时若有若无的自主漂浮，画面不僵；暂停即停
+        float idleYaw = 0f, idlePitch = 0f;
+        if (clock.isPlaying()) {
+            idlePhase += fdt;
+            idleYaw = (float) Math.sin(idlePhase / 2600.0) * 1.2f;
+            idlePitch = (float) Math.cos(idlePhase / 3400.0) * 0.8f;
+        }
+        // 反向视差：往右转（curX>0）→ 画面往左移、平面绕竖轴反向倾斜；抬头（curY>0）→ 画面往下沉
+        float yawDeg = curX * 11f + idleYaw;
+        float pitchDeg = -curY * 8f + idlePitch;
+        float shiftX = -curX * w * 0.052f;
+        float shiftY = curY * h * 0.028f;
+
+        // 舞台底光：最远一层，视差最小
         float glowR = Math.max(w * 0.62f, base * 4.2f);
         tmpSrc.set(0, 0, stageGlowBmp.getWidth(), stageGlowBmp.getHeight());
-        tmpRect.set(cx - glowR, cy - glowR, cx + glowR, cy + glowR);
+        float gx = cx + shiftX * 0.30f, gy = cy + shiftY * 0.30f;
+        tmpRect.set(gx - glowR, gy - glowR, gx + glowR, gy + glowR);
         bmpPaint.setAlpha(255);
         c.drawBitmap(stageGlowBmp, tmpSrc, tmpRect, bmpPaint);
 
-        // ── 邻句（上 2、上 1、下 1、下 2）──
+        // ── 邻句（上 2、上 1、下 1、下 2）：中景，按深度给较弱视差与同向透视 ──
         float blockH = cur.blockH;
         for (int d = 0; d < 4; d++) {
             Lyr N = nbr[d];
@@ -522,22 +711,45 @@ public class FoliaStageView extends View {
             float dist = Math.abs(off);
             float gap = base * 1.10f;
             float ny = cy + (off < 0 ? -1 : 1) * (blockH * 0.5f + base * 0.44f + (dist - 1) * gap);
+            float nd = dist == 1 ? 0.62f : 0.46f;     // 深度系数：越远视差越小
+            c.save();
+            apply3d(c, cx, ny, yawDeg * nd, pitchDeg * nd, shiftX * nd, shiftY * nd);
             drawSmall(c, N, cx, ny, dist == 1 ? 0.34f : 0.15f);
+            c.restore();
         }
 
-        // ── 光带：在字后面横扫，位置跟着整句进度走 ──
-        float bandX = cx + (sungFrac - 0.5f) * cur.maxRowW;
+        // ── 光带：中前景，在字后面横扫，位置跟着整句进度走，视差 0.74 层 ──
+        float bandX = cx + (sungFrac - 0.5f) * cur.maxRowW + shiftX * 0.74f;
         float bandW = Math.max(base * 1.6f, cur.maxRowW * 0.34f);
         tmpSrc.set(0, 0, bandBmp.getWidth(), bandBmp.getHeight());
-        tmpRect.set(bandX - bandW, cy - bandW, bandX + bandW, cy + bandW);
+        tmpRect.set(bandX - bandW, cy - bandW + shiftY * 0.74f, bandX + bandW, cy + bandW + shiftY * 0.74f);
         bmpPaint.setAlpha(255);
         c.drawBitmap(bandBmp, tmpSrc, tmpRect, bmpPaint);
 
-        // ── 当前句：逐字跟拍 ──
+        // ── 当前句：前景主舞台（3D 透视 + 反向位移 + 入场托举倾角）──
+        c.save();
+        apply3d(c, cx, cy, yawDeg, pitchDeg + inTilt, shiftX, shiftY);
         float peakGlow = drawCurrent(c, cx, cy + inDy, t, inAlpha, inScale);
 
-        // 播放中 / 入场动画 / 余光未散 才继续逐帧刷新；暂停静止后不再空转
-        if (isShown() && (clock.isPlaying() || lineIn < 1f || peakGlow > 0.02f)) {
+        // 玻璃高光：倾斜时从字面上扫过的一团柔光，方向跟着视角走
+        if (sheenBmp != null) {
+            float amount = Math.min(1f, Math.abs(curX) * 0.85f + Math.abs(curY) * 0.45f + Math.abs(idleYaw) * 0.12f);
+            if (amount > 0.02f) {
+                float sr = Math.max(cur.maxRowW * 0.52f, base * 2.2f);
+                float sx = cx + curX * cur.maxRowW * 0.46f;
+                float sy = cy - curY * base * 0.5f - blockH * 0.06f;
+                tmpSrc.set(0, 0, sheenBmp.getWidth(), sheenBmp.getHeight());
+                tmpRect.set(sx - sr, sy - sr, sx + sr, sy + sr);
+                bmpPaint.setAlpha((int) (255 * clamp(amount, 0f, 1f) * inAlpha));
+                c.drawBitmap(sheenBmp, tmpSrc, tmpRect, bmpPaint);
+                bmpPaint.setAlpha(255);
+            }
+        }
+        c.restore();
+
+        // 播放中 / 入场动画 / 余光未散 / 视差还在回弹 / 自主漂浮 才继续逐帧刷新；静止后不空转
+        boolean moving3d = curX != tgtX || curY != tgtY;
+        if (isShown() && (clock.isPlaying() || lineIn < 1f || peakGlow > 0.02f || moving3d)) {
             postInvalidateOnAnimation();
         }
     }

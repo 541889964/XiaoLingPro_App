@@ -813,11 +813,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         Toast.makeText(this, "开始下载：" + currentName, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
-                String url = MusicApi.resolve(currentRid, UserProfile.quality(MusicPlayerActivity.this));
-                final boolean aac = url.contains(".m4a") || url.contains("aac");
-                String file = currentName + (aac ? ".m4a" : ".mp3");
-                DownloadUtil.download(MusicPlayerActivity.this, url, file,
-                        aac ? "audio/mp4" : "audio/mpeg", new DownloadUtil.Callback() {
+                MusicApi.Stream st = MusicApi.resolveStream(currentRid, UserProfile.quality(MusicPlayerActivity.this));
+                String file = currentName + st.ext();
+                DownloadUtil.download(MusicPlayerActivity.this, st.url, file,
+                        st.mime(), new DownloadUtil.Callback() {
                             @Override
                             public void onDone(String path) {
                                 runOnUiThread(() -> Toast.makeText(MusicPlayerActivity.this,

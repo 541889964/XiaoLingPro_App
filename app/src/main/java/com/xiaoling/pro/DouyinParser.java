@@ -195,6 +195,7 @@ public class DouyinParser {
         Result r = race(wave1, 10000);
         if (r != null) {
             putCache(cacheKey, r);
+            enrichMusicAsync(r, shareLink, awemeId);
             return r;
         }
 
@@ -207,6 +208,7 @@ public class DouyinParser {
         r = race(wave2, 10000);
         if (r != null) {
             putCache(cacheKey, r);
+            enrichMusicAsync(r, shareLink, awemeId);
             return r;
         }
         throw new Exception("解析失败：抖音没返回数据");
@@ -392,7 +394,213 @@ public class DouyinParser {
         if (r.videos.size() > 1) {
             java.util.Collections.sort(r.videos, (a, b) -> score(b.label) - score(a.label));
         }
+
+        // 配乐：官方结构 item.music（play_url.url_list / url_list / title）；有些接口拼成 muisic
+        JSONObject music = item.optJSONObject("music");
+        if (music == null) music = item.optJSONObject("muisic");
+        readMusic(music, r);
+        if (r.musicUrl.isEmpty()) {
+            for (String k : new String[]{"music_url", "musicUrl", "muisic", "bgm", "bgm_url"}) {
+                String mu = clean(item.optString(k, ""));
+                if (!mu.isEmpty() && isMusicUrl(mu)) {
+                    r.musicUrl = mu;
+                    break;
+                }
+            }
+        }
         return r;
+    }
+
+    // ===================== 配乐（背景音乐）解析：只下载 BGM 用 =====================
+
+    /** 配乐音频直链判定：ies-music 路径 / 常见音频后缀，且不是视频 */
+    private static boolean isMusicUrl(String u) {
+        if (u == null) return false;
+        String s = u.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty() || !(s.startsWith("http://") || s.startsWith("https://"))) return false;
+        if (s.contains("ies-music") || s.contains("/music/")) return !s.matches(".*\\.mp4(\\?.*)?");
+        return s.matches(".*\\.(mp3|m4a|aac|wav|flac|ogg)(\\?.*)?");
+    }
+
+    /**
+     * 把 music 对象里的配乐掏出来：兼容
+     *  - 官方：music.play_url.url_list[]、music.play_url.uri、music.url_list[]、music.title
+     *  - 第三方：music.url / play_url(字符串) / music_url / musicUrl / muisic(拼错的键) / ringtone
+     */
+    private static void readMusic(JSONObject music, Result r) {
+        if (music == null || r == null) return;
+        String title = music.optString("title", "");
+        if (title.isEmpty()) title = music.optString("name", "");
+        if (title.isEmpty()) title = music.optString("author", "");
+        if (!title.isEmpty() && r.musicTitle.isEmpty()) r.musicTitle = title.trim();
+
+        String u = "";
+        JSONObject pu = music.optJSONObject("play_url");
+        if (pu != null) {
+            u = clean(firstUrl(pu.optJSONArray("url_list")));
+            if (u.isEmpty()) u = clean(pu.optString("uri", ""));
+        }
+        if (u.isEmpty()) u = clean(firstUrl(music.optJSONArray("url_list")));
+        if (u.isEmpty()) u = clean(music.optString("play_url", ""));
+        if (u.isEmpty()) u = clean(music.optString("url", ""));
+        for (String k : new String[]{"music_url", "musicUrl", "muisic", "bgm", "ringtone", "h5_url"}) {
+            if (!u.isEmpty()) break;
+            u = clean(music.optString(k, ""));
+        }
+        if (!u.isEmpty() && isMusicUrl(u)) {
+            r.musicUrl = u;
+        }
+    }
+
+    private static Result musicOnly(String url, String title) {
+        String u = clean(url);
+        if (u.isEmpty() || !isMusicUrl(u)) return null;
+        Result r = new Result();
+        r.musicUrl = u;
+        if (title != null) r.musicTitle = title;
+        return r;
+    }
+
+    /** api.xingzhige.com：返回 data.item.muisic（键名就是这么拼的）+ 标题等 */
+    private static Result musicFromXingzhige(String link) throws Exception {
+        JSONObject j = new JSONObject(get("https://api.xingzhige.com/API/douyin/?url="
+                + URLEncoder.encode(link, "UTF-8")));
+        JSONObject data = j.optJSONObject("data");
+        if (data == null) return null;
+        JSONObject item = data.optJSONObject("item");
+        if (item == null) item = data;
+        String mu = item.optString("muisic", "");
+        if (mu.isEmpty()) mu = item.optString("music", "");
+        if (mu.isEmpty()) mu = item.optString("music_url", "");
+        if (mu.isEmpty()) mu = item.optString("musicUrl", "");
+        String title = "";
+        JSONObject m = item.optJSONObject("music");
+        if (m != null) title = m.optString("title", "");
+        if (title.isEmpty()) title = data.optString("music_title", "");
+        return musicOnly(mu, title);
+    }
+
+    private static Result musicFromItemInfo(String id) throws Exception {
+        JSONObject j = new JSONObject(get("https://www.iesdouyin.com/web/api/v2/aweme/iteminfo/?item_ids=" + id));
+        JSONArray items = j.optJSONArray("item_list");
+        if (items == null || items.length() == 0) return null;
+        Result r = new Result();
+        JSONObject item = items.optJSONObject(0);
+        readMusic(item == null ? null : item.optJSONObject("music"), r);
+        return r.musicUrl.isEmpty() ? null : r;
+    }
+
+    private static Result musicFromBugpk(String link) throws Exception {
+        JSONObject j = new JSONObject(get("https://api.bugpk.com/api/douyin?url="
+                + URLEncoder.encode(link, "UTF-8")));
+        if (j.optInt("code") != 200) return null;
+        JSONObject d = j.optJSONObject("data");
+        if (d == null) return null;
+        Result r = new Result();
+        readMusic(d.optJSONObject("music"), r);
+        if (r.musicUrl.isEmpty()) {
+            for (String k : new String[]{"muisic", "music_url", "musicUrl"}) {
+                String mu = clean(d.optString(k, ""));
+                if (!mu.isEmpty() && isMusicUrl(mu)) {
+                    r.musicUrl = mu;
+                    break;
+                }
+            }
+        }
+        return r.musicUrl.isEmpty() ? null : r;
+    }
+
+    private static Result musicFromGeneric(String base, String link) {
+        try {
+            Result g = fromGenericBody(get(base + URLEncoder.encode(link, "UTF-8")));
+            return (g != null && g.musicUrl != null && !g.musicUrl.isEmpty()) ? g : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 只认配乐的竞速：第一个拿到 musicUrl 的胜出 */
+    private static Result raceMusic(List<ParserTask> tasks, long timeoutMs) {
+        final Result[] holder = new Result[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        for (ParserTask t : tasks) {
+            Thread th = new Thread(() -> {
+                try {
+                    Result r = t.run();
+                    if (r != null && r.musicUrl != null && !r.musicUrl.isEmpty()) {
+                        synchronized (holder) {
+                            if (holder[0] == null) holder[0] = r;
+                        }
+                        latch.countDown();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            th.setDaemon(true);
+            th.start();
+        }
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        synchronized (holder) {
+            return holder[0];
+        }
+    }
+
+    /**
+     * 单独找配乐：解析结果里没带 musicUrl 时（第三方抢先返回的结果常常没有）按 xingzhige /
+     * 官方 iteminfo / 分享页 / bugpk / 通用接口一起竞速，最多等 7 秒；找到即返回带 musicUrl 的 Result。
+     */
+    public static Result findMusic(final String shareLink, final String awemeId) {
+        if (shareLink == null || shareLink.isEmpty()) return null;
+        List<ParserTask> tasks = new ArrayList<>();
+        tasks.add(() -> musicFromXingzhige(shareLink));
+        if (awemeId != null && !awemeId.isEmpty()) {
+            tasks.add(() -> musicFromItemInfo(awemeId));
+            tasks.add(() -> {
+                Result p = fromPage(awemeId);
+                return (p != null && p.musicUrl != null && !p.musicUrl.isEmpty()) ? p : null;
+            });
+        }
+        tasks.add(() -> musicFromBugpk(shareLink));
+        final List<String> peers = RemoteConfig.douyinPeers();
+        int lim = Math.min(8, peers.size());
+        for (int i = 0; i < lim; i++) {
+            final String base = peers.get(i);
+            tasks.add(() -> musicFromGeneric(base, shareLink));
+        }
+        Result m = raceMusic(tasks, 7000);
+        if (m == null || m.musicUrl == null || m.musicUrl.isEmpty()) return null;
+        // 直链可能 403/过期：不可达就再竞速一轮换一个
+        if (!reachable(m.musicUrl, 4500)) {
+            Result again = raceMusic(tasks, 5000);
+            if (again != null && !again.musicUrl.isEmpty() && reachable(again.musicUrl, 4500)) {
+                return again;
+            }
+            return null;
+        }
+        return m;
+    }
+
+    /** 解析出结果后后台补全配乐（不阻塞主解析返回；结果对象和缓存是同一个，补到即生效） */
+    private static void enrichMusicAsync(final Result r, final String shareLink, final String awemeId) {
+        if (r == null || (r.musicUrl != null && !r.musicUrl.isEmpty())) return;
+        Thread th = new Thread(() -> {
+            try {
+                Result m = findMusic(shareLink, awemeId);
+                if (m == null || m.musicUrl == null || m.musicUrl.isEmpty()) return;
+                synchronized (r) {
+                    if (r.musicUrl == null || r.musicUrl.isEmpty()) {
+                        r.musicUrl = m.musicUrl;
+                        if (r.musicTitle == null || r.musicTitle.isEmpty()) r.musicTitle = m.musicTitle;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        th.setDaemon(true);
+        th.start();
     }
 
     private static int score(String label) {
@@ -515,11 +723,7 @@ public class DouyinParser {
         JSONObject author = d.optJSONObject("author");
         if (author != null) r.author = author.optString("nickname", author.optString("name", ""));
 
-        JSONObject music = d.optJSONObject("music");
-        if (music != null) {
-            r.musicTitle = music.optString("title", music.optString("author", ""));
-            r.musicUrl = music.optString("url", "");
-        }
+        readMusic(d.optJSONObject("music"), r);
         JSONObject extra = d.optJSONObject("extra");
         if (extra != null) r.durationMs = extra.optLong("duration_ms", 0);
         if (r.durationMs == 0) r.durationMs = (long) (d.optDouble("duration", 0) * 1000);
@@ -598,10 +802,20 @@ public class DouyinParser {
             String cover = jo.optString("cover", jo.optString("cover_url", jo.optString("thumbnail", "")));
             if (!cover.isEmpty()) r.cover = cover;
             JSONObject music = jo.optJSONObject("music");
-            if (music != null) {
-                if (r.musicTitle.isEmpty()) r.musicTitle = music.optString("title", music.optString("author", ""));
-                String mu = music.optString("play_url", music.optString("url", ""));
-                if (!mu.isEmpty()) r.musicUrl = mu;
+            if (music != null) readMusic(music, r);
+            JSONObject muisic = jo.optJSONObject("muisic");
+            if (muisic != null) readMusic(muisic, r);
+            if (r.musicUrl == null || r.musicUrl.isEmpty()) {
+                for (String mk : new String[]{"muisic", "music_url", "musicUrl", "bgm", "bgm_url"}) {
+                    Object mv = jo.opt(mk);
+                    if (mv instanceof String) {
+                        String mu = clean((String) mv);
+                        if (!mu.isEmpty() && isMusicUrl(mu)) {
+                            r.musicUrl = mu;
+                            break;
+                        }
+                    }
+                }
             }
             for (String k : new String[]{"url", "play_url", "play_addr", "video_url", "playAddr"}) {
                 addVideo(r, jo.optString(k, ""));
@@ -643,8 +857,8 @@ public class DouyinParser {
             }
             return;
         }
-        // 配乐 mp3（ies-music / 任意 .mp3）
-        if (r.musicUrl.isEmpty() && (u.contains("ies-music") || u.matches(".*\\.mp3(\\?.*)?"))) {
+        // 配乐直链（ies-music / .mp3 / .m4a / .aac ...）
+        if ((r.musicUrl == null || r.musicUrl.isEmpty()) && isMusicUrl(u)) {
             r.musicUrl = u;
         }
     }

@@ -93,6 +93,9 @@ public class MusicService extends Service {
     private boolean stopAfterTrack = false;
     private String currentName = "";
     private String currentRid = "";
+
+    /** 服务是否活着（切音质时界面据此决定要不要通知它重载当前曲，避免把服务误拉起） */
+    public static volatile boolean alive = false;
     private String currentSinger = "";
 
     private AudioManager audio;
@@ -131,6 +134,7 @@ public class MusicService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        alive = true;
         loopMode = MusicStore.getInt(this, "loop", LOOP_SEQUENCE);
         speed = MusicStore.getFloat(this, "speed", 1f);
 
@@ -471,6 +475,40 @@ public class MusicService extends Service {
                 if (player != null) player.setPlaybackParameters(new PlaybackParameters(speed));
                 MusicStore.setFloat(this, "speed", speed);
                 broadcastState();
+                break;
+            }
+            case "QUALITY": {
+                // 音质档位切换：直链缓存按「rid@音质」分桶，当前曲要用新档位重新解析，
+                // 从当前位置无缝接上（暂停状态保持暂停），在线解析期间旧曲不中断
+                if (player == null || currentRid == null || currentRid.isEmpty()
+                        || queue.isEmpty() || LocalMusic.isLocal(currentRid)) break;
+                final String rid = currentRid;
+                final int myGen = ++gen;          // 作废在途的旧档位解析
+                handoffSerial++;
+                handoffInFlight = false;
+                final boolean wasPlaying = player.isPlaying();
+                final long pos = Math.max(0, player.getCurrentPosition());
+                pendingPlay = wasPlaying;
+                dropUrl(rid);
+                new Thread(() -> {
+                    String u = null;
+                    try {
+                        u = MusicApi.resolve(rid, UserProfile.quality(MusicService.this));
+                    } catch (Exception ignored) {
+                    }
+                    final String url = u;
+                    handler.post(() -> {
+                        if (myGen != gen) return;
+                        if (url == null) {
+                            pendingPlay = false;
+                            broadcastError("《" + currentName + "》新音质解析失败，先保持原样播放");
+                            broadcastState();
+                            return;
+                        }
+                        putUrl(rid, url);
+                        playResolved(url, myGen, pos, false);
+                    });
+                }).start();
                 break;
             }
             case "LYRIC_LOCK": {
@@ -934,13 +972,19 @@ public class MusicService extends Service {
         }).start();
     }
 
+    /** 直链缓存 key = rid@当前音质档位：换音质绝不会命中旧档位的链接 */
+    private String urlKey(String rid) {
+        return rid + "@" + UserProfile.quality(this);
+    }
+
     private String getUrl(String rid) {
         if (rid == null) return null;
+        String key = urlKey(rid);
         synchronized (urlCache) {
-            String[] v = urlCache.get(rid);
+            String[] v = urlCache.get(key);
             if (v == null) return null;
             if (System.currentTimeMillis() - Long.parseLong(v[1]) > URL_TTL) {
-                urlCache.remove(rid);
+                urlCache.remove(key);
                 return null;
             }
             return v[0];
@@ -949,15 +993,16 @@ public class MusicService extends Service {
 
     private void putUrl(String rid, String url) {
         if (rid == null || url == null || url.isEmpty()) return;
+        String key = urlKey(rid);
         synchronized (urlCache) {
-            urlCache.put(rid, new String[]{url, String.valueOf(System.currentTimeMillis())});
+            urlCache.put(key, new String[]{url, String.valueOf(System.currentTimeMillis())});
         }
     }
 
     private void dropUrl(String rid) {
         if (rid == null) return;
         synchronized (urlCache) {
-            urlCache.remove(rid);
+            urlCache.remove(urlKey(rid));
         }
     }
 
@@ -1310,6 +1355,7 @@ public class MusicService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        alive = false;
         handler.removeCallbacksAndMessages(null);
         if (gate != null) {
             gate.detach();

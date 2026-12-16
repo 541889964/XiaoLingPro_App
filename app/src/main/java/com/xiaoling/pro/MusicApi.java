@@ -69,32 +69,87 @@ public class MusicApi {
         return resolve(rid, 48);
     }
 
-    /**
-     * 拿播放直链。br=48 走 aac（就是 9178.py 那套，能播且稳），br=128/320 走 mp3。
-     */
-    public static String resolve(String rid, int br) throws Exception {
-        String fmt = br <= 48 ? "aac" : "mp3";
-        String url = mobi(rid, br, fmt);
-        if (url != null) return url;
+    /** 一条解析出来的音源（带着实际格式与码率，下载时按它定扩展名） */
+    public static final class Stream {
+        public final String url;
+        public final String format;   // flac / mp3 / aac
+        public final int kbps;        // 实际拿到的码率（不是请求的档位）
 
-        if (br > 48) {
-            url = mobi(rid, 128, "mp3");
-            if (url != null) return url;
+        Stream(String url, String format, int kbps) {
+            this.url = url;
+            this.format = format == null ? "" : format.toLowerCase();
+            this.kbps = kbps;
         }
-        url = mobi(rid, 48, "aac");
-        if (url != null) return url;
+
+        public String ext() {
+            if ("flac".equals(format)) return ".flac";
+            if ("aac".equals(format) || "m4a".equals(format)) return ".m4a";
+            return ".mp3";
+        }
+
+        public String mime() {
+            if ("flac".equals(format)) return "audio/flac";
+            if ("aac".equals(format) || "m4a".equals(format)) return "audio/mp4";
+            return "audio/mpeg";
+        }
+    }
+
+    /** 按音质偏好拿播放直链（只要链接时用这个） */
+    public static String resolve(String rid, int br) throws Exception {
+        return resolveStream(rid, br).url;
+    }
+
+    /**
+     * 按音质偏好拿一个「保真」的音源。
+     *
+     * 「音质不协调」的根子就在 nmobi 的返回值里（终端逐档实测过）：
+     *  - 拿不到的档位它不报错，而是回 bitrate=1 的一个 ~77KB 残片（mp3），实测请求 320/128/flac
+     *    都有相当概率中招；以前只要 bitrate != "0" 就当成功，播放器把残片当歌放，音质当然不对；
+     *  - 未登录请求 320k mp3，它实际给 128k（真文件）；而 br=2000&format=flac 能拿到真无损 fLaC
+     *    （55MB，文件头 fLaC，Content-Type audio/x-flac），以前根本没试过这一档；
+     *  - 有的歌 128 档中招、但用 320 档去请求反而回真 128k。
+     * 现在按候选表逐个试：每次校验返回的 bitrate/format，残片直接丢弃并重试同一档，再不行换下一档。
+     */
+    public static Stream resolveStream(String rid, int br) throws Exception {
+        // {请求 br, format, 最低可接受 kbps}
+        List<String[]> plan = new ArrayList<>();
+        if (br >= 320) plan.add(new String[]{"2000", "flac", "600"});
+        if (br >= 96) {
+            plan.add(new String[]{"128", "mp3", "96"});
+            plan.add(new String[]{"320", "mp3", "96"});   // 未登录时 320 档回真 128
+        }
+        plan.add(new String[]{"48", "aac", "32"});
+        if (br < 96) plan.add(new String[]{"128", "mp3", "96"});
+
+        int tries = 0;
+        for (String[] step : plan) {
+            int wantBr = Integer.parseInt(step[0]);
+            int minKbps = Integer.parseInt(step[2]);
+            for (int attempt = 0; attempt < 2 && tries < 7; attempt++) {
+                tries++;
+                Stream s = mobi(rid, wantBr, step[1], minKbps);
+                if (s != null) return s;
+            }
+        }
 
         // 兜底：老接口（部分歌只有它会回直链）
-        url = anti(rid, "mp3");
-        if (url != null) return url;
-        url = anti(rid, "aac");
-        if (url != null) return url;
-
+        String u = anti(rid, "mp3");
+        if (u != null) return new Stream(u, urlFormat(u, "mp3"), 0);
+        u = anti(rid, "aac");
+        if (u != null) return new Stream(u, "aac", 0);
         throw new Exception("这首歌没有可用音源");
     }
 
-    /** nmobi 加密接口：返回可播放直链 */
-    private static String mobi(String rid, int br, String fmt) {
+    private static String urlFormat(String u, String fallback) {
+        String l = u == null ? "" : u.toLowerCase();
+        if (l.contains("flac")) return "flac";
+        if (l.contains("format$aac") || l.contains("format=aac") || l.endsWith(".m4a") || l.endsWith(".aac")) return "aac";
+        if (l.contains("format$mp3") || l.contains(".mp3")) return "mp3";
+        return fallback;
+    }
+
+    /** nmobi 加密接口：只返回过了码率校验的直链，残片 / 降级档一律返回 null */
+    private static Stream mobi(String rid, int br, String fmt, int minKbps) {
         HttpURLConnection c = null;
         try {
             String api = KuwoDes.mobiUrl(rid, br, fmt);
@@ -107,6 +162,7 @@ public class MusicApi {
 
             String url = null;
             String bitrate = "0";
+            String rfmt = "";
             for (String line : body.split("\n")) {
                 int i = line.indexOf('=');
                 if (i <= 0) continue;
@@ -114,8 +170,20 @@ public class MusicApi {
                 String v = line.substring(i + 1).trim();
                 if ("url".equals(k)) url = v;
                 else if ("bitrate".equals(k)) bitrate = v;
+                else if ("format".equals(k)) rfmt = v;
             }
-            if (url != null && url.startsWith("http") && !"0".equals(bitrate)) return url;
+            if (url == null || !url.startsWith("http")) return null;
+            int kbps;
+            try {
+                kbps = Integer.parseInt(bitrate.trim());
+            } catch (Exception e) {
+                return null;
+            }
+            // bitrate=1 是残片（实测 77KB），0 是失败，低于该档下限的是降级
+            if (kbps < Math.max(32, minKbps)) return null;
+            String f = rfmt.isEmpty() ? fmt : rfmt.toLowerCase();
+            if ("flac".equalsIgnoreCase(fmt) && !"flac".equals(f)) return null;
+            return new Stream(url, f, kbps);
         } catch (Exception ignored) {
         } finally {
             if (c != null) c.disconnect();
