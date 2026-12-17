@@ -77,7 +77,7 @@ public final class SmartGate {
         @Override
         public void onReceive(Context c, Intent i) {
             if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) return;
-            if (!on() || !host.playing()) return;
+            if (!on() || (!host.playing() && !gateHeld)) return;
             holdNoisy = true;
             hold("耳机断开了，已帮你暂停");
         }
@@ -180,7 +180,7 @@ public final class SmartGate {
         if (change == AudioManager.AUDIOFOCUS_LOSS
                 || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             if (!on()) return;
-            if (!host.playing()) return;
+            if (!host.playing() && !gateHeld) return;
             if (ducking) restoreDuck();
             holdFocus = true;
             if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -227,10 +227,8 @@ public final class SmartGate {
             // recSeen<0：用户手动播放已经覆盖本次录音，保持抑制，直到录音真正结束（rec=false 归零）
             if (recSeen >= 0) recSeen++;
             if (recSeen >= 2 && !holdRecord) {
-                if (host.playing()) {
-                    holdRecord = true;
-                    hold("检测到录音，已暂时静音");
-                }
+                holdRecord = true;
+                if (host.playing() || gateHeld) hold("检测到录音，已暂时静音");
             }
         } else {
             recSeen = 0;

@@ -54,6 +54,13 @@ import java.util.List;
  *  - 跟随用帧率无关的指数平滑（时间常数 ~85ms），传感器稀疏采样也丝滑；换句入场带一点 3D 托举倾角；
  *    播放时有轻微自主漂浮，静止后停止重绘，不空转。
  *  - 只在可见、有窗口时注册传感器，不可见/分离即注销。
+ *
+ * 12.26.14 3D 再升级：
+ *  - 新加「环绕粒子轨道」：18 颗光粒沿倾斜椭圆轨道运行，按 sin(角度) 分背面层/前景层，
+ *    背面粒子画在邻句与主句之后、前景粒子画在主句之前，并在陀螺仪倾斜时按深度做不同幅度视差，
+ *    形成粒子绕着歌词转、有的在字后面有的在字前面的真实空间关系；
+ *  - 字面高光带随陀螺仪左右转动沿歌词扫过：每个已唱字按到高光中心的距离提亮，字后还有一片柔光；
+ *  - 立体字挤出的投影方向也跟随陀螺仪/拖拽偏移，转动手机时字厚方向一起变。
  */
 public class FoliaStageView extends View implements SensorEventListener {
 
@@ -114,6 +121,7 @@ public class FoliaStageView extends View implements SensorEventListener {
     private Bitmap dotBmp;
     private final Paint depthPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private static final int EXTRUDE_LAYERS = 4;
+    private static final int ORBIT_N = 18;
 
     // ── 12.26.4 补齐构图：顶部悬浮玻璃专辑卡 + 歌名/歌手 + 环绕光轨 + 底部声波 ──
     private Bitmap coverCardBmp;
@@ -990,6 +998,9 @@ public class FoliaStageView extends View implements SensorEventListener {
         // ── 2. 远景：空气尘埃（只留细小光点，近大远小、近快远慢）──
         drawDust(c, w, h, sys, shiftX, shiftY);
 
+        // ── 2.2 环绕粒子轨道·背面层（在邻句和主句后面）──
+        drawOrbit(c, w, h, cx, cy, base, yawDeg, shiftX, shiftY, false);
+
         // ── 2.5 顶部悬浮专辑卡 + 歌名/歌手 + 环绕光轨（同镜头反向视差，补足上方构图）──
         drawAmbientScene(c, w, h, sys, playing, yawDeg, pitchDeg, shiftX, shiftY);
 
@@ -1020,12 +1031,18 @@ public class FoliaStageView extends View implements SensorEventListener {
         apply3d(c, cx, stageCy, yawDeg, pitchDeg + inTilt, shiftX, shiftY);
 
         float step = 0.95f * density;
+        // 投影方向跟着陀螺仪/拖拽走：转动手机时字厚挤出方向一起偏，3D 更真
+        float exK = clamp(0.80f + curX * 0.80f + dragYaw * 0.015f, 0.35f, 1.45f);
+        float eyK = clamp(1.12f - curY * 0.65f, 0.65f, 1.55f);
         for (int k = EXTRUDE_LAYERS; k >= 1; k--) {
-            drawDepth(c, cx + step * k * 0.80f, stageCy + step * k * 1.12f,
+            drawDepth(c, cx + step * k * exK, stageCy + step * k * eyK,
                     inAlpha * (0.42f - 0.065f * k), inScale);
         }
         float peakGlow = drawCurrent(c, cx, stageCy, t, inAlpha, inScale);
         c.restore();
+
+        // ── 4.2 环绕粒子轨道·前景层（画在主句前面，和背面粒子形成前后遮挡）──
+        drawOrbit(c, w, h, cx, cy, base, yawDeg, shiftX, shiftY, true);
 
         // ── 底部细声波：补足歌词与播控之间的空白，随播放位置轻微起伏 ──
         drawSpectrum(c, w, h, cy, sys, playing, t);
@@ -1036,6 +1053,69 @@ public class FoliaStageView extends View implements SensorEventListener {
         if (isShown() && (clock.isPlaying() || lineIn < 1f || peakGlow > 0.02f || settling)) {
             postInvalidateOnAnimation();
         }
+    }
+
+    /**
+     * 12.26.14 环绕光粒轨道：18 颗粒子在倾斜椭圆轨道上运行，sin(a) 决定它在字前还是字后；
+     * 陀螺仪反向视差按深度分级（越靠前移得越多），背面层先画、前景层最后画，形成真正的前后空间。
+     */
+    private void drawOrbit(Canvas c, float w, float h, float cx, float cy, float base,
+                           float yawDeg, float shiftX, float shiftY, boolean front) {
+        if (dotBmp == null || w <= 0) return;
+        float rx = Math.min(w * 0.43f, base * 6.2f);
+        float ry = Math.min(h * 0.17f, base * 2.35f);
+        float ocx = cx + shiftX * 0.12f;
+        float ocy = cy + shiftY * 0.12f;
+        float tiltDeg = -9f + yawDeg * 0.55f + (float) Math.sin(orbitPhase / 5200f) * 3f;
+
+        if (!front) {
+            c.save();
+            c.rotate(tiltDeg, ocx, ocy);
+            tmpRect.set(ocx - rx, ocy - ry, ocx + rx, ocy + ry);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setStrokeWidth(0.8f * density);
+            strokePaint.setColor(0x12FFFFFF);
+            c.drawOval(tmpRect, strokePaint);
+            strokePaint.setStrokeWidth(1.1f * density);
+            strokePaint.setColor((accent & 0x00FFFFFF) | 0x2A000000);
+            float a0 = (orbitPhase * 0.020f) % 360f;
+            c.drawArc(tmpRect, a0, 58f, false, strokePaint);
+            c.drawArc(tmpRect, a0 + 180f, 34f, false, strokePaint);
+            strokePaint.setStrokeCap(Paint.Cap.BUTT);
+            c.restore();
+        }
+
+        float phase = orbitPhase * 0.00015f;
+        float tilt = (float) Math.toRadians(tiltDeg);
+        float ct = (float) Math.cos(tilt), st = (float) Math.sin(tilt);
+        for (int i = 0; i < ORBIT_N; i++) {
+            double a = i * Math.PI * 2 / ORBIT_N + phase * (i % 3 == 0 ? 1.25 : 0.85) + i * 0.37;
+            float ex = (float) Math.cos(a) * rx;
+            float ey = (float) Math.sin(a) * ry;
+            float rxp = ex * ct - ey * st;
+            float ryp = ex * st + ey * ct;
+            float depth = (float) Math.sin(a);            // -1 最后 .. +1 最前
+            boolean isFront = depth > 0.05f;
+            if (isFront != front) continue;
+            float norm = depth * 0.5f + 0.5f;
+            float par = 0.28f + 0.62f * norm;
+            float px = ocx + rxp + shiftX * par;
+            float py = ocy + ryp + shiftY * par;
+            float rad = (i % 3 == 0 ? 2.9f : 1.9f) * density * (0.65f + 0.75f * norm);
+            int alpha = (int) ((front ? 120f : 52f) * (0.35f + 0.65f * norm));
+            tmpSrc.set(0, 0, dotBmp.getWidth(), dotBmp.getHeight());
+            tmpRect.set(px - rad, py - rad, px + rad, py + rad);
+            bmpPaint.setAlpha(Math.max(0, Math.min(255, alpha)));
+            c.drawBitmap(dotBmp, tmpSrc, tmpRect, bmpPaint);
+            // 粒子中心再点一粒主色亮芯，比纯白星点更精致
+            strokePaint.setStyle(Paint.Style.FILL);
+            strokePaint.setColor(mix(accent, 0xFFFFFFFF, 0.42f));
+            strokePaint.setAlpha(Math.max(0, Math.min(255, alpha + 30)));
+            c.drawCircle(px, py, rad * 0.40f, strokePaint);
+        }
+        strokePaint.setStyle(Paint.Style.STROKE);
+        bmpPaint.setAlpha(255);
     }
 
     /**
@@ -1168,6 +1248,20 @@ public class FoliaStageView extends View implements SensorEventListener {
         float fadeA = clamp(alpha, 0f, 1f);
         float peak = 0f;
 
+        // 12.26.14 字面高光带：随陀螺仪左右转动 + 播放呼吸在整句上扫过，给字面一层玻璃反光
+        float sheenPhase = 0.5f + 0.5f * (float) Math.sin(orbitPhase / 2300.0 + curX * 2.0f + curY * 0.8f);
+        float hiX = cx + (sheenPhase - 0.5f) * 1.25f * L.maxRowW;
+        float sheenW = Math.max(size * 1.5f, L.maxRowW * 0.16f);
+        if (sheenBmp != null) {
+            float sr = size * 2.1f;
+            tmpSrc.set(0, 0, sheenBmp.getWidth(), sheenBmp.getHeight());
+            tmpRect.set(hiX - sr, cy - size * 0.40f - sr * 0.52f,
+                    hiX + sr, cy - size * 0.40f + sr * 0.52f);
+            bmpPaint.setAlpha((int) (30 * fadeA));
+            c.drawBitmap(sheenBmp, tmpSrc, tmpRect, bmpPaint);
+            bmpPaint.setAlpha(255);
+        }
+
         // 1) 所有字先画一层未唱底色（白 46%），保证未唱字也清晰可读
         text.setColor(0xFFFFFFFF);
         text.setAlpha((int) (255 * 0.44f * fadeA));
@@ -1272,9 +1366,11 @@ public class FoliaStageView extends View implements SensorEventListener {
             c.scale(sc, sc);
             c.translate(-x, -pivotY - rise);
 
-            // 已唱部分：渐变主色（用纯主色亮部，文字更锐利）
+            // 已唱部分：渐变主色（用纯主色亮部，文字更锐利）；靠近高光带的字提亮，形成转动时扫过字面的反光
+            float shn = (x - hiX) / sheenW;
+            float shine = (float) Math.exp(-shn * shn * 2.4f);
             text.setShader(null);
-            text.setColor(accentBright);
+            text.setColor(mix(accentBright, 0xFFFFFFFF, 0.52f * shine));
             text.setAlpha((int) (255 * fadeA));
             float w = k < L.chW.length ? L.chW[k] : size * 0.9f;
             if (q > 0.001f) {
@@ -1286,7 +1382,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
             // 正在唱的最后一个字：未扫到的右半截保持一个暖白过渡，避免硬边
             if (q < 0.999f) {
-                text.setColor(accentSoft);
+                text.setColor(mix(accentSoft, 0xFFFFFFFF, 0.34f * shine));
                 text.setAlpha((int) (255 * 0.85f * fadeA));
                 c.save();
                 c.clipRect(x - w * 0.5f + w * q, baseY - size * 1.08f,

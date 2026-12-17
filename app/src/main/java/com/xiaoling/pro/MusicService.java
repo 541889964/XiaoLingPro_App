@@ -103,6 +103,9 @@ public class MusicService extends Service {
     private SmartGate gate;
     public static final String ACTION_SMART_PAUSE = "com.xiaoling.pro.SMART_PAUSE";
     private long lastSave = 0;
+    /** 智能暂停淡出后延迟 440ms 才真正 pause：用序号+引用保证恢复/手动播放能取消它 */
+    private int gateHoldSeq = 0;
+    private Runnable pendingGatePause;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaSessionCompat session;
@@ -165,7 +168,12 @@ public class MusicService extends Service {
         gate = new SmartGate(this, new SmartGate.Host() {
             @Override
             public boolean playing() {
-                return player != null && player.isPlaying();
+                // 缓冲中（isPlaying=false 但 playWhenReady=true）也算正在播放：
+                // 否则别的应用抢焦点/开始录音时刚好在缓冲，会被漏掉不暂停
+                if (player == null) return false;
+                int st = player.getPlaybackState();
+                return player.isPlaying()
+                        || (player.getPlayWhenReady() && st != Player.STATE_IDLE && st != Player.STATE_ENDED);
             }
 
             @Override
@@ -271,9 +279,20 @@ public class MusicService extends Service {
         if (gate != null) gate.pollRecording();
     }
 
+    /** 取消还没落地的智能暂停（恢复播放/用户手动播放/切歌时调用） */
+    private void cancelGateHold() {
+        gateHoldSeq++;
+        if (pendingGatePause != null) {
+            handler.removeCallbacks(pendingGatePause);
+            pendingGatePause = null;
+        }
+    }
+
     /** 打断时淡出再停，比啪一下没声了体面得多 */
     private void holdFor(final String reason) {
         if (player == null) return;
+        cancelGateHold();
+        final int mySeq = gateHoldSeq;
         // 记下是哪一个播放器、哪一首：淡出的这半秒里如果用户已经切歌，就别再替他按暂停了
         final ExoPlayer cur = player;
         final String rid = currentRid;
@@ -283,7 +302,9 @@ public class MusicService extends Service {
         } catch (Exception ignored) {
         }
         fadeTo(cur, from, 0f, 420, false);
-        handler.postDelayed(() -> {
+        pendingGatePause = () -> {
+            pendingGatePause = null;
+            if (mySeq != gateHoldSeq) return;      // 淡出期间已经恢复/用户接管，这次暂停作废
             try {
                 if (cur == player) {
                     if (rid != null && rid.equals(currentRid)) cur.pause();
@@ -296,13 +317,25 @@ public class MusicService extends Service {
             Intent i = new Intent(ACTION_SMART_PAUSE);
             i.putExtra("reason", reason);
             sendBroadcast(i);
-        }, 440);
+        };
+        handler.postDelayed(pendingGatePause, 440);
     }
 
     private void releaseGate() {
+        cancelGateHold();
         if (player == null) return;
         try {
+            // 被智能暂停卡在 idle / ended 时直接 play() 不会出声，按实际状态恢复
+            int st = player.getPlaybackState();
+            if (st == Player.STATE_IDLE) {
+                startTrack(index, 0, WHY_AUTO);
+                return;
+            }
             requestFocus();
+            if (st == Player.STATE_ENDED) {
+                player.seekTo(0);
+                rearmHandoff();
+            }
             player.setVolume(0f);
             player.play();
             fadeTo(player, 0f, 1f, 600, true);
@@ -321,15 +354,28 @@ public class MusicService extends Service {
             session.setCallback(new MediaSessionCompat.Callback() {
                 @Override
                 public void onPlay() {
-                    if (player != null) { requestFocus(); player.play(); }
+                    cancelGateHold();
+                    if (gate != null) gate.markUserPlay();
+                    if (player != null) {
+                        requestFocus();
+                        if (player.getPlaybackState() == Player.STATE_ENDED) {
+                            stopAfterTrack = false;
+                            player.seekTo(0);
+                            rearmHandoff();
+                        }
+                        player.play();
+                    }
                     updateNotification();
+                    broadcastState();
                 }
 
                 @Override
                 public void onPause() {
+                    cancelGateHold();
                     if (gate != null) gate.markUserPause();
                     if (player != null) player.pause();
                     updateNotification();
+                    broadcastState();
                 }
 
                 @Override
@@ -439,6 +485,7 @@ public class MusicService extends Service {
                 break;
             }
             case "PAUSE": {
+                cancelGateHold();
                 if (gate != null) gate.markUserPause();
                 pendingPlay = false;
                 if (player != null && player.isPlaying()) player.pause();
@@ -453,6 +500,7 @@ public class MusicService extends Service {
                         pendingPlay = false;
                         player.pause();
                     } else {
+                        cancelGateHold();
                         if (gate != null) gate.markUserPlay();
                         requestFocus();
                         if (player.getPlaybackState() == Player.STATE_ENDED) {
@@ -686,6 +734,8 @@ public class MusicService extends Service {
      */
     private void startTrack(final int i, final long startPos, final int why) {
         if (i < 0 || i >= queue.size()) return;
+        cancelGateHold();
+        if (why == WHY_USER && gate != null) gate.markUserPlay();
         final int myGen = ++gen;
         handoffSerial++;
         handoffArmed = false;
