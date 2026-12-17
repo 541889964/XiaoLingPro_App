@@ -501,9 +501,134 @@ public class MainActivity extends AppCompatActivity {
         refreshWeather();
         refreshDailyCard();
         refreshAlgoCard();
+        bindRecognizeBox();
         bindSceneRow();
         bindSourceRow();
         bindMemoryCard();
+    }
+
+    // ==================== 识曲中心 ====================
+    /** 首页首屏显眼的识曲入口：听歌识曲 / 哼歌识曲 / 链接识曲，并把怎么用直接写在卡片里 */
+    private void bindRecognizeBox() {
+        LinearLayout box = findViewById(R.id.recognizeBox);
+        if (box == null) return;
+        box.removeAllViews();
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ht = Icons.label(this, "快速识曲", 15f, 0xFFF7F0EB);
+        Icons.bold(ht);
+        head.addView(ht, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView hs = Icons.label(this, "听歌 · 哼唱 · 抖音口令", 10.5f, 0x99FFB387);
+        head.addView(hs);
+        box.addView(head);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10));
+        Glass.apply(card, 22f);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = Icons.dp(this, 9);
+        box.addView(card, clp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        row.addView(recognizeTile("mic", "听歌识曲", "靠近音乐\n录 10 秒", 0xFFFFB387, v -> {
+            Intent i = new Intent(this, MicRecognizeActivity.class);
+            i.putExtra(MicRecognizeActivity.EXTRA_MODE, MicRecognize.MODE_LISTEN);
+            startActivity(i);
+        }), weightedTile(0));
+
+        row.addView(recognizeTile("wave", "哼歌识曲", "哼唱 / 吹口哨\n10 秒", 0xFFFF8FA8, v -> {
+            Intent i = new Intent(this, MicRecognizeActivity.class);
+            i.putExtra(MicRecognizeActivity.EXTRA_MODE, MicRecognize.MODE_HUM);
+            startActivity(i);
+        }), weightedTile(1));
+
+        row.addView(recognizeTile("link", "链接识曲", "复制抖音口令\n自动识别", 0xFFFFCFA8, v ->
+                startActivity(new Intent(this, LinkRecognizeActivity.class))), weightedTile(2));
+
+        TextView howTitle = Icons.label(this, "怎么用", 10.5f, 0xCCFFB387);
+        Icons.bold(howTitle);
+        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htlp.topMargin = Icons.dp(this, 11);
+        htlp.leftMargin = Icons.dp(this, 3);
+        card.addView(howTitle, htlp);
+
+        TextView how = Icons.label(this,
+                "① 点上面按钮 → ② 按页面提示录音 / 粘贴 → ③ 识别后点「播放这首歌」\n"
+                + "听歌：靠近正在播放的音乐 · 哼歌：对着麦克风哼/唱/吹口哨 · 链接：复制抖音分享口令",
+                10.5f, 0x8CF7F0EB);
+        how.setLineSpacing(Icons.dp(this, 3), 1f);
+        LinearLayout.LayoutParams hlp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp2.topMargin = Icons.dp(this, 4);
+        hlp2.leftMargin = Icons.dp(this, 3);
+        hlp2.rightMargin = Icons.dp(this, 3);
+        card.addView(how, hlp2);
+    }
+
+    private LinearLayout.LayoutParams weightedTile(int index) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (index > 0) lp.leftMargin = Icons.dp(this, 8);
+        return lp;
+    }
+
+    private LinearLayout recognizeTile(String icon, String title, String sub, int accent,
+                                       View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setPadding(Icons.dp(this, 6), Icons.dp(this, 12), Icons.dp(this, 6), Icons.dp(this, 10));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0x16FFFFFF, 0x08FFFFFF});
+        bg.setCornerRadius(Icons.dp(this, 16));
+        bg.setStroke(Icons.dp(this, 0.8f), 0x22FFFFFF);
+        tile.setBackground(bg);
+
+        FrameLayout iconBox = new FrameLayout(this);
+        GradientDrawable ib = new GradientDrawable();
+        ib.setShape(GradientDrawable.OVAL);
+        ib.setColor((accent & 0x00FFFFFF) | 0x26000000);
+        ib.setStroke(Icons.dp(this, 0.9f), (accent & 0x00FFFFFF) | 0x66000000);
+        iconBox.setBackground(ib);
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, icon, accent);
+        iv.setPadding(Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8), Icons.dp(this, 8));
+        iconBox.addView(iv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        tile.addView(iconBox, new LinearLayout.LayoutParams(Icons.dp(this, 36), Icons.dp(this, 36)));
+
+        TextView tv = Icons.label(this, title, 13f, 0xFFF7F0EB);
+        Icons.bold(tv);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Icons.dp(this, 7);
+        tile.addView(tv, tlp);
+
+        TextView sv = Icons.label(this, sub, 9.5f, 0x99F7F0EB);
+        sv.setGravity(Gravity.CENTER);
+        sv.setLineSpacing(Icons.dp(this, 2), 1f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(this, 3);
+        tile.addView(sv, slp);
+
+        Icons.press(tile);
+        tile.setOnClickListener(v -> {
+            Haptics.tap(this);
+            click.onClick(v);
+        });
+        return tile;
     }
 
     // ==================== 音源 ====================
@@ -1732,7 +1857,7 @@ public class MainActivity extends AppCompatActivity {
         TextView recTitle = Icons.label(this, "链接识曲 · 抖音背景音乐", 14f, 0xFFF7F0EB);
         Icons.bold(recTitle);
         recCol.addView(recTitle);
-        TextView recSub = Icons.label(this, "复制分享口令，自动识别歌曲并播放", 11f, 0x99F7F0EB);
+        TextView recSub = Icons.label(this, "先查汽水音乐 → AHA · Shazam · 酷狗/酷我 · 页面标注，多引擎交叉识别", 11f, 0x99F7F0EB);
         LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rslp.topMargin = Icons.dp(this, 3);

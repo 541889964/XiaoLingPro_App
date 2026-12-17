@@ -17,18 +17,19 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 音源切换：酷我 / QQ音乐 / 网易云。
+ * 音源切换：酷我 / 酷狗 / QQ音乐 / 网易云。
  *
- * 酷我的曲库搜索和播放是最稳的，所以另外两家只用来「找歌」——
+ * 酷我的曲库搜索和播放是最稳的，所以另外三家只用来「找歌」——
  * 拿它们的榜单和前几首结果，再回酷我按「歌名 + 歌手」匹配一条能放的 rid。
  * 换源以后曲目、排序确实不一样，点下去也真能出声。
  */
 public final class MusicSource {
 
     public static final String KUWO = "酷我";
+    public static final String KUGO = "酷狗";
     public static final String QQ = "QQ音乐";
     public static final String NETEASE = "网易云";
-    public static final String[] ALL = {KUWO, QQ, NETEASE};
+    public static final String[] ALL = {KUWO, KUGO, QQ, NETEASE};
 
     private MusicSource() {
     }
@@ -37,7 +38,7 @@ public final class MusicSource {
     public static String pref(android.content.Context c) {
         String s = c.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
                 .getString("music_source", KUWO);
-        return QQ.equals(s) || NETEASE.equals(s) ? s : KUWO;
+        return KUGO.equals(s) || QQ.equals(s) || NETEASE.equals(s) ? s : KUWO;
     }
 
     public static void setPref(android.content.Context c, String s) {
@@ -55,7 +56,9 @@ public final class MusicSource {
                 return new ArrayList<>();
             }
         }
-        List<String[]> raw = QQ.equals(source) ? qq(kw) : netease(kw);
+        List<String[]> raw;
+        if (KUGO.equals(source)) raw = KuGouApi.searchPairs(kw);
+        else raw = QQ.equals(source) ? qq(kw) : netease(kw);
         return matchKuwo(raw, kw);
     }
 

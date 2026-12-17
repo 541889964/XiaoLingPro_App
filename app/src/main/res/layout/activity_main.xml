@@ -249,6 +249,14 @@
                         android:textColor="#FFB387"
                         android:textSize="10sp" />
 
+                    <!-- 识曲中心：听歌识曲 / 哼歌识曲 / 链接识曲，首页首屏显眼入口 + 明确用法 -->
+                    <LinearLayout
+                        android:id="@+id/recognizeBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:orientation="vertical" />
+
                     <!-- 场景电台：一行胶囊，点了整站气质跟着换 -->
                     <HorizontalScrollView
                         android:id="@+id/sceneScroll"

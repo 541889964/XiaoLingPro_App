@@ -34,9 +34,14 @@ public final class ShazamRecognize {
 
     /** 从 48k 单声道 float PCM 里挑几个 10 秒窗口依次尝试，命中即返回。 */
     public static List<SongRecognize.Candidate> recognize(float[] pcm48k, String[] stageOut) {
+        if (pcm48k == null || pcm48k.length < 48000 * 3) return new ArrayList<>();
+        return recognize16k(resample16k(pcm48k), stageOut);
+    }
+
+    /** 直接吃 16k 单声道 PCM（麦克风录音 / 已重采样音频），免去先转 48k 的往返。 */
+    public static List<SongRecognize.Candidate> recognize16k(short[] pcm16, String[] stageOut) {
         List<SongRecognize.Candidate> out = new ArrayList<>();
-        if (pcm48k == null || pcm48k.length < 48000 * 3) return out;
-        short[] pcm16 = resample16k(pcm48k);
+        if (pcm16 == null || pcm16.length < 16000 * 3) return out;
         int win = 16000 * 10;
         if (pcm16.length < win) win = pcm16.length;
         int total = pcm16.length;

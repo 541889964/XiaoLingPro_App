@@ -95,7 +95,7 @@ public class LinkRecognizeActivity extends Activity {
         head.addView(title, tlp);
 
         TextView tag = new TextView(this);
-        tag.setText("AI 听歌识曲");
+        tag.setText("多引擎识曲");
         tag.setTextSize(10.5f);
         tag.setTextColor(0xCCFFB387);
         tag.setIncludeFontPadding(false);
@@ -109,7 +109,7 @@ public class LinkRecognizeActivity extends Activity {
         head.addView(tag);
         root.addView(head);
 
-        TextView sub = Icons.label(this, "复制抖音分享口令 → 自动识别视频背景音乐", 12f, 0x99F7F0EB);
+        TextView sub = Icons.label(this, "复制抖音分享口令 → 先查汽水音乐，再多引擎识别背景音乐", 12f, 0x99F7F0EB);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Icons.dp(this, 52);
@@ -122,6 +122,32 @@ public class LinkRecognizeActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(Icons.dp(this, 16), Icons.dp(this, 14), Icons.dp(this, 16), Icons.dp(this, 12));
         Glass.apply(card, 22f);
+
+        LinearLayout guideCard = new LinearLayout(this);
+        guideCard.setOrientation(LinearLayout.VERTICAL);
+        guideCard.setPadding(Icons.dp(this, 14), Icons.dp(this, 11), Icons.dp(this, 14), Icons.dp(this, 11));
+        GradientDrawable gbg = new GradientDrawable();
+        gbg.setCornerRadius(Icons.dp(this, 16));
+        gbg.setColor(0x12FFB387);
+        gbg.setStroke(Icons.dp(this, 0.8f), 0x33FFB387);
+        guideCard.setBackground(gbg);
+        TextView gTitle = Icons.label(this, "链接识曲 · 怎么用", 11.5f, 0xE6FFB387);
+        Icons.bold(gTitle);
+        guideCard.addView(gTitle);
+        TextView gBody = Icons.label(this,
+                "① 抖音里点「分享」→「复制链接」，复制整段口令也可以\n"
+                + "② 回到这里会自动读取剪贴板；也可以手动粘贴到下面\n"
+                + "③ 点「开始识曲」，认出后点「播放这首歌」",
+                11.5f, 0xCCF7F0EB);
+        gBody.setLineSpacing(Icons.dp(this, 3), 1f);
+        LinearLayout.LayoutParams gblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gblp.topMargin = Icons.dp(this, 5);
+        guideCard.addView(gBody, gblp);
+        LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gclp.bottomMargin = Icons.dp(this, 12);
+        root.addView(guideCard, gclp);
 
         TextView label = Icons.label(this, "分享口令 / 短链", 12f, 0x99FFB387);
         Icons.bold(label);
@@ -359,7 +385,7 @@ public class LinkRecognizeActivity extends Activity {
 
         // 底部说明
         TextView foot = Icons.label(this,
-                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：解析视频 → 提取音频 → Shazam · 网易云指纹 · 页面标注 · SongFinder 四路交叉比对",
+                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：先查汽水音乐官方曲目（有 mid 时直连）→ 提取音频 → AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗/酷我曲库 · 页面标注 · SongFinder 交叉比对",
                 11f, 0x59F7F0EB);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(Icons.dp(this, 2), 1f);
@@ -508,10 +534,16 @@ public class LinkRecognizeActivity extends Activity {
     private void renderResult(SongRecognize.Outcome out) {
         SongRecognize.Candidate p = out.primary;
         String source = p.source == null ? "" : p.source;
-        if (source.contains("Shazam")) {
+        if (source.contains("汽水")) {
+            tvBadge.setText("汽水音乐官方曲目");
+        } else if (source.contains("AHA")) {
+            tvBadge.setText("AHA/ACRCloud 听音识曲");
+        } else if (source.contains("Shazam")) {
             tvBadge.setText("Shazam 听音识曲");
         } else if (source.contains("SongFinder")) {
             tvBadge.setText("SongFinder 多引擎聚合");
+        } else if (source.contains("酷狗") && source.contains("抖音")) {
+            tvBadge.setText("抖音标注 · 酷狗/酷我曲库已校验");
         } else if (source.contains("酷我") && source.contains("抖音")) {
             tvBadge.setText("抖音标注 · 酷我曲库已校验");
         } else if (source.contains("网易云")) {

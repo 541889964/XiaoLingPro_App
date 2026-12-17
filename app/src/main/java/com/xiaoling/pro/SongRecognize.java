@@ -45,12 +45,14 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * 链接识曲（多引擎版）：
- *  1) Shazam 听音识曲（内置签名算法）：主力引擎，准确率高，返回中文歌名/歌手
- *  2) 网易云音频指纹：多段窗口投票，只作辅助/兜底，不再单段结果直接定输赢
- *  3) 抖音页面标注 + 酷我曲库：文案/话题/《》里的歌名候选，经曲库校验
- *  4) SongFinder 多引擎聚合：免费聚合接口，前几家都没结果时交叉参考
- * 最后把各引擎结果按标题归一化投票融合，再用酷我曲库拿可播放的 rid。
+ * 识曲引擎（链接 / 听歌 / 哼歌共用）：
+ *  0) 汽水音乐官方曲目直连：抖音分享页的 music.mid 若能对上汽水曲库，直接拿官方歌名/歌手/封面
+ *  1) AHA Music（ACRCloud）：/identify 听音识曲（score 0~100）、/humming 旋律识别（score 0~1）
+ *  2) Shazam 听音识曲（内置纯 Java 签名）：中文歌名/歌手命中率高
+ *  3) 网易云音频指纹：多段窗口投票，只作辅助/兜底，不再单段结果直接定输赢
+ *  4) 抖音页面标注 + 酷狗 / 酷我双曲库：文案/话题/《》里的歌名候选，经两家曲库交叉校验
+ *  5) SongFinder 多引擎聚合：免费聚合接口，前几家都没结果时交叉参考
+ * 最后按歌名归一化投票融合，再用酷狗曲库校正标准歌名/歌手，最后回酷我曲库拿可播放的 rid。
  */
 public class SongRecognize {
 
@@ -84,6 +86,14 @@ public class SongRecognize {
         public String hint = "";
         public double offset = 0;
         public int votes = 1;
+        /** AHA /identify 为 0~100，/humming 为 0~1；其它引擎默认 0 */
+        public double score = 0;
+        /** 是否来自哼唱 / 旋律识别 */
+        public boolean humming = false;
+        /** 酷狗曲库已核验并回填标准歌名/歌手 */
+        public boolean kgVerified = false;
+        /** 汽水音乐 track id（如果由汽水直连命中） */
+        public String qsId = "";
 
         boolean weird() {
             if (title == null || title.trim().isEmpty()) return true;
@@ -175,6 +185,29 @@ public class SongRecognize {
         JSONObject music = item.optJSONObject("music");
         if (music != null) out.musicTitle = music.optString("title", "");
 
+        // 2.5) 先对接汽水音乐：抖音分享页 music.mid 能对上官方曲目就直接用，搞不到再走其它接口
+        if (music != null) {
+            stage(cb, "先查汽水音乐官方曲目…");
+            Candidate qs = null;
+            try { qs = QishuiApi.lookup(music.optString("mid", "")); } catch (Exception ignore) {}
+            if (qs != null) {
+                List<String> qev = new ArrayList<>();
+                qev.add("汽水音乐官方曲目直连命中");
+                if (KuGouApi.canonicalize(qs)) qev.add("酷狗曲库已核验");
+                qs.title = cleanDisplayTitle(qs.title);
+                if (qs.cover.isEmpty()) {
+                    JSONObject mc = music.optJSONObject("cover_hd");
+                    if (mc == null) mc = music.optJSONObject("cover_large");
+                    if (mc != null) qs.cover = firstOf(mc.optJSONArray("url_list"));
+                }
+                resolveRid(qs);
+                if (qs.artist == null || qs.artist.trim().isEmpty()) qs.artist = "未知歌手";
+                out.primary = qs;
+                out.evidence = join(qev, " · ");
+                return;
+            }
+        }
+
         JSONObject video = item.optJSONObject("video");
         String videoUrl = "";
         if (video != null) {
@@ -207,9 +240,24 @@ public class SongRecognize {
         try { f.delete(); } catch (Exception ignore) {}
         if (pcm == null || pcm.length < TARGET_RATE * 3) throw new Exception("提取到的音频太短，识别不了");
 
-        // 4) 多引擎并行：Shazam / 网易云指纹 / 页面标注校验 / SongFinder
-        stage(cb, "多引擎听歌识曲：Shazam · 网易云指纹 · 页面标注 · SongFinder…");
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        analyzePcm(pcm, out, cb);
+    }
+
+    /** 多引擎并行 + 融合：链接识曲与本地测试共用（pcm 为 48k 单声道 float）。 */
+    static void analyzePcm(final float[] pcm, final Outcome out, final Listener cb) {
+
+        // 4) 多引擎并行：AHA(ACRCloud) / Shazam / 网易云指纹 / 页面标注(酷狗+酷我) / SongFinder
+        stage(cb, "多引擎听歌识曲：AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗曲库 · 页面标注…");
+        final short[] pcm16 = ShazamRecognize.resample16k(pcm);
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        Future<List<Candidate>> fAha = pool.submit(() -> {
+            try {
+                Candidate c = AhaRecognize.identify(pcm16, 2);
+                List<Candidate> l = new ArrayList<>();
+                if (c != null) l.add(c);
+                return l;
+            } catch (Exception e) { return new ArrayList<>(); }
+        });
         Future<List<Candidate>> fShazam = pool.submit(() -> {
             try { return ShazamRecognize.recognize(pcm, null); } catch (Exception e) { return new ArrayList<>(); }
         });
@@ -222,13 +270,27 @@ public class SongRecognize {
         Future<List<Candidate>> fSf = pool.submit(() -> {
             try { return recognizeSongFinder(pcm, cb); } catch (Exception e) { return new ArrayList<>(); }
         });
+        Future<List<Candidate>> fHum = pool.submit(() -> {
+            try {
+                Candidate c = AhaRecognize.humming(pcm16, 2);
+                List<Candidate> l = new ArrayList<>();
+                if (c != null) l.add(c);
+                return l;
+            } catch (Exception e) { return new ArrayList<>(); }
+        });
 
+        List<Candidate> ahaList = safeGet(fAha, 11500);
         List<Candidate> shazamList = safeGet(fShazam, 10500);
         List<Candidate> netList = safeGet(fNetease, 9000);
-        List<Candidate> metaList = safeGet(fMeta, 7000);
+        List<Candidate> metaList = safeGet(fMeta, 9000);
         List<Candidate> sfList = safeGet(fSf, 3500);
+        List<Candidate> humList = safeGet(fHum, 11500);
         pool.shutdownNow();
 
+        Candidate aha = firstUsable(ahaList);
+        if (aha != null && aha.weird()) aha = null;
+        Candidate hum = humList.isEmpty() ? null : humList.get(0);
+        if (hum != null && (hum.score < 0.5 || hum.weird())) hum = null; // 低分旋律匹配不能当答案
         Candidate shazam = firstUsable(shazamList);
         Candidate sf = firstUsable(sfList);
         Candidate meta = metaList.isEmpty() ? null : metaList.get(0);
@@ -242,37 +304,100 @@ public class SongRecognize {
         if (netTop == null && !netList.isEmpty()) netTop = netList.get(0);
         if (netGood == 0 && netTop != null) netGood = netTop.votes;
 
-        // 5) 融合
+        // 5) 融合：先看高置信引擎是否互相印证，再看单引擎置信度，最后才用页面标注 / 弱兜底
         List<String> ev = new ArrayList<>();
-        if (shazam != null) {
+        boolean netOk = netTop != null && !netTop.weird();
+        boolean ahaShazam = aha != null && shazam != null && agree(aha.title, shazam.title);
+        boolean ahaNet = aha != null && netOk && agree(aha.title, netTop.title);
+        boolean shazamNet = shazam != null && netOk && agree(shazam.title, netTop.title);
+        boolean metaShazam = meta != null && shazam != null && agree(meta.title, shazam.title);
+        boolean metaAha = meta != null && aha != null && agree(meta.title, aha.title);
+        boolean metaNet = meta != null && netOk && agree(meta.title, netTop.title);
+        boolean sfShazam = sf != null && shazam != null && agree(sf.title, shazam.title);
+
+        if (ahaShazam) {
+            // 两家高置信引擎一致：尽量留中文歌名，图片/rid 互相补
+            boolean pickShazam = hasCjk(shazam.title) || !hasCjk(aha.title);
+            out.primary = pickShazam ? shazam : aha;
+            Candidate alt = pickShazam ? aha : shazam;
+            if (out.primary.rid.isEmpty()) out.primary.rid = alt.rid;
+            if (out.primary.cover.isEmpty()) out.primary.cover = alt.cover;
+            ev.add("Shazam + AHA/ACRCloud 双引擎一致" + (aha.score > 0 ? "（AHA " + fmtScore(aha.score) + "）" : ""));
+            if (netOk && agree(out.primary.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (out.primary.cover.isEmpty()) out.primary.cover = netTop.cover;
+            }
+            if (meta != null && agree(out.primary.title, meta.title)) {
+                ev.add("页面标注一致");
+                if (out.primary.rid.isEmpty()) out.primary.rid = meta.rid;
+            }
+            if (sf != null && agree(out.primary.title, sf.title)) {
+                ev.add("SongFinder 一致");
+                if (out.primary.cover.isEmpty()) out.primary.cover = sf.cover;
+            }
+        } else if (shazam != null && shazamNet && !ahaShazam) {
+            // Shazam + 网易云两票，比单 AHA 更稳
+            out.primary = shazam;
+            ev.add("Shazam + 网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+            if (aha != null) ev.add("AHA 给了不同结果，已降为参考");
+            if (netOk && out.primary.cover.isEmpty()) out.primary.cover = netTop.cover;
+            if (meta != null && agree(out.primary.title, meta.title)) ev.add("页面标注一致");
+        } else if (aha != null && aha.score >= 70) {
+            out.primary = aha;
+            ev.add("AHA/ACRCloud 听音识曲命中（" + fmtScore(aha.score) + " 分）");
+            if (shazam != null) ev.add("Shazam 给了不同结果，已降为参考");
+            if (meta != null && agree(aha.title, meta.title)) ev.add("页面标注一致");
+            if (netOk && agree(aha.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (aha.cover.isEmpty()) aha.cover = netTop.cover;
+            }
+            if (metaAha && aha.rid.isEmpty()) aha.rid = meta.rid;
+        } else if (shazam != null) {
             out.primary = shazam;
             ev.add("Shazam 命中");
+            if (aha != null) ev.add("AHA 给了不同结果，已降为参考");
             if (meta != null && agree(shazam.title, meta.title)) {
                 ev.add("页面标注一致");
                 if (shazam.rid.isEmpty()) shazam.rid = meta.rid;
             }
-            if (netTop != null && !netTop.weird() && agree(shazam.title, netTop.title)) {
+            if (netOk && agree(shazam.title, netTop.title)) {
                 ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
                 if (shazam.cover.isEmpty()) shazam.cover = netTop.cover;
             }
-            if (sf != null && agree(sf.title, shazam.title)) {
+            if (sfShazam) {
                 ev.add("SongFinder 一致");
                 if (shazam.cover.isEmpty()) shazam.cover = sf.cover;
             }
+        } else if (aha != null) {
+            out.primary = aha;
+            ev.add("AHA/ACRCloud 听音识曲命中（" + fmtScore(aha.score) + " 分）");
+            if (meta != null && agree(aha.title, meta.title)) {
+                ev.add("页面标注一致");
+                if (aha.rid.isEmpty()) aha.rid = meta.rid;
+            }
+            if (netOk && agree(aha.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (aha.cover.isEmpty()) aha.cover = netTop.cover;
+            }
+        } else if (hum != null && hum.score >= 0.6) {
+            out.primary = hum;
+            ev.add("AHA 旋律识别命中（置信度 " + Math.round(hum.score * 100) + "%）");
+            if (meta != null && agree(hum.title, meta.title)) ev.add("页面标注一致");
+            if (netOk && agree(hum.title, netTop.title)) ev.add("网易云指纹一致");
         } else if (sf != null) {
             out.primary = sf;
             ev.add("SongFinder 聚合命中");
             if (meta != null && agree(sf.title, meta.title)) ev.add("页面标注一致");
-            if (netTop != null && !netTop.weird() && agree(sf.title, netTop.title)) ev.add("网易云指纹一致");
+            if (netOk && agree(sf.title, netTop.title)) ev.add("网易云指纹一致");
             if (meta != null && agree(sf.title, meta.title) && sf.rid.isEmpty()) sf.rid = meta.rid;
         } else if (meta != null) {
             out.primary = meta;
-            if (netTop != null && !netTop.weird() && agree(meta.title, netTop.title)) {
+            if (metaNet) {
                 ev.add("页面标注 + 网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
                 if (meta.cover.isEmpty()) meta.cover = netTop.cover;
             } else {
-                ev.add("抖音页面标注命中，酷我曲库已校验");
-                if (netTop != null && !netTop.weird()) ev.add("网易云指纹给了不同结果，已降为参考");
+                ev.add(meta.kgVerified ? "抖音页面标注命中，酷狗曲库已校验" : "抖音页面标注命中，酷我曲库已校验");
+                if (netOk) ev.add("网易云指纹给了不同结果，已降为参考");
             }
         } else if (netTop != null) {
             out.primary = netTop;
@@ -284,6 +409,15 @@ public class SongRecognize {
         if (out.primary != null) {
             Candidate p = out.primary;
             p.title = cleanDisplayTitle(p.title);
+            if (p.artist == null || p.artist.trim().isEmpty() || p.weird())
+                p.artist = p.weird() ? "未知歌手" : p.artist;
+            // 酷狗曲库校正标准歌名/歌手（例如把 AHA 的英文 Jay Chou 对回中文 周杰伦）
+            if (KuGouApi.canonicalize(p)) {
+                boolean has = false;
+                for (String e : ev) if (e != null && e.contains("酷狗")) has = true;
+                if (!has) ev.add("酷狗曲库已核验");
+            }
+            p.title = cleanDisplayTitle(p.title);
             if (p.rid.isEmpty() || p.weird()) resolveRid(p);
             if (p.artist == null || p.artist.trim().isEmpty() || p.weird())
                 p.artist = p.weird() ? "未知歌手" : p.artist;
@@ -293,6 +427,8 @@ public class SongRecognize {
             // 其它线索：来自各家、去重、不包含主结果
             LinkedHashMap<String, Candidate> otherMap = new LinkedHashMap<>();
             addOther(otherMap, shazam, p);
+            addOther(otherMap, aha, p);
+            addOther(otherMap, hum, p);
             addOther(otherMap, sf, p);
             addOther(otherMap, netTop, p);
             for (Candidate m : metaList) addOther(otherMap, m, p);
@@ -304,6 +440,20 @@ public class SongRecognize {
             if (!ev.isEmpty()) out.evidence = join(ev, " · ");
             else out.evidence = p.source == null ? "" : p.source;
         }
+    }
+
+    static boolean hasCjk(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0x4E00 && ch <= 0x9FFF) return true;
+        }
+        return false;
+    }
+
+    private static String fmtScore(double score) {
+        if (score >= 10) return String.valueOf(Math.round(score));
+        return String.valueOf(Math.round(score * 100)) + "%";
     }
 
     private static void addOther(Map<String, Candidate> map, Candidate c, Candidate primary) {
@@ -341,7 +491,7 @@ public class SongRecognize {
     // ── 各识别引擎 ─────────────────────────────────────────
 
     /** 网易云音频指纹：多段窗口都问一遍，按「歌名+歌手」聚合投票，不再第一段命中就停 */
-    private static List<Candidate> recognizeNetease(float[] pcm, Listener cb) {
+    static List<Candidate> recognizeNetease(float[] pcm, Listener cb) {
         List<Candidate> raw = new ArrayList<>();
         int win = (int) (TARGET_RATE * 7.2f);
         List<Integer> offsets = new ArrayList<>();
@@ -399,25 +549,18 @@ public class SongRecognize {
         return list;
     }
 
-    /** 抖音页面标注：从《》、配乐标题、话题标签、文案分段里提歌名，再去酷我曲库校验 */
+    /** 抖音页面标注：从《》、配乐标题、话题标签、文案分段里提歌名，再去酷狗 + 酷我曲库交叉校验 */
     private static List<Candidate> recognizeMetadata(Outcome out, Listener cb) {
         List<Candidate> list = new ArrayList<>();
-        stage(cb, "正在核对抖音页面歌名线索…");
+        stage(cb, "正在核对抖音页面歌名线索（酷狗 + 酷我曲库）…");
         List<String> hints = extractHints(out.desc, out.musicTitle);
         int tried = 0;
         for (String h : hints) {
             if (tried >= 7) break;
             tried++;
             try {
-                List<String[]> res = MusicApi.search(h);
-                String[] hit = pickSearch(res, h, out);
-                if (hit != null) {
-                    Candidate c = new Candidate();
-                    c.title = hit[1];
-                    c.artist = hit[2];
-                    c.rid = hit[0];
-                    c.hint = h;
-                    c.source = "抖音页面标注 + 酷我曲库";
+                Candidate c = resolveHint(h);
+                if (c != null) {
                     boolean dup = false;
                     for (Candidate x : list) if (agree(x.title, c.title)) dup = true;
                     if (!dup) list.add(c);
@@ -426,6 +569,41 @@ public class SongRecognize {
             } catch (Exception ignore) {}
         }
         return list;
+    }
+
+    /** 一条线索同时问酷我 + 酷狗：两家都命中算交叉校验，酷狗能补标准中文歌名。 */
+    static Candidate resolveHint(String h) {
+        String[] hit = null;
+        KuGouApi.Song kg = null;
+        try { hit = pickSearch(MusicApi.search(h), h, null); } catch (Exception ignore) {}
+        try { kg = KuGouApi.pickBest(KuGouApi.search(h), h, ""); } catch (Exception ignore) {}
+        Candidate c = null;
+        if (hit != null) {
+            c = new Candidate();
+            c.title = hit[1];
+            c.artist = hit[2];
+            c.rid = hit[0];
+            c.hint = h;
+            if (kg != null && agree(kg.title, c.title)) {
+                c.kgVerified = true;
+                c.source = "抖音页面标注 · 酷狗+酷我曲库校验";
+                if (!kg.title.isEmpty() && hasCjk(kg.title)) c.title = kg.title;
+                if (!kg.artist.isEmpty() && hasCjk(kg.artist)) c.artist = kg.artist;
+                if (!kg.album.isEmpty()) c.album = kg.album;
+            } else {
+                c.source = "抖音页面标注 · 酷我曲库校验";
+            }
+        } else if (kg != null) {
+            c = new Candidate();
+            c.title = kg.title;
+            c.artist = kg.artist;
+            c.album = kg.album;
+            c.hint = h;
+            c.kgVerified = true;
+            c.source = "抖音页面标注 · 酷狗曲库校验";
+            resolveRid(c);
+        }
+        return c;
     }
 
     /** SongFinder 免费聚合接口：上传 12s 16k WAV，返回 title/artist/album/cover */
@@ -472,7 +650,7 @@ public class SongRecognize {
         return list;
     }
 
-    private static byte[] makeWav16k(short[] pcm, int start, int count) {
+    static byte[] makeWav16k(short[] pcm, int start, int count) {
         int dataLen = count * 2;
         ByteBuffer bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN);
         bb.put("RIFF".getBytes());
@@ -494,7 +672,7 @@ public class SongRecognize {
 
     // ── 歌名校验 / 归一化 ─────────────────────────────────
 
-    private static void resolveRid(Candidate c) {
+    static void resolveRid(Candidate c) {
         if (c == null) return;
         String base = cleanDisplayTitle(c.title);
         String artist = c.artist == null || c.weird() ? "" : c.artist;
@@ -505,6 +683,21 @@ public class SongRecognize {
                 res = MusicApi.search(base);
                 hit = pickSearch(res, base, null);
             }
+            // 酷我搜不到时，用酷狗找标准名，再回酷我按标准名找可播 rid
+            if (hit == null) {
+                KuGouApi.Song kg = KuGouApi.pickBest(KuGouApi.search((base + " " + artist).trim()), base, artist);
+                if (kg == null) kg = KuGouApi.pickBest(KuGouApi.search(base), base, artist);
+                if (kg != null) {
+                    res = MusicApi.search((kg.title + " " + kg.artist).trim());
+                    hit = pickSearch(res, kg.title, null);
+                    if (hit != null) {
+                        if (!kg.title.isEmpty()) c.title = kg.title;
+                        if (!kg.artist.isEmpty()) c.artist = kg.artist;
+                        if (!kg.album.isEmpty() && (c.album == null || c.album.isEmpty())) c.album = kg.album;
+                        c.kgVerified = true;
+                    }
+                }
+            }
             if (hit != null) {
                 c.rid = hit[0];
                 if (c.artist == null || c.artist.trim().isEmpty() || c.weird() || c.artist.equals("未知歌手"))
@@ -513,7 +706,7 @@ public class SongRecognize {
         } catch (Exception ignore) {}
     }
 
-    private static String cleanDisplayTitle(String title) {
+    static String cleanDisplayTitle(String title) {
         if (title == null) return "";
         String t = title.trim();
         // 去掉 Shazam 常见的长括号说明，如「孤勇者 (《英雄联盟:双城之战》动画剧集中文主题曲)」
