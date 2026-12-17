@@ -69,42 +69,63 @@ public final class AhaRecognize {
         return best;
     }
 
-    /** 在整段音频里挑能量最高的 10 秒窗口，避开片头片尾静音和杂乱前奏。 */
+    /**
+     * 在整段音频里挑最「像音乐」的 10 秒窗口：除了音量，还看高频细节（预加重差分能量），
+     * 这样旁边轰轰响的低频噪声 / 风声不会把窗口排名带偏；多个窗口尽量错开取不同片段。
+     */
     private static List<Integer> pickWindows(short[] pcm, int win, int max) {
         List<Integer> out = new ArrayList<>();
         int total = pcm.length;
-        if (total <= win + 16000) {
+        if (total <= win) {
             out.add(0);
             return out;
         }
-        int sec = 16000;
-        int blocks = (total + sec - 1) / sec;
-        double[] energy = new double[blocks];
-        for (int b = 0; b < blocks; b++) {
-            int s = b * sec;
-            int e = Math.min(total, s + sec);
+        double[] energy = blockScores(pcm, 8000); // 0.5 秒一格，比 1 秒更细
+        int winBlocks = Math.max(1, win / 8000);
+        int totalBlocks = energy.length;
+        List<double[]> ranked = new ArrayList<>();
+        for (int b = 0; b + winBlocks <= totalBlocks; b++) {
             double sum = 0;
+            for (int k = 0; k < winBlocks; k++) sum += energy[b + k];
+            ranked.add(new double[]{b * 8000, sum});
+        }
+        ranked.sort((a, b) -> Double.compare(b[1], a[1]));
+        int gap = Math.min(win / 2, Math.max(8000, (total - win) / 2));
+        for (double[] cand : ranked) {
+            if (out.size() >= max) break;
+            boolean tooClose = false;
+            for (int s : out) if (Math.abs(s - (int) cand[0]) < gap) tooClose = true;
+            if (!tooClose) out.add((int) cand[0]);
+        }
+        if (out.isEmpty()) out.add(0);
+        return out;
+    }
+
+    /** 500ms 块打分：RMS 能量 + 预加重差分能量，压低低频噪声权重，并做邻域平滑避免突发响声。 */
+    private static double[] blockScores(short[] pcm, int block) {
+        int blocks = (pcm.length + block - 1) / block;
+        double[] raw = new double[blocks];
+        for (int b = 0; b < blocks; b++) {
+            int s = b * block;
+            int e = Math.min(pcm.length, s + block);
+            double sum = 0, diff = 0;
+            double prev = 0;
             for (int i = s; i < e; i++) {
                 double v = pcm[i] / 32768.0;
                 sum += v * v;
+                double d = v - 0.95 * prev;
+                diff += d * d;
+                prev = v;
             }
-            energy[b] = e > s ? sum / (e - s) : 0;
+            int n = Math.max(1, e - s);
+            raw[b] = (sum + 6.0 * diff) / n;
         }
-        int winSec = Math.max(1, win / sec);
-        List<int[]> ranked = new ArrayList<>();
-        for (int b = 0; b + winSec <= blocks; b++) {
-            double sum = 0;
-            for (int k = 0; k < winSec; k++) sum += energy[b + k];
-            ranked.add(new int[]{b * sec, (int) (sum * 100000)});
+        double[] out = new double[blocks];
+        for (int b = 0; b < blocks; b++) {
+            double l = raw[b > 0 ? b - 1 : 0];
+            double r = raw[b < blocks - 1 ? b + 1 : blocks - 1];
+            out[b] = 0.25 * l + 0.5 * raw[b] + 0.25 * r;
         }
-        ranked.sort((a, b) -> Integer.compare(b[1], a[1]));
-        for (int[] cand : ranked) {
-            if (out.size() >= max) break;
-            boolean tooClose = false;
-            for (int s : out) if (Math.abs(s - cand[0]) < win / 2) tooClose = true;
-            if (!tooClose) out.add(cand[0]);
-        }
-        if (out.isEmpty()) out.add(0);
         return out;
     }
 

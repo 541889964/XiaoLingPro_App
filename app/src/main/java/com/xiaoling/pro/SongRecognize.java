@@ -92,6 +92,10 @@ public class SongRecognize {
         public boolean humming = false;
         /** 酷狗曲库已核验并回填标准歌名/歌手 */
         public boolean kgVerified = false;
+        /** 是否来自酷狗听歌识曲 / 哼唱识曲接口 */
+        public boolean kgHit = false;
+        /** 酷狗识曲返回的 dist，越小越可信；普通候选为 9 */
+        public double kgDist = 9;
         /** 汽水音乐 track id（如果由汽水直连命中） */
         public String qsId = "";
 
@@ -247,9 +251,9 @@ public class SongRecognize {
     static void analyzePcm(final float[] pcm, final Outcome out, final Listener cb) {
 
         // 4) 多引擎并行：AHA(ACRCloud) / Shazam / 网易云指纹 / 页面标注(酷狗+酷我) / SongFinder
-        stage(cb, "多引擎听歌识曲：AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗曲库 · 页面标注…");
+        stage(cb, "多引擎听歌识曲：AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗识曲 · 页面标注…");
         final short[] pcm16 = ShazamRecognize.resample16k(pcm);
-        ExecutorService pool = Executors.newFixedThreadPool(6);
+        ExecutorService pool = Executors.newFixedThreadPool(7);
         Future<List<Candidate>> fAha = pool.submit(() -> {
             try {
                 Candidate c = AhaRecognize.identify(pcm16, 2);
@@ -279,12 +283,17 @@ public class SongRecognize {
             } catch (Exception e) { return new ArrayList<>(); }
         });
 
+        Future<List<Candidate>> fKm = pool.submit(() -> {
+            try { return KuGouApi.recognize(pcm16); } catch (Exception e) { return new ArrayList<>(); }
+        });
+
         List<Candidate> ahaList = safeGet(fAha, 11500);
         List<Candidate> shazamList = safeGet(fShazam, 10500);
         List<Candidate> netList = safeGet(fNetease, 9000);
         List<Candidate> metaList = safeGet(fMeta, 9000);
         List<Candidate> sfList = safeGet(fSf, 3500);
         List<Candidate> humList = safeGet(fHum, 11500);
+        List<Candidate> kgList = safeGet(fKm, 9000);
         pool.shutdownNow();
 
         Candidate aha = firstUsable(ahaList);
@@ -293,6 +302,8 @@ public class SongRecognize {
         if (hum != null && (hum.score < 0.5 || hum.weird())) hum = null; // 低分旋律匹配不能当答案
         Candidate shazam = firstUsable(shazamList);
         Candidate sf = firstUsable(sfList);
+        Candidate kgTop = firstUsable(kgList);
+        if (kgTop != null && (kgTop.weird() || kgTop.kgDist > 0.62)) kgTop = null;
         Candidate meta = metaList.isEmpty() ? null : metaList.get(0);
         Candidate netTop = null;
         int netGood = 0, netTotal = 0;
@@ -314,6 +325,12 @@ public class SongRecognize {
         boolean metaAha = meta != null && aha != null && agree(meta.title, aha.title);
         boolean metaNet = meta != null && netOk && agree(meta.title, netTop.title);
         boolean sfShazam = sf != null && shazam != null && agree(sf.title, shazam.title);
+        Candidate kgAha = KuGouApi.pickAgree(kgList, aha);
+        Candidate kgShazam = KuGouApi.pickAgree(kgList, shazam);
+        Candidate kgNet = KuGouApi.pickAgree(kgList, netTop);
+        Candidate kgMeta = KuGouApi.pickAgree(kgList, meta);
+        Candidate kgHum = KuGouApi.pickAgree(kgList, hum);
+        Candidate kgSf = KuGouApi.pickAgree(kgList, sf);
 
         if (ahaShazam) {
             // 两家高置信引擎一致：尽量留中文歌名，图片/rid 互相补
@@ -335,6 +352,12 @@ public class SongRecognize {
                 ev.add("SongFinder 一致");
                 if (out.primary.cover.isEmpty()) out.primary.cover = sf.cover;
             }
+            Candidate kgHit = kgAha != null ? kgAha : kgShazam;
+            if (kgHit != null) {
+                ev.add("酷狗听歌识曲一致");
+                if (out.primary.cover.isEmpty()) out.primary.cover = kgHit.cover;
+                if (out.primary.album.isEmpty()) out.primary.album = kgHit.album;
+            }
         } else if (shazam != null && shazamNet && !ahaShazam) {
             // Shazam + 网易云两票，比单 AHA 更稳
             out.primary = shazam;
@@ -342,6 +365,37 @@ public class SongRecognize {
             if (aha != null) ev.add("AHA 给了不同结果，已降为参考");
             if (netOk && out.primary.cover.isEmpty()) out.primary.cover = netTop.cover;
             if (meta != null && agree(out.primary.title, meta.title)) ev.add("页面标注一致");
+            if (kgShazam != null) {
+                ev.add("酷狗听歌识曲一致");
+                if (out.primary.cover.isEmpty()) out.primary.cover = kgShazam.cover;
+            }
+        } else if (shazam != null && kgShazam != null) {
+            // Shazam + 酷狗听歌识曲两票：酷狗给中文标准名/歌手和封面，Shazam 补 rid
+            out.primary = kgShazam;
+            if (out.primary.cover.isEmpty() && shazam.cover != null) out.primary.cover = shazam.cover;
+            if (out.primary.rid.isEmpty()) out.primary.rid = shazam.rid;
+            ev.add("Shazam + 酷狗听歌识曲一致");
+            if (aha != null) ev.add("AHA 给了不同结果，已降为参考");
+            if (netOk && agree(out.primary.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (out.primary.cover.isEmpty()) out.primary.cover = netTop.cover;
+            }
+            if (meta != null && agree(out.primary.title, meta.title)) {
+                ev.add("页面标注一致");
+                if (out.primary.rid.isEmpty()) out.primary.rid = meta.rid;
+            }
+        } else if (aha != null && kgAha != null && aha.score >= 55) {
+            // AHA + 酷狗双票：采用酷狗返回的中文标准歌名/歌手
+            out.primary = kgAha;
+            if (out.primary.cover.isEmpty() && aha.cover != null) out.primary.cover = aha.cover;
+            if (out.primary.rid.isEmpty()) out.primary.rid = aha.rid;
+            ev.add("AHA/ACRCloud + 酷狗听歌识曲一致（AHA " + fmtScore(aha.score) + "）");
+            if (shazam != null) ev.add("Shazam 给了不同结果，已降为参考");
+            if (meta != null && agree(out.primary.title, meta.title)) ev.add("页面标注一致");
+            if (netOk && agree(out.primary.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (out.primary.cover.isEmpty()) out.primary.cover = netTop.cover;
+            }
         } else if (aha != null && aha.score >= 70) {
             out.primary = aha;
             ev.add("AHA/ACRCloud 听音识曲命中（" + fmtScore(aha.score) + " 分）");
@@ -378,6 +432,20 @@ public class SongRecognize {
             if (netOk && agree(aha.title, netTop.title)) {
                 ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
                 if (aha.cover.isEmpty()) aha.cover = netTop.cover;
+            }
+        } else if (kgTop != null && kgTop.kgDist <= 0.62) {
+            out.primary = kgTop;
+            ev.add("酷狗听歌识曲命中（指纹相似度 " + fmtScore(kgTop.score) + " 分）");
+            if (kgTop.kgDist > 0.52) out.weak = true;
+            if (aha != null) ev.add("AHA 给了不同结果，已降为参考");
+            if (shazam != null) ev.add("Shazam 给了不同结果，已降为参考");
+            if (meta != null && agree(kgTop.title, meta.title)) {
+                ev.add("页面标注一致");
+                if (kgTop.rid.isEmpty()) kgTop.rid = meta.rid;
+            }
+            if (netOk && agree(kgTop.title, netTop.title)) {
+                ev.add("网易云指纹一致（" + netGood + "/" + netTotal + " 段）");
+                if (kgTop.cover.isEmpty()) kgTop.cover = netTop.cover;
             }
         } else if (hum != null && hum.score >= 0.6) {
             out.primary = hum;
@@ -433,6 +501,7 @@ public class SongRecognize {
             addOther(otherMap, netTop, p);
             for (Candidate m : metaList) addOther(otherMap, m, p);
             for (Candidate n : netList) addOther(otherMap, n, p);
+            for (Candidate k : kgList) addOther(otherMap, k, p);
             for (Candidate o : otherMap.values()) {
                 if (out.others.size() >= 4) break;
                 out.others.add(o);

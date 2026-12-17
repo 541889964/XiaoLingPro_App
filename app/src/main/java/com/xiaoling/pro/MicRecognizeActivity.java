@@ -17,6 +17,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.NoiseSuppressor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -45,9 +46,9 @@ import java.util.List;
 
 /**
  * 听歌识曲 / 哼歌识曲页。
- * 听歌识曲：麦克风录周围正在播放的音乐 10 秒 → AHA(ACRCloud) + Shazam + 网易云指纹三路融合。
- * 哼歌识曲：麦克风录自己哼唱 / 吹口哨 / 清唱 10 秒 → AHA 旋律识别（低于 0.5 不展示，避免乱给答案）。
- * 全程 App 内本地录音，不上传服务器以外的任何地方；识别结果可直接播放。
+ * 听歌识曲：麦克风录周围正在播放的音乐 15 秒 → AHA(ACRCloud) + Shazam + 网易云指纹 + 酷狗听歌识曲融合；
+ * 哼歌识曲：麦克风录自己哼唱 / 吹口哨 / 清唱 15 秒 → AHA 旋律识别 + 酷狗哼唱验证（低于 0.5 不展示，避免乱给答案）。
+ * 嘈杂环境会自动做本地降噪并复听一轮；全程 App 内本地录音，识别结果可直接播放。
  */
 public class MicRecognizeActivity extends Activity {
 
@@ -56,7 +57,7 @@ public class MicRecognizeActivity extends Activity {
     private static final int MODE_HUM = MicRecognize.MODE_HUM;
     private static final int REQ_AUDIO = 9001;
     private static final int SAMPLE_RATE = 16000;
-    private static final int MAX_SEC = 10;
+    private static final int MAX_SEC = 15;
     private static final int MIN_SEC = 3;
 
     private static final int BG_TOP = 0xFF1A1310;
@@ -169,7 +170,7 @@ public class MicRecognizeActivity extends Activity {
         head.addView(tvTag);
         root.addView(head);
 
-        tvSub = Icons.label(this, "靠近正在播放的音乐，点中间按钮录 10 秒", 12f, 0x99F7F0EB);
+        tvSub = Icons.label(this, "靠近正在播放的音乐，点中间按钮录 15 秒（嘈杂环境自动降噪）", 12f, 0x99F7F0EB);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Icons.dp(this, 52);
@@ -228,7 +229,7 @@ public class MicRecognizeActivity extends Activity {
         tvDiscLabel.setGravity(Gravity.CENTER);
         hero.addView(tvDiscLabel);
 
-        tvDiscSub = Icons.label(this, "录制 10 秒 · 至少 3 秒 · 再点一下可提前结束", 11f, 0x80F7F0EB);
+        tvDiscSub = Icons.label(this, "录制 15 秒 · 至少 3 秒 · 再点一下可提前结束", 11f, 0x80F7F0EB);
         tvDiscSub.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -278,8 +279,8 @@ public class MicRecognizeActivity extends Activity {
         root.addView(resultCard, rlp);
 
         // 底部说明
-        TextView foot = TV("听歌识曲：AHA/ACRCloud 听音识曲 + Shazam + 网易云指纹 → 酷狗曲库校正标准名 → 酷我播放\n"
-                + "哼歌识曲：AHA/ACRCloud 旋律引擎（哼唱 / 吹口哨 / 清唱）· 低于 50% 的模糊匹配不会展示\n"
+        TextView foot = TV("听歌识曲：AHA/ACRCloud + Shazam + 网易云指纹 + 酷狗听歌识曲 → 酷狗曲库校正标准名 → 酷我播放\n"
+                + "哼歌识曲：AHA/ACRCloud 旋律引擎 + 酷狗哼唱验证（哼唱 / 吹口哨 / 清唱）· 低于 50% 的模糊匹配不会展示\n"
                 + "录音只在本机临时处理，不会保存到相册或文件", 10.5f, 0x59F7F0EB);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(Icons.dp(this, 2), 1f);
@@ -476,20 +477,20 @@ public class MicRecognizeActivity extends Activity {
         boolean hum = m == MODE_HUM;
         tvTitle.setText(hum ? "哼歌识曲" : "听歌识曲");
         tvTag.setText(hum ? "哼唱旋律" : "环境音乐");
-        tvSub.setText(hum ? "对着麦克风哼唱 / 吹口哨 / 清唱 10 秒，不用歌词也能认"
-                : "靠近正在播放的音乐，点中间按钮录 10 秒");
+        tvSub.setText(hum ? "对着麦克风哼唱 / 吹口哨 / 清唱 15 秒，不用歌词也能认"
+                : "靠近正在播放的音乐，点中间按钮录 15 秒（嘈杂环境自动降噪）");
         tvGuideTitle.setText(hum ? "哼歌识曲 · 怎么用" : "听歌识曲 · 怎么用");
         tvGuide.setText(hum
                 ? "1. 找个安静的地方，手机麦克风对着自己（距离 10~20 厘米）\n"
-                + "2. 点中间圆形按钮，连续哼唱 / 吹口哨 / 清唱 10 秒（副歌最准，跑调也能认）\n"
+                + "2. 点中间圆形按钮，连续哼唱 / 吹口哨 / 清唱 15 秒（副歌最准，跑调也能认；避开风口和说话声）\n"
                 + "3. 录完自动匹配旋律，命中后直接点「播放这首歌」"
                 : "1. 把手机靠近正在播放的音乐（音箱 / 电脑 / 电视 / 手机外放）\n"
-                + "2. 点中间圆形按钮，在副歌或人声清楚的位置录 10 秒（至少 3 秒）\n"
+                + "2. 点中间圆形按钮，在副歌或人声清楚的位置录 15 秒（至少 3 秒；靠近声源、避开风口和旁人大声说话）\n"
                 + "3. 录完自动三路识别，命中后直接点「播放这首歌」");
         styleSegment(tvSegListen, !hum);
         styleSegment(tvSegHum, hum);
         disc.setHumMode(hum);
-        resetDisc(hum ? "点击开始哼唱" : "点击开始录音", "录制 10 秒 · 至少 3 秒 · 再点一下可提前结束");
+        resetDisc(hum ? "点击开始哼唱" : "点击开始录音", "录制 15 秒 · 至少 3 秒 · 再点一下可提前结束");
         hideResult();
         statusCard.setVisibility(View.GONE);
         btnPerm.setVisibility(View.GONE);
@@ -599,6 +600,7 @@ public class MicRecognizeActivity extends Activity {
 
         Thread t = new Thread(() -> {
             AudioRecord rec = null;
+            NoiseSuppressor ns = null;
             List<short[]> chunks = new ArrayList<>();
             int total = 0;
             int peak = 0;
@@ -608,12 +610,28 @@ public class MicRecognizeActivity extends Activity {
                         AudioFormat.ENCODING_PCM_16BIT);
                 if (minBuf <= 0) minBuf = SAMPLE_RATE;
                 int bufSize = Math.max(minBuf * 2, SAMPLE_RATE);
-                rec = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                int source = mode == MODE_HUM ? MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        : MediaRecorder.AudioSource.MIC;
+                rec = new AudioRecord(source, SAMPLE_RATE,
                         AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                if (rec.getState() != AudioRecord.STATE_INITIALIZED && source != MediaRecorder.AudioSource.MIC) {
+                    try { rec.release(); } catch (Exception ignore) {}
+                    rec = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                }
                 activeRecorder = rec;
                 if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
                     err = "麦克风初始化失败，可能被其它应用占用，关闭录音/通话应用后再试";
                 } else {
+                    // 哼唱模式用 VOICE_RECOGNITION 声源，再尝试开系统降噪；设备不支持时静默跳过
+                    if (mode == MODE_HUM) {
+                        try {
+                            if (NoiseSuppressor.isAvailable()) {
+                                ns = NoiseSuppressor.create(rec.getAudioSessionId());
+                                if (ns != null) ns.setEnabled(true);
+                            }
+                        } catch (Throwable ignore) { ns = null; }
+                    }
                     rec.startRecording();
                     if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                         err = "麦克风没有开始工作，检查是否被其它应用占用";
@@ -651,6 +669,7 @@ public class MicRecognizeActivity extends Activity {
             } catch (Throwable e) {
                 err = "录音失败：" + (e.getMessage() == null ? "麦克风不可用" : e.getMessage());
             } finally {
+                try { if (ns != null) { ns.setEnabled(false); ns.release(); } } catch (Exception ignore) {}
                 try { if (rec != null && rec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) rec.stop(); } catch (Exception ignore) {}
                 try { if (rec != null) rec.release(); } catch (Exception ignore) {}
                 activeRecorder = null;
@@ -705,7 +724,7 @@ public class MicRecognizeActivity extends Activity {
         tvDiscLabel.setText("正在识别…");
         tvDiscSub.setText(mode == MODE_HUM ? "正在匹配哼唱旋律，请稍等" : "多引擎比对中，通常 2~6 秒");
         disc.setContentDescription("正在识别");
-        showStatus(mode == MODE_HUM ? "哼唱旋律识别：AHA/ACRCloud 旋律引擎…" : "多引擎听音识曲：AHA/ACRCloud · Shazam · 网易云指纹…", false);
+        showStatus(mode == MODE_HUM ? "哼唱旋律识别：AHA/ACRCloud 旋律引擎 · 酷狗哼唱验证…" : "多引擎听音识曲：AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗识曲…", false);
 
         MicRecognize.recognize(pcm, mode, new MicRecognize.Listener() {
             @Override
