@@ -467,23 +467,16 @@ public final class StorePanel {
         }
     }
 
-    /** 优先系统浏览器（用户自己点页面上的下载按钮）；没有浏览器才退回内置网页 */
+    /** 非蓝奏云/非直链下载线路：用 App 内置的系统 WebView 打开网页，用户点页面上的下载按钮，不跳外部浏览器 */
     static void openExternalPage(Activity act, String url, String appName) {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            act.startActivity(i);
-            Toast.makeText(act, "已用浏览器打开下载页，请点页面里的下载按钮", Toast.LENGTH_LONG).show();
-            return;
-        } catch (Exception ignored) {
-        }
         try {
             Intent i = new Intent(act, WebViewActivity.class);
             i.putExtra(WebViewActivity.EXTRA_URL, url);
             i.putExtra(WebViewActivity.EXTRA_TITLE, appName == null ? "" : appName);
             act.startActivity(i);
+            Toast.makeText(act, "正在网页内打开下载页，请点页面里的下载按钮", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(act, "没有可用的浏览器", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, "网页打不开", Toast.LENGTH_SHORT).show();
         }
     }
 

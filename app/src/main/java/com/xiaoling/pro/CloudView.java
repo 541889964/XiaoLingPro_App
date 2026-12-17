@@ -208,7 +208,7 @@ public class CloudView extends FrameLayout {
                 if (sh == null) {
                     if (data.isEmpty()) {
                         tip.setText("这个分享页打不开：" + (err == null ? "所有线路都没响应" : err)
-                                + "\n点这里用浏览器打开分享页");
+                                + "\n点这里在网页内打开分享页");
                         tip.setOnClickListener(v -> {
                             String page = (lines == null || lines.isEmpty()) ? url : lines.get(0);
                             openDownloadPage(page, title);
@@ -393,16 +393,9 @@ public class CloudView extends FrameLayout {
         });
     }
 
-    /** 系统浏览器打开下载网页；没有浏览器时才退回内置 WebView */
+    /** 用 App 内置的系统 WebView 打开下载网页，页面里点下载直接进下载中心；不跳外部浏览器 */
     private void openDownloadPage(String pageUrl, String name) {
-        toast("该线路需要网页验证，已用浏览器打开下载页");
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(i);
-            return;
-        } catch (Exception ignored) {
-        }
+        toast("该线路需要网页验证，正在网页内打开下载页，请在页面里点下载");
         try {
             Intent w = new Intent(getContext(), WebViewActivity.class);
             w.putExtra(WebViewActivity.EXTRA_URL, pageUrl);
@@ -410,7 +403,7 @@ public class CloudView extends FrameLayout {
             w.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(w);
         } catch (Exception e) {
-            toast("没有可用的浏览器");
+            toast("网页打不开：" + e.getMessage());
         }
     }
 

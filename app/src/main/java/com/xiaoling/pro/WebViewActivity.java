@@ -96,7 +96,7 @@ public class WebViewActivity extends Activity {
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.14");
+        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.26.8");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
@@ -115,28 +115,32 @@ public class WebViewActivity extends Activity {
             }
         });
 
-        // 页面里点下载：交给系统下载器，通知栏能看到进度
+        // 页面里点下载：走 App 自己的下载中心（OkHttp + 可停止 + 历史持久化 + 删除文件），不丢给外部浏览器
         web.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
-                try {
-                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-                    req.setMimeType(mime);
-                    req.addRequestHeader("User-Agent", ua);
-                    req.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url));
-                    String name = android.webkit.URLUtil.guessFileName(url, cd, mime);
-                    req.setTitle(name);
-                    req.setNotificationVisibility(
-                            DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                    if (dm != null) {
-                        dm.enqueue(req);
-                        Toast.makeText(WebViewActivity.this, "已交给系统下载", Toast.LENGTH_SHORT).show();
-                    }
-                } catch (Throwable e) {
-                    ToolsPanel.openUrl(WebViewActivity.this, url);
+                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                    Toast.makeText(WebViewActivity.this, "这个链接无法直接下载", Toast.LENGTH_SHORT).show();
+                    return;
                 }
+                String safeMime = mime == null || mime.isEmpty() ? "*/*" : mime;
+                String name = android.webkit.URLUtil.guessFileName(url, cd, safeMime);
+                if (name == null || name.isEmpty()) name = "xiaoling_download";
+                String cookie = CookieManager.getInstance().getCookie(url);
+                String referer = web.getUrl();
+                Toast.makeText(WebViewActivity.this, "开始下载：" + name + "，可在下载中心停止/查看", Toast.LENGTH_SHORT).show();
+                DownloadUtil.download(WebViewActivity.this, url, name, safeMime, referer, cookie, ua,
+                        new DownloadUtil.Callback() {
+                            @Override
+                            public void onDone(String path) {
+                                Toast.makeText(WebViewActivity.this, "下好了：" + path, Toast.LENGTH_SHORT).show();
+                            }
+
+                            @Override
+                            public void onError(String msg) {
+                                Toast.makeText(WebViewActivity.this, "下载失败：" + msg, Toast.LENGTH_SHORT).show();
+                            }
+                        });
             }
         });
 

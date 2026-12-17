@@ -58,6 +58,13 @@ public class DownloadUtil {
     /** 带 Referer 的重载：蓝奏这类防盗链的站要带上它 */
     public static void download(final Context ctx, final String url, final String fileName,
                                 final String mime, final String referer, final Callback cb) {
+        download(ctx, url, fileName, mime, referer, null, null, cb);
+    }
+
+    /** 网页内点下载时用：带上 WebView 的 Cookie / UA，文件同样进下载中心，可停止、可看历史、可删除 */
+    public static void download(final Context ctx, final String url, final String fileName,
+                                final String mime, final String referer, final String cookie,
+                                final String ua, final Callback cb) {
         final Context app = ctx.getApplicationContext();
         final DownloadCenter.Task task = DownloadCenter.begin(app, fileName);
         new Thread(() -> {
@@ -65,7 +72,7 @@ public class DownloadUtil {
             String savedPath = null;
             String msg = null;
             try {
-                savedPath = doDownload(app, url, fileName, mime, task, referer);
+                savedPath = doDownload(app, url, fileName, mime, task, referer, cookie, ua);
                 success = true;
             } catch (Exception e) {
                 if (task.isCancelled() || task.state == DownloadCenter.CANCELLED) {
@@ -234,13 +241,16 @@ public class DownloadUtil {
     }
 
     private static String doDownload(Context ctx, String url, String fileName, String mime,
-                                     DownloadCenter.Task task, String referer) throws Exception {
+                                     DownloadCenter.Task task, String referer,
+                                     String cookie, String uaOverride) throws Exception {
         if (task != null && task.isCancelled()) throw new IOException("已停止");
-        Request req = new Request.Builder()
+        Request.Builder rb = new Request.Builder()
                 .url(url)
-                .header("User-Agent", referer == null ? UA : Src.UA)
-                .header("Referer", referer == null ? "https://www.douyin.com/" : referer)
-                .build();
+                .header("User-Agent", uaOverride != null && !uaOverride.isEmpty()
+                        ? uaOverride : (referer == null ? UA : Src.UA))
+                .header("Referer", referer == null ? "https://www.douyin.com/" : referer);
+        if (cookie != null && !cookie.isEmpty()) rb.header("Cookie", cookie);
+        Request req = rb.build();
 
         Call call = CLIENT.newCall(req);
         DownloadCenter.attachCall(task, call);
