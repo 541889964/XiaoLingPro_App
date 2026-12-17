@@ -33,6 +33,7 @@ public class XLApp extends Application {
         Crash.install(this);
         MusicMeta.init(this);
         RemoteConfig.init(this);
+        DownloadCenter.init(this);
         GlassDrawable.load(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override

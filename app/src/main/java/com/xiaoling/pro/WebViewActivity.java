@@ -1,15 +1,15 @@
 package com.xiaoling.pro;
 
 import android.app.Activity;
-import android.app.DownloadManager;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Environment;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -20,11 +20,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 /**
  * App 内的网页壳：软件库点「下载」线路时进这里。
- *
- * 和原版一样的路子——先把分享页（蓝奏云那种）在 WebView 里打开，
- * 页面里再点一次下载，这时才真正把 APK 交给系统下载器。
+ * 网页里点下载后统一交给小灵自己的下载中心（OkHttp + Cookie/UA + 可停止 + 历史 + 删除），
+ * 不跳外部浏览器；网页用 blob:/data: 生成的文件也能接住保存。
  */
 public class WebViewActivity extends Activity {
 
@@ -96,13 +97,26 @@ public class WebViewActivity extends Activity {
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.26.8");
+        ws.setSupportMultipleWindows(false);
+        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.26.15");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        web.addJavascriptInterface(new BlobBridge(), "XLDownload");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String u) {
+                String s = u == null ? "" : u.trim();
+                if ((s.startsWith("http://") || s.startsWith("https://")) && isDirectFileUrl(s)) {
+                    String ua = v == null ? null : v.getSettings().getUserAgentString();
+                    handleDownload(s, ua, null, null);
+                    return true;
+                }
+                if (s.startsWith("blob:") || s.startsWith("data:")) {
+                    String ua = v == null ? null : v.getSettings().getUserAgentString();
+                    handleDownload(s, ua, null, null);
+                    return true;
+                }
                 return false;
             }
         });
@@ -116,31 +130,11 @@ public class WebViewActivity extends Activity {
         });
 
         // 页面里点下载：走 App 自己的下载中心（OkHttp + 可停止 + 历史持久化 + 删除文件），不丢给外部浏览器
+        // 同时兼容网页用 blob: / data: 临时生成的文件，避免「点了没反应 / 无法直接下载」
         web.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
-                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
-                    Toast.makeText(WebViewActivity.this, "这个链接无法直接下载", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                String safeMime = mime == null || mime.isEmpty() ? "*/*" : mime;
-                String name = android.webkit.URLUtil.guessFileName(url, cd, safeMime);
-                if (name == null || name.isEmpty()) name = "xiaoling_download";
-                String cookie = CookieManager.getInstance().getCookie(url);
-                String referer = web.getUrl();
-                Toast.makeText(WebViewActivity.this, "开始下载：" + name + "，可在下载中心停止/查看", Toast.LENGTH_SHORT).show();
-                DownloadUtil.download(WebViewActivity.this, url, name, safeMime, referer, cookie, ua,
-                        new DownloadUtil.Callback() {
-                            @Override
-                            public void onDone(String path) {
-                                Toast.makeText(WebViewActivity.this, "下好了：" + path, Toast.LENGTH_SHORT).show();
-                            }
-
-                            @Override
-                            public void onError(String msg) {
-                                Toast.makeText(WebViewActivity.this, "下载失败：" + msg, Toast.LENGTH_SHORT).show();
-                            }
-                        });
+                handleDownload(url, ua, cd, mime);
             }
         });
 
@@ -149,6 +143,139 @@ public class WebViewActivity extends Activity {
         setContentView(root);
 
         if (url != null && !url.isEmpty()) web.loadUrl(url);
+    }
+
+    private static boolean isDirectFileUrl(String url) {
+        try {
+            String path = Uri.parse(url).getPath();
+            if (path != null && looksLikeFileName(path)) return true;
+            String fn = Uri.parse(url).getQueryParameter("fn");
+            return fn != null && looksLikeFileName(fn);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean looksLikeFileName(String s) {
+        if (s == null) return false;
+        String low = s.toLowerCase(java.util.Locale.ROOT);
+        String[] exts = {".apk", ".zip", ".rar", ".7z", ".mp4", ".mkv", ".mp3", ".flac",
+                ".m4a", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".epub"};
+        for (String ext : exts) {
+            if (low.endsWith(ext)) return true;
+        }
+        return false;
+    }
+
+    private void handleDownload(String url, String ua, String cd, String mime) {
+        if (url == null) return;
+        String u = url.trim();
+        if (u.startsWith("http://") || u.startsWith("https://")) {
+            String name = DownloadUtil.guessFileName(u, cd, mime);
+            String safeMime = DownloadUtil.mimeForName(name, mime);
+            String cookie = CookieManager.getInstance().getCookie(u);
+            String referer = web != null ? web.getUrl() : null;
+            toast("开始下载：" + name + "，可在下载中心停止/查看");
+            DownloadUtil.download(this, u, name, safeMime, referer, cookie, ua,
+                    new DownloadUtil.Callback() {
+                        @Override
+                        public void onDone(String path) {
+                            toast("下好了：" + path);
+                        }
+
+                        @Override
+                        public void onError(String msg) {
+                            toast("下载失败：" + msg);
+                        }
+                    });
+        } else if (u.startsWith("data:")) {
+            String name = DownloadUtil.guessFileName(null, cd, mime);
+            saveDataUrl(u, name, mime);
+        } else if (u.startsWith("blob:")) {
+            String name = DownloadUtil.withExtension(DownloadUtil.guessFileName(null, cd, mime), mime);
+            fetchBlob(u, name, mime);
+        } else {
+            toast("这个链接无法直接下载");
+        }
+    }
+
+    private void saveDataUrl(final String dataUrl, final String name, final String mime) {
+        int comma = dataUrl.indexOf(',');
+        if (comma < 0 || dataUrl.length() > 46 * 1024 * 1024) {
+            toast(comma < 0 ? "文件数据无效" : "文件太大，无法直接保存");
+            return;
+        }
+        final String head = dataUrl.substring(5, comma);
+        final boolean b64 = head.toLowerCase().contains(";base64");
+        final String headMime = head.split(";")[0];
+        final String payload = dataUrl.substring(comma + 1);
+        toast("正在保存网页文件…");
+        new Thread(() -> {
+            try {
+                byte[] bytes;
+                if (b64) bytes = Base64.decode(payload, Base64.DEFAULT);
+                else bytes = Uri.decode(payload).getBytes("UTF-8");
+                if (bytes == null || bytes.length == 0) throw new Exception("内容为空");
+                String m = headMime.isEmpty() ? mime : headMime;
+                String fn = DownloadUtil.withExtension(name, m);
+                String path = DownloadUtil.saveBytes(getApplicationContext(), bytes, fn,
+                        DownloadUtil.mimeForName(fn, m));
+                runOnUiThread(() -> toast("已保存：" + path));
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "未知原因" : e.getMessage();
+                runOnUiThread(() -> toast("保存失败：" + msg));
+            }
+        }, "xlp-data-download").start();
+    }
+
+    private void fetchBlob(final String blobUrl, final String name, final String mime) {
+        if (web == null) return;
+        toast("正在读取网页文件，稍后保存…");
+        String js = "(function(){try{fetch(" + JSONObject.quote(blobUrl)
+                + ").then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})"
+                + ".then(function(b){if(b.size>32*1024*1024){XLDownload.onBlobError('文件太大（超过 32MB），网页内生成的文件暂不支持中转保存');return;}"
+                + "var fr=new FileReader();"
+                + "fr.onload=function(){XLDownload.onBlob(fr.result," + JSONObject.quote(name)
+                + "," + JSONObject.quote(mime == null ? "" : mime) + ");};"
+                + "fr.onerror=function(){XLDownload.onBlobError('读取失败');};"
+                + "fr.readAsDataURL(b);})"
+                + ".catch(function(e){XLDownload.onBlobError(String(e&&e.message?e.message:e));});}"
+                + "catch(e){XLDownload.onBlobError(String(e));}})();";
+        try {
+            web.evaluateJavascript(js, null);
+        } catch (Exception e) {
+            toast("网页文件读取失败");
+        }
+    }
+
+    public class BlobBridge {
+        @JavascriptInterface
+        public void onBlob(final String dataUrl, final String name, final String mime) {
+            try {
+                if (dataUrl == null || !dataUrl.startsWith("data:")) throw new Exception("数据无效");
+                if (dataUrl.length() > 46 * 1024 * 1024) throw new Exception("文件太大，网页内生成的文件无法中转保存");
+                int comma = dataUrl.indexOf(',');
+                if (comma < 0) throw new Exception("数据无效");
+                byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                if (bytes == null || bytes.length == 0) throw new Exception("内容为空");
+                final String fn = DownloadUtil.withExtension(name, mime);
+                final String path = DownloadUtil.saveBytes(getApplicationContext(), bytes, fn,
+                        DownloadUtil.mimeForName(fn, mime));
+                runOnUiThread(() -> toast("已保存：" + path));
+            } catch (Exception e) {
+                final String msg = e.getMessage() == null ? "未知原因" : e.getMessage();
+                runOnUiThread(() -> toast("保存失败：" + msg));
+            }
+        }
+
+        @JavascriptInterface
+        public void onBlobError(final String msg) {
+            runOnUiThread(() -> toast("网页文件读取失败：" + (msg == null ? "未知原因" : msg)));
+        }
+    }
+
+    private void toast(String s) {
+        Toast.makeText(getApplicationContext(), s, Toast.LENGTH_SHORT).show();
     }
 
     @Override

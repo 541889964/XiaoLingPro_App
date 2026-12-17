@@ -380,15 +380,9 @@ public class CloudView extends FrameLayout {
 
             @Override
             public void fail(String msg) {
+                // 取不到直链就改用内置网页打开该文件的下载页，不再让用户自己复制去浏览器
                 String page = (share == null ? Lanzou.hostOf(url) : share.host) + "/" + it.id;
-                try {
-                    ClipboardManager cm = (ClipboardManager) getContext()
-                            .getSystemService(Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(ClipData.newPlainText("下载链接", page));
-                    toast("该链接需要网页验证，已复制页面链接，用浏览器打开下载");
-                } catch (Exception e) {
-                    toast("取不到下载地址：" + msg);
-                }
+                openDownloadPage(page, it.name);
             }
         });
     }
@@ -435,7 +429,7 @@ public class CloudView extends FrameLayout {
             public void fail(String msg) {
                 if (btn != null) btn.setText("下载");
                 // 蓝奏新版/特殊分享页直链常带人机验证（SignError/没拿到文件签名），
-                // 不再死磕签名：把这个文件的下载网页交给系统浏览器，让用户在页面里点下载。
+                // 不再死磕签名：用 App 内置 WebView 打开这个文件的下载网页，让用户在页面里点下载。
                 // 普通蓝奏云链接 getLink 成功时仍走 App 内原生下载，不受影响。
                 String page = host + "/" + it.id;
                 openDownloadPage(page, it.name);

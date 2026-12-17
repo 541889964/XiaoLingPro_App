@@ -594,7 +594,7 @@ public class AppStoreActivity extends Activity {
                 btn.setOnClickListener(v -> StorePanel.routeLink(this, l[1], d.optString("name")));
                 box.addView(btn);
             }
-            TextView hint2 = Icons.label(this, "蓝奏/直链/跳转线路直接进原生下载，网盘线路复制链接用浏览器打开",
+            TextView hint2 = Icons.label(this, "蓝奏/直链/跳转线路直接进下载中心，其他线路用内置网页打开下载",
                     9.5f, 0x59F7F0EB);
             hint2.setPadding(0, Icons.dp(this, 8), 0, 0);
             box.addView(hint2);

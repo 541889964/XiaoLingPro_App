@@ -3,5 +3,6 @@
     <cache-path name="cache" path="." />
     <external-files-path name="ext_apk" path="apk/" />
     <external-files-path name="ext" path="." />
+    <external-path name="public_downloads" path="Download/XiaoLingPro" />
     <external-cache-path name="ext_cache" path="." />
 </paths>

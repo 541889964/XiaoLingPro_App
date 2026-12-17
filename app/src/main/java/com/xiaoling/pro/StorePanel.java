@@ -368,7 +368,7 @@ public final class StorePanel {
         return u.contains("lanzou") || u.contains("lanzn.com") || u.contains("lanpv.com");
     }
 
-    /** 需要登录账号的网盘线路（百度/夸克/阿里/115/天翼/移动/123/微云）无法直链下载，复制链接交给浏览器 */
+    /** 需要登录账号的网盘线路（百度/夸克/阿里/115/天翼/移动/123/微云）无法直链下载，用内置网页打开 */
     static boolean isNetDisk(String url) {
         if (url == null) return false;
         String u = url.toLowerCase(Locale.ROOT);
@@ -493,7 +493,7 @@ public final class StorePanel {
     /**
      * 所有下载线路统一在这里分流（软件页内嵌详情 / 游戏榜 AppStoreActivity 详情共用）：
      *  1) 蓝奏云 → 原生 CloudFolderActivity（文件夹出列表，单文件也直接出可下载项）
-     *  2) 百度/夸克等网盘 → 复制链接 + 浏览器打开（这类必须登录，App 内无法直链）
+     *  2) 百度/夸克等网盘 → 内置 WebView 网页打开（这类需要登录，在网页里登录后点下载）
      *  3) 带 .apk/.zip 等后缀的直链 → 直接进下载中心，不再绕 WebView
      *  4) 无后缀的跳转线路（如 s3ngqgr.com/157/sciqssgh）→ 后台探一次 302 的最终地址和 Content-Type，
      *     是文件就直接下载；确实是网页才回落到 WebView。
@@ -514,9 +514,7 @@ public final class StorePanel {
             return;
         }
         if (isNetDisk(url)) {
-            copyLink(act, url);
-            Toast.makeText(act, "网盘线路需要登录，已复制链接并用浏览器打开", Toast.LENGTH_LONG).show();
-            ToolsPanel.openUrl(act, url);
+            openExternalPage(act, url, appName);
             return;
         }
         if (isDirectFile(url)) {
@@ -571,7 +569,7 @@ public final class StorePanel {
                 if (okFile) {
                     startDirectDownload(act, fu, fn, mimeOfName(fn, fct));
                 } else {
-                    // 不是直链、也不是能原生解析的蓝奏云线路：把网页交给系统浏览器打开，用户点页面上的下载
+                    // 不是直链、也不是能原生解析的蓝奏云线路：用 App 内置 WebView 打开下载页，用户点页面里的下载
                     openExternalPage(act, url, appName);
                 }
             });
@@ -993,7 +991,7 @@ public final class StorePanel {
                 box.addView(btn);
             }
             TextView hint = new TextView(act);
-            hint.setText("蓝奏/直链/跳转线路直接进原生下载，网盘线路会复制链接用浏览器打开");
+            hint.setText("蓝奏/直链/跳转线路直接进下载中心，其他线路用内置网页打开下载");
             hint.setTextSize(9.5f);
             hint.setTextColor(TEXT3);
             hint.setPadding(0, dp(8), 0, 0);
