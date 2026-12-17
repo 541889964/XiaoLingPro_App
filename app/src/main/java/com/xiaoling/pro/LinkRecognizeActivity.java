@@ -50,7 +50,7 @@ public class LinkRecognizeActivity extends Activity {
     private ProgressBar progress;
     private TextView tvStatus, tvStage;
     private ImageView ivCover;
-    private TextView tvBadge, tvTitle, tvArtist, tvAlbum, tvDesc, tvOther;
+    private TextView tvBadge, tvTitle, tvArtist, tvAlbum, tvDesc, tvOther, tvEngine;
     private TextView btnPlay, btnAgain;
 
     private SongRecognize.Outcome current;
@@ -304,6 +304,13 @@ public class LinkRecognizeActivity extends Activity {
         olp.topMargin = Icons.dp(this, 6);
         rc.addView(tvOther, olp);
 
+        tvEngine = Icons.label(this, "", 11.5f, 0xB3FFB387);
+        tvEngine.setLineSpacing(Icons.dp(this, 2), 1f);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = Icons.dp(this, 9);
+        rc.addView(tvEngine, elp);
+
         // 操作按钮
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -352,7 +359,7 @@ public class LinkRecognizeActivity extends Activity {
 
         // 底部说明
         TextView foot = Icons.label(this,
-                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：解析视频 → 提取音频 → 音频指纹 + 页面标注双重校验",
+                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：解析视频 → 提取音频 → Shazam · 网易云指纹 · 页面标注 · SongFinder 四路交叉比对",
                 11f, 0x59F7F0EB);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(Icons.dp(this, 2), 1f);
@@ -501,10 +508,14 @@ public class LinkRecognizeActivity extends Activity {
     private void renderResult(SongRecognize.Outcome out) {
         SongRecognize.Candidate p = out.primary;
         String source = p.source == null ? "" : p.source;
-        if (source.contains("酷我") && source.contains("抖音")) {
+        if (source.contains("Shazam")) {
+            tvBadge.setText("Shazam 听音识曲");
+        } else if (source.contains("SongFinder")) {
+            tvBadge.setText("SongFinder 多引擎聚合");
+        } else if (source.contains("酷我") && source.contains("抖音")) {
             tvBadge.setText("抖音标注 · 酷我曲库已校验");
         } else if (source.contains("网易云")) {
-            tvBadge.setText("音频指纹 · 网易云曲库");
+            tvBadge.setText("网易云音频指纹");
         } else if (!source.isEmpty()) {
             tvBadge.setText(source);
         } else {
@@ -557,6 +568,14 @@ public class LinkRecognizeActivity extends Activity {
             tvOther.setVisibility(View.VISIBLE);
         } else {
             tvOther.setVisibility(View.GONE);
+        }
+
+        if (out.evidence != null && !out.evidence.isEmpty()) {
+            tvEngine.setText((out.weak ? "仅供参考：" : "多引擎比对：") + out.evidence);
+            tvEngine.setTextColor(out.weak ? 0xFFFF9C9C : 0xCCFFB387);
+            tvEngine.setVisibility(View.VISIBLE);
+        } else {
+            tvEngine.setVisibility(View.GONE);
         }
 
         if (p.rid != null && !p.rid.isEmpty()) {
