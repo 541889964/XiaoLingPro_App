@@ -149,7 +149,9 @@ public class FoliaStageView extends View implements SensorEventListener {
     }
 
     private Lyr cur;                        // 当前句（带逐字时间）
+    private Lyr prev;                       // 上一句：换句时做淡出上浮 + 3D 退场
     private final Lyr[] nbr = new Lyr[4];   // 上 2、上 1、下 1、下 2
+    private static final float LINE_TRANSITION_MS = 430f;
 
     // 布局缓存的 key
     private int cacheW = -1, cacheH = -1;
@@ -291,6 +293,7 @@ public class FoliaStageView extends View implements SensorEventListener {
     private void resetLayout() {
         curIdx = -1;
         cur = null;
+        prev = null;
         for (int i = 0; i < nbr.length; i++) nbr[i] = null;
         cacheBase = -1f;
         scrollPos = -1f;
@@ -392,16 +395,17 @@ public class FoliaStageView extends View implements SensorEventListener {
     }
 
     private float maxTextW(int w) {
-        return w - Icons.dp(getContext(), 48f);
+        return w - Icons.dp(getContext(), 64f);
     }
 
-    /** 量一句话，按 maxW 折行（最多两行），再宽就缩字号 */
+    /** 量一句话，按 maxW 折行（最多两行，超长自动缩字号），确保任何一句都不会横向冲出屏幕 */
     private Lyr measure(String s, float base, float maxW) {
         Lyr L = new Lyr();
         L.s = s;
         int n = s.length();
         float size = base;
-        for (int attempt = 0; attempt < 8; attempt++) {
+        final int attempts = 12;
+        for (int attempt = 0; attempt < attempts; attempt++) {
             text.setTextSize(size);
             text.setFakeBoldText(true);
             float[] charsW = new float[n];
@@ -411,7 +415,8 @@ public class FoliaStageView extends View implements SensorEventListener {
             float acc = 0f;
             for (int k = 0; k < n; k++) {
                 float cw = charsW[k];
-                if (row > 0 && acc + cw > maxW) {
+                // 第一行也必须参与折行：原来写成 row > 0 导致首行永远不断行，长歌词直接冲出屏幕
+                if (acc > 0f && acc + cw > maxW) {
                     row++;
                     acc = 0f;
                 }
@@ -419,7 +424,7 @@ public class FoliaStageView extends View implements SensorEventListener {
                 acc += cw;
             }
             int rows = row + 1;
-            if (rows <= 2 || attempt == 7) {
+            if (rows <= 2 || attempt == attempts - 1) {
                 float[] rowTotal = new float[rows];
                 int rr = 0;
                 float rw = 0f;
@@ -885,19 +890,23 @@ public class FoliaStageView extends View implements SensorEventListener {
         float base = baseSize(w, h);
         if (cur != null && (w != cacheW || h != cacheH || Math.abs(base - cacheBase) > 0.5f)) {
             cur = null;   // 尺寸或缩放变了，重排
+            prev = null;
         }
         int idx = indexAt(t);
         if (idx < 0) idx = 0;
         idx = Math.min(idx, lines.size() - 1);
 
         if (cur == null) {
+            prev = null;
             buildAround(idx, base, w);
             // 首帧/重排/歌词晚到：直接把当前句放到正中并完全亮起，不再从半透明慢慢淡入
             lineAt = sys - 1000L;
             scrollPos = idx;
         } else if (idx != curIdx) {
+            Lyr leaving = cur;              // 保留上一句用于退场动画（淡出 + 上浮 + 缩小进深）
             buildAround(idx, base, w);
-            // 换句零延迟：新句在行首时间到达的这一帧就正中落位，只留 130ms 的轻微聚焦动效
+            prev = leaving;
+            // 换句：新句从下方托入 + 3D 聚焦淡入，旧句向上淡出，430ms 完成
             lineAt = sys;
             scrollPos = idx;
         }
@@ -908,19 +917,18 @@ public class FoliaStageView extends View implements SensorEventListener {
         float cx = w / 2f;
         float cy = h * 0.585f;               // 歌词舞台中线（下移给顶部专辑卡留位置）
 
-        // 换句零位移：新句已在行首那一帧落到舞台正中，不做整列滑动（原来 τ=110ms 的滑入会让新句中心晚到 200~300ms）
         float blockH = cur.blockH;
         float scrollDy = 0f;
 
-        // 12.26.5 高级感重做：换句不再缩放、俯仰、托举（字会抖、会歪，看久了很廉价）。
-        // 行首同一帧整句就在正中、完整排版，只用 140ms 的极轻淡入（0.84→1）收尾；
-        // 逐字也不再上下弹跳/忽大忽小，只做「字到点 → 70ms 柔亮 + 光晕余韵」。
-        lineIn = clamp((sys - lineAt) / 170f, 0f, 1f);
+        // 换句过渡：旧句 0~65% 向上飘走淡出，新句从 15% 起从下方 16dp 托入并聚焦（缩放 0.955→1，倾角 -4.5°→0）,
+        // 全程 430ms；新句落位后逐字扫光/灯珠继续按真实时间走，不会为了动画拖慢同步。
+        lineIn = clamp((sys - lineAt) / LINE_TRANSITION_MS, 0f, 1f);
         float ease = 1f - (float) Math.pow(1f - lineIn, 3f);
-        float inAlpha = 0.78f + 0.22f * ease;
-        float inScale = 1f;
-        float inTilt = 0f;
-        float inLift = (1f - ease) * 5f * density;   // 新句轻托 5dp 归位，位置仍当帧就正确
+        float inAlpha = 0.28f + 0.72f * ease;
+        float inScale = 0.955f + 0.045f * ease;
+        float inTilt = -(1f - ease) * 4.5f;
+        float inLift = (1f - ease) * 16f * density;
+        if (lineIn >= 1f) prev = null;
 
         // 整句进度只用于底部柔和底光的跟随，不再拿一块模糊光带横着盖在字面上（会发糊、显乱）
         float lineStart = time(idx);
@@ -995,10 +1003,16 @@ public class FoliaStageView extends View implements SensorEventListener {
         if (nbr[2] != null) yDn1 = cy + scrollDy + blockH * 0.5f + gap1 + nbr[2].blockH * 0.5f;
         if (nbr[3] != null && nbr[2] != null)
             yDn2 = yDn1 + nbr[2].blockH * 0.5f + gap2 + nbr[3].blockH * 0.5f;
-        drawNeighbor(c, nbr[0], cx, cy, yUp2, -2, yawDeg, pitchDeg, shiftX, shiftY);
-        drawNeighbor(c, nbr[1], cx, cy, yUp1, -1, yawDeg, pitchDeg, shiftX, shiftY);
-        drawNeighbor(c, nbr[2], cx, cy, yDn1, 1, yawDeg, pitchDeg, shiftX, shiftY);
-        drawNeighbor(c, nbr[3], cx, cy, yDn2, 2, yawDeg, pitchDeg, shiftX, shiftY);
+        float nbrIn = 0.28f + 0.72f * ease;
+        drawNeighbor(c, nbr[0], cx, cy, yUp2, -2, yawDeg, pitchDeg, shiftX, shiftY, nbrIn);
+        drawNeighbor(c, nbr[1], cx, cy, yUp1, -1, yawDeg, pitchDeg, shiftX, shiftY, nbrIn);
+        drawNeighbor(c, nbr[2], cx, cy, yDn1, 1, yawDeg, pitchDeg, shiftX, shiftY, nbrIn);
+        drawNeighbor(c, nbr[3], cx, cy, yDn2, 2, yawDeg, pitchDeg, shiftX, shiftY, nbrIn);
+
+        // ── 3.5 上一句退场：向上飘走 + 缩小进深 + 淡出（在前景主句后面，形成连续换句过渡）──
+        if (prev != null && lineIn < 1f) {
+            drawLeaving(c, cx, cy, yawDeg, pitchDeg, shiftX, shiftY, lineIn);
+        }
 
         // ── 4. 前景主句：稳定清晰的 3D 立体字（4 层暗部挤出）+ 逐字扫光/跳字灯珠 ──
         float stageCy = cy + scrollDy + breathe + inLift;
@@ -1029,7 +1043,8 @@ public class FoliaStageView extends View implements SensorEventListener {
      * 越远离中心越远 → 退得越深、缩得越小；上面两句向后仰、下面两句向后俯，形成向内凹的 3D 歌词弧面。
      */
     private void drawNeighbor(Canvas c, Lyr N, float cx, float pivotCy, float y, int off,
-                              float yawDeg, float pitchDeg, float shiftX, float shiftY) {
+                              float yawDeg, float pitchDeg, float shiftX, float shiftY,
+                              float alphaMul) {
         if (N == null) return;
         int dist = Math.abs(off);
         // rotateX 正值 = 顶部近、底部远：上面的句子要往远处仰 → 负角；下面的句子要往远处俯 → 正角
@@ -1037,8 +1052,42 @@ public class FoliaStageView extends View implements SensorEventListener {
         float par = dist == 1 ? 0.50f : 0.36f;
         c.save();
         apply3d(c, cx, pivotCy, yawDeg * par, pitchDeg * par + tilt, shiftX * par, shiftY * par);
-        drawSmall(c, N, cx, y, dist == 1 ? 0.36f : 0.15f);
+        drawSmall(c, N, cx, y - (1f - alphaMul) * 8f * density, dist == 1 ? 0.36f * alphaMul : 0.15f * alphaMul);
         c.restore();
+    }
+
+    /** 换句退场：旧句在 0~65% 过渡时间内向上飘走、缩小、淡出，避免整句硬切 */
+    private void drawLeaving(Canvas c, float cx, float cy, float yawDeg, float pitchDeg,
+                             float shiftX, float shiftY, float p) {
+        Lyr L = prev;
+        if (L == null) return;
+        float outP = clamp(p / 0.65f, 0f, 1f);
+        float outEase = 1f - (float) Math.pow(1f - outP, 2.2f);
+        float outAlpha = (float) Math.pow(1f - outP, 1.5f);
+        if (outAlpha <= 0.01f) return;
+        float dy = -18f * density * outEase;
+        float sc = 1f - 0.07f * outEase;
+        c.save();
+        c.translate(cx, cy + dy);
+        c.scale(sc, sc);
+        c.translate(-cx, -(cy + dy));
+        apply3d(c, cx, cy + dy, yawDeg * 0.70f, pitchDeg * 0.70f + outEase * 4f,
+                shiftX * 0.70f, shiftY * 0.70f);
+        float rowH = L.rowH;
+        float y0 = (cy + dy) - (L.rows - 1) * rowH / 2f + L.size * 0.34f;
+        text.setShader(null);
+        text.setFakeBoldText(true);
+        text.setTextSize(L.size);
+        text.setColor(0xFFFFFFFF);
+        text.setAlpha((int) (255 * 0.70f * outAlpha));
+        String[] glyph = L.glyph;
+        boolean[] space = L.space;
+        for (int k = 0; k < glyph.length; k++) {
+            if (space[k]) continue;
+            c.drawText(glyph[k], cx + L.chX[k], y0 + L.rowOf[k] * rowH, text);
+        }
+        c.restore();
+        text.setAlpha(255);
     }
 
     /** 立体字厚：把整句用主色暗部描在右下偏移处（调用方按层偏移多次），像从字面往后挤出实体厚度 */
