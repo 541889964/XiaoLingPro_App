@@ -1700,6 +1700,56 @@ public class MainActivity extends AppCompatActivity {
         searchPanelList.removeAllViews();
         java.util.List<String> ks = MusicStore.keywords(this);
 
+        // 链接识曲入口：复制抖音分享口令，直接识别背景音乐
+        LinearLayout recCard = new LinearLayout(this);
+        recCard.setOrientation(LinearLayout.HORIZONTAL);
+        recCard.setGravity(Gravity.CENTER_VERTICAL);
+        recCard.setPadding(Icons.dp(this, 14), Icons.dp(this, 12), Icons.dp(this, 12), Icons.dp(this, 12));
+        Glass.apply(recCard, 20f);
+        LinearLayout.LayoutParams rclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rclp.bottomMargin = Icons.dp(this, 14);
+        recCard.setLayoutParams(rclp);
+
+        FrameLayout recIconBox = new FrameLayout(this);
+        GradientDrawable recIconBg = new GradientDrawable();
+        recIconBg.setShape(GradientDrawable.OVAL);
+        recIconBg.setColor(0x26FFB387);
+        recIconBg.setStroke(Icons.dp(this, 0.8f), 0x66FFB387);
+        recIconBox.setBackground(recIconBg);
+        ImageView recIcon = new ImageView(this);
+        Icons.set(recIcon, "music", 0xFFFFB387);
+        recIcon.setPadding(Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10), Icons.dp(this, 10));
+        recIconBox.addView(recIcon, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        recCard.addView(recIconBox, new LinearLayout.LayoutParams(Icons.dp(this, 40), Icons.dp(this, 40)));
+
+        LinearLayout recCol = new LinearLayout(this);
+        recCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rcl = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rcl.leftMargin = Icons.dp(this, 12);
+        TextView recTitle = Icons.label(this, "链接识曲 · 抖音背景音乐", 14f, 0xFFF7F0EB);
+        Icons.bold(recTitle);
+        recCol.addView(recTitle);
+        TextView recSub = Icons.label(this, "复制分享口令，自动识别歌曲并播放", 11f, 0x99F7F0EB);
+        LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rslp.topMargin = Icons.dp(this, 3);
+        recCol.addView(recSub, rslp);
+        recCard.addView(recCol, rcl);
+
+        TextView recGo = Icons.label(this, "去识曲", 12f, 0xE6FFB387);
+        Icons.bold(recGo);
+        recGo.setPadding(Icons.dp(this, 10), Icons.dp(this, 8), Icons.dp(this, 2), Icons.dp(this, 8));
+        recCard.addView(recGo);
+        Icons.press(recCard);
+        recCard.setOnClickListener(v -> {
+            Haptics.tap(this);
+            startActivity(new Intent(this, LinkRecognizeActivity.class));
+        });
+        searchPanelList.addView(recCard);
+
         // 搜索历史
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
@@ -2735,6 +2785,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout toolCard = new LinearLayout(this);
         toolCard.setOrientation(LinearLayout.VERTICAL);
         Glass.apply(toolCard, 18);
+        toolCard.addView(featureRow("music", "链接识曲", "复制抖音分享口令，识别视频背景音乐并播放", v -> startActivity(new Intent(this, LinkRecognizeActivity.class))));
         toolCard.addView(featureRow("link", "剪贴板一键导入", "自动识别口令 / 短链", v -> pasteFromClipboard()));
         toolCard.addView(featureRow("bolt", "多线路竞速", "多接口同时竞速，先返回者胜出并显示耗时", v -> doParse()));
         toolCard.addView(featureRow("heart", "解析收藏夹", "收藏常用作品，下次一键再解析", v -> renderFavorites()));
