@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -466,6 +467,26 @@ public final class StorePanel {
         }
     }
 
+    /** 优先系统浏览器（用户自己点页面上的下载按钮）；没有浏览器才退回内置网页 */
+    static void openExternalPage(Activity act, String url, String appName) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(i);
+            Toast.makeText(act, "已用浏览器打开下载页，请点页面里的下载按钮", Toast.LENGTH_LONG).show();
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent i = new Intent(act, WebViewActivity.class);
+            i.putExtra(WebViewActivity.EXTRA_URL, url);
+            i.putExtra(WebViewActivity.EXTRA_TITLE, appName == null ? "" : appName);
+            act.startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(act, "没有可用的浏览器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private static void startDirectDownload(Activity act, String url, String fileName, String mime) {
         String fn = fileName == null || fileName.isEmpty() ? nameOf(url) : fileName;
         Toast.makeText(act, "开始下载：" + fn, Toast.LENGTH_SHORT).show();
@@ -557,14 +578,8 @@ public final class StorePanel {
                 if (okFile) {
                     startDirectDownload(act, fu, fn, mimeOfName(fn, fct));
                 } else {
-                    try {
-                        Intent i = new Intent(act, WebViewActivity.class);
-                        i.putExtra(WebViewActivity.EXTRA_URL, url);
-                        i.putExtra(WebViewActivity.EXTRA_TITLE, appName == null ? "" : appName);
-                        act.startActivity(i);
-                    } catch (Exception e) {
-                        Toast.makeText(act, "打不开这条下载线路", Toast.LENGTH_SHORT).show();
-                    }
+                    // 不是直链、也不是能原生解析的蓝奏云线路：把网页交给系统浏览器打开，用户点页面上的下载
+                    openExternalPage(act, url, appName);
                 }
             });
         }).start();

@@ -4,6 +4,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.AttributeSet;
@@ -206,11 +207,17 @@ public class CloudView extends FrameLayout {
                 loading = false;
                 if (sh == null) {
                     if (data.isEmpty()) {
-                        tip.setText("这个分享页打不开：" + (err == null ? "所有线路都没响应" : err));
+                        tip.setText("这个分享页打不开：" + (err == null ? "所有线路都没响应" : err)
+                                + "\n点这里用浏览器打开分享页");
+                        tip.setOnClickListener(v -> {
+                            String page = (lines == null || lines.isEmpty()) ? url : lines.get(0);
+                            openDownloadPage(page, title);
+                        });
                         tip.setVisibility(VISIBLE);
                     }
                     return;
                 }
+                tip.setOnClickListener(null);
                 share = sh;
                 url = used;
                 if (sh.single) {
@@ -373,9 +380,38 @@ public class CloudView extends FrameLayout {
 
             @Override
             public void fail(String msg) {
-                toast("取不到下载地址：" + msg);
+                String page = (share == null ? Lanzou.hostOf(url) : share.host) + "/" + it.id;
+                try {
+                    ClipboardManager cm = (ClipboardManager) getContext()
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("下载链接", page));
+                    toast("该链接需要网页验证，已复制页面链接，用浏览器打开下载");
+                } catch (Exception e) {
+                    toast("取不到下载地址：" + msg);
+                }
             }
         });
+    }
+
+    /** 系统浏览器打开下载网页；没有浏览器时才退回内置 WebView */
+    private void openDownloadPage(String pageUrl, String name) {
+        toast("该线路需要网页验证，已用浏览器打开下载页");
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent w = new Intent(getContext(), WebViewActivity.class);
+            w.putExtra(WebViewActivity.EXTRA_URL, pageUrl);
+            w.putExtra(WebViewActivity.EXTRA_TITLE, name == null ? title : name);
+            w.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(w);
+        } catch (Exception e) {
+            toast("没有可用的浏览器");
+        }
     }
 
     private void download(final Lanzou.Item it, final TextView btn) {
@@ -404,23 +440,12 @@ public class CloudView extends FrameLayout {
 
             @Override
             public void fail(String msg) {
-                btn.setText("下载");
-                if (share != null && share.single) {
-                    // 单文件直链偶尔会碰到蓝奏的人机验证（SignError），
-                    // 直链取不到时自动改走网页下载（WebView 带真实 cookie/JS，DownloadListener 会接手）
-                    toast("直链没取到，改走网页下载…");
-                    try {
-                        Intent i = new Intent(getContext(), WebViewActivity.class);
-                        i.putExtra(WebViewActivity.EXTRA_URL, url);
-                        i.putExtra(WebViewActivity.EXTRA_TITLE, title);
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        getContext().startActivity(i);
-                    } catch (Exception e) {
-                        toast("取不到下载地址：" + msg);
-                    }
-                } else {
-                    toast("取不到下载地址：" + msg);
-                }
+                if (btn != null) btn.setText("下载");
+                // 蓝奏新版/特殊分享页直链常带人机验证（SignError/没拿到文件签名），
+                // 不再死磕签名：把这个文件的下载网页交给系统浏览器，让用户在页面里点下载。
+                // 普通蓝奏云链接 getLink 成功时仍走 App 内原生下载，不受影响。
+                String page = host + "/" + it.id;
+                openDownloadPage(page, it.name);
             }
         });
     }

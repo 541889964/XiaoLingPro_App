@@ -5,15 +5,20 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.TimeUnit;
 
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -32,7 +37,17 @@ public class DownloadUtil {
     }
 
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36";
-    private static final OkHttpClient CLIENT = new OkHttpClient();
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build();
+
+    /** 停止某个下载任务：取消网络请求，后台线程会清理半成品并标记已停止 */
+    public static void cancel(DownloadCenter.Task task) {
+        DownloadCenter.cancel(task);
+    }
 
     /** 后台线程下载到「下载/XiaoLingPro」目录，回调已切回主线程 */
     public static void download(final Context ctx, final String url, final String fileName,
@@ -43,18 +58,45 @@ public class DownloadUtil {
     /** 带 Referer 的重载：蓝奏这类防盗链的站要带上它 */
     public static void download(final Context ctx, final String url, final String fileName,
                                 final String mime, final String referer, final Callback cb) {
-        final DownloadCenter.Task task = DownloadCenter.begin(ctx, fileName);
+        final Context app = ctx.getApplicationContext();
+        final DownloadCenter.Task task = DownloadCenter.begin(app, fileName);
         new Thread(() -> {
+            boolean success = false;
+            String savedPath = null;
+            String msg = null;
             try {
-                String savedPath = doDownload(ctx, url, fileName, mime, task, referer);
-                DownloadCenter.finish(task, savedPath);
-                if (cb != null) cb.onDone(savedPath);
+                savedPath = doDownload(app, url, fileName, mime, task, referer);
+                success = true;
             } catch (Exception e) {
-                String msg = e.getMessage() == null ? "下载失败" : e.getMessage();
-                DownloadCenter.fail(task, msg);
-                if (cb != null) cb.onError(msg);
+                if (task.isCancelled() || task.state == DownloadCenter.CANCELLED) {
+                    msg = "已停止";
+                } else {
+                    msg = e.getMessage() == null || e.getMessage().isEmpty() ? "下载失败" : e.getMessage();
+                }
             }
-        }).start();
+            if (success && !task.isCancelled()) {
+                task.uri = task.uri == null ? "" : task.uri;
+                DownloadCenter.finish(task, savedPath);
+            } else if (task.isCancelled() || task.state == DownloadCenter.CANCELLED) {
+                DownloadCenter.deletePartial(app, task);
+                if (msg == null) msg = "已停止";
+                DownloadCenter.cancel(app, task);
+            } else {
+                DownloadCenter.deletePartial(app, task);
+                DownloadCenter.fail(task, msg);
+            }
+            final boolean ok = success && !task.isCancelled();
+            final String path = savedPath;
+            final String err = msg;
+            UI.post(() -> {
+                if (cb == null) return;
+                try {
+                    if (ok) cb.onDone(path);
+                    else cb.onError(err == null ? "下载失败" : err);
+                } catch (Exception ignored) {
+                }
+            });
+        }, "xlp-download").start();
     }
 
     /** 把一段文本（歌词 .lrc / 歌单 .m3u8）写进「下载/XiaoLingPro」，不联网 */
@@ -191,74 +233,70 @@ public class DownloadUtil {
         return bos.toByteArray();
     }
 
-    private static String doDownload(Context ctx, String url, String fileName, String mime) throws Exception {
-        return doDownload(ctx, url, fileName, mime, (DownloadCenter.Task) null, null);
-    }
-
-    private static String doDownload(Context ctx, String url, String fileName, String mime,
-                                     DownloadCenter.Task task) throws Exception {
-        return doDownload(ctx, url, fileName, mime, task, null);
-    }
-
     private static String doDownload(Context ctx, String url, String fileName, String mime,
                                      DownloadCenter.Task task, String referer) throws Exception {
+        if (task != null && task.isCancelled()) throw new IOException("已停止");
         Request req = new Request.Builder()
                 .url(url)
                 .header("User-Agent", referer == null ? UA : Src.UA)
                 .header("Referer", referer == null ? "https://www.douyin.com/" : referer)
                 .build();
 
-        Response resp = CLIENT.newCall(req).execute();
-        if (!resp.isSuccessful()) {
-            resp.close();
-            throw new Exception("服务器返回 " + resp.code());
-        }
-        ResponseBody body = resp.body();
-        if (body == null) {
-            resp.close();
-            throw new Exception("响应为空");
-        }
-
-        OutputStream os;
-        String displayPath;
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
-                    Environment.DIRECTORY_DOWNLOADS + "/XiaoLingPro");
-            Uri target = ctx.getContentResolver()
-                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (target == null) throw new Exception("创建文件失败");
-            os = ctx.getContentResolver().openOutputStream(target);
-            displayPath = "下载/XiaoLingPro/" + fileName;
-            if (task != null) {
-                task.uri = target.toString();
-                task.mime = mime;
-            }
-        } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
-            if (!dir.exists() && !dir.mkdirs()) throw new Exception("创建目录失败");
-            File out = new File(dir, fileName);
-            os = new FileOutputStream(out);
-            displayPath = out.getAbsolutePath();
-            if (task != null) {
-                task.uri = Uri.fromFile(out).toString();
-                task.mime = mime;
-            }
-        }
-
-        InputStream is = body.byteStream();
-        byte[] buffer = new byte[256 * 1024];
-        int len;
-        long total = 0;
-        // 服务端偶尔不给 Content-Length，这时显示不确定进度
-        long expect = body.contentLength();
-        long lastPost = 0;
+        Call call = CLIENT.newCall(req);
+        DownloadCenter.attachCall(task, call);
+        Response resp = null;
+        OutputStream os = null;
+        InputStream is = null;
+        Uri targetUri = null;
+        File targetFile = null;
         try {
+            resp = call.execute();
+            if (task != null && task.isCancelled()) throw new IOException("已停止");
+            if (!resp.isSuccessful()) {
+                throw new Exception("服务器返回 " + resp.code());
+            }
+            ResponseBody body = resp.body();
+            if (body == null) throw new Exception("响应为空");
+
+            String displayPath;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/XiaoLingPro");
+                targetUri = ctx.getContentResolver()
+                        .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (targetUri == null) throw new Exception("创建文件失败");
+                if (task != null) {
+                    task.uri = targetUri.toString();
+                    task.mime = mime;
+                }
+                os = ctx.getContentResolver().openOutputStream(targetUri);
+                if (os == null) throw new Exception("无法写入文件");
+                displayPath = "下载/XiaoLingPro/" + fileName;
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS), "XiaoLingPro");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("创建目录失败");
+                targetFile = new File(dir, fileName);
+                os = new FileOutputStream(targetFile);
+                displayPath = targetFile.getAbsolutePath();
+                if (task != null) {
+                    task.uri = Uri.fromFile(targetFile).toString();
+                    task.mime = mime;
+                }
+            }
+
+            is = body.byteStream();
+            byte[] buffer = new byte[128 * 1024];
+            int len;
+            long total = 0;
+            // 服务端偶尔不给 Content-Length，这时显示不确定进度
+            long expect = body.contentLength();
+            long lastPost = 0;
             while ((len = is.read(buffer)) != -1) {
+                if (task != null && task.isCancelled()) throw new IOException("已停止");
                 os.write(buffer, 0, len);
                 total += len;
                 long now = System.currentTimeMillis();
@@ -268,16 +306,35 @@ public class DownloadUtil {
                 }
             }
             os.flush();
-        } finally {
-            try {
-                os.close();
-            } catch (Exception ignored) {
+            if (task != null && task.isCancelled()) throw new IOException("已停止");
+            if (total <= 0) throw new Exception("下载内容为空，链接可能已过期");
+            if (task != null) {
+                task.done = total;
+                task.total = expect > 0 ? Math.max(expect, total) : total;
+                task.path = displayPath;
+                task.mime = mime;
             }
-            is.close();
-            resp.close();
+            return displayPath;
+        } catch (Exception e) {
+            // 失败/停止：立刻删掉刚建出来的半成品，下载列表里不留垃圾文件
+            if (targetUri != null) {
+                try { ctx.getContentResolver().delete(targetUri, null, null); } catch (Exception ignored) {}
+                targetUri = null;
+            }
+            if (targetFile != null) {
+                try { if (targetFile.exists()) targetFile.delete(); } catch (Exception ignored) {}
+            }
+            throw e;
+        } finally {
+            if (os != null) {
+                try { os.close(); } catch (Exception ignored) {}
+            }
+            if (is != null) {
+                try { is.close(); } catch (Exception ignored) {}
+            }
+            if (resp != null) {
+                try { resp.close(); } catch (Exception ignored) {}
+            }
         }
-
-        if (total <= 0) throw new Exception("下载内容为空，链接可能已过期");
-        return displayPath;
     }
 }

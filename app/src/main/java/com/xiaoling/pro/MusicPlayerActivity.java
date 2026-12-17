@@ -367,11 +367,13 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private void setPillIcon(TextView t, String name, int color) {
         if (t == null) return;
         com.xiaoling.pro.IconDrawable d = new com.xiaoling.pro.IconDrawable(name, color)
-                .stroke(1.6f);
-        int s = Icons.dp(this, 13);
+                .stroke(1.7f);
+        // 之前 13dp 配 11sp 字，在 1080p 屏上缩成一撮，用户截图反馈图标太小；
+        // 放大到 18dp 并加粗一点线条，四颗胶囊整体 46dp 高、圆角 23dp，文字 13sp。
+        int s = Icons.dp(this, 18);
         d.setBounds(0, 0, s, s);
         t.setCompoundDrawables(d, null, null, null);
-        t.setCompoundDrawablePadding(Icons.dp(this, 6));
+        t.setCompoundDrawablePadding(Icons.dp(this, 5));
     }
 
     private ImageView iconButton(String name, int color) {
@@ -992,10 +994,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         ensureDisc();
         Glass.apply(findViewById(R.id.btnBack), 20);
         Glass.apply(findViewById(R.id.btnFav), 20);
-        Glass.apply(findViewById(R.id.btnLoop), 18);
-        Glass.apply(findViewById(R.id.btnSpeed), 18);
-        Glass.apply(findViewById(R.id.btnSleep), 18);
-        Glass.apply(findViewById(R.id.btnShare), 18);
+        Glass.apply(findViewById(R.id.btnLoop), 23);
+        Glass.apply(findViewById(R.id.btnSpeed), 23);
+        Glass.apply(findViewById(R.id.btnSleep), 23);
+        Glass.apply(findViewById(R.id.btnShare), 23);
         Glass.apply(findViewById(R.id.btnPrev), 28);
         Glass.apply(findViewById(R.id.btnNext), 28);
 

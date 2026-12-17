@@ -1,6 +1,7 @@
 package com.xiaoling.pro;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -49,6 +50,7 @@ public class DownloadsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        DownloadCenter.init(this);
         Adaptive.edgeToEdge(this);
         getWindow().setStatusBarColor(0xFF12100E);
 
@@ -85,7 +87,7 @@ public class DownloadsActivity extends Activity {
         tlp.leftMargin = Icons.dp(this, 8);
         head.addView(titles, tlp);
 
-        TextView clear = Icons.label(this, "清空已完成", 12f, 0xFF9BD3A8);
+        TextView clear = Icons.label(this, "清空记录", 12f, 0xFF9BD3A8);
         clear.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable cbg =
                 new android.graphics.drawable.GradientDrawable();
@@ -94,12 +96,14 @@ public class DownloadsActivity extends Activity {
         clear.setBackground(cbg);
         Icons.press(clear);
         clear.setOnClickListener(v -> {
-            DownloadCenter.clearFinished(this);
+            int n = DownloadCenter.clearFinished(this);
             lastSample.clear();
             speed.clear();
             render();
+            Toast.makeText(this, n > 0 ? "已清空 " + n + " 条记录，已下载文件仍保留在手机里" : "没有可清空的记录",
+                    Toast.LENGTH_SHORT).show();
         });
-        head.addView(clear, new LinearLayout.LayoutParams(Icons.dp(this, 84), Icons.dp(this, 30)));
+        head.addView(clear, new LinearLayout.LayoutParams(Icons.dp(this, 78), Icons.dp(this, 30)));
         root.addView(head);
 
         ScrollView sc = new ScrollView(this);
@@ -211,7 +215,72 @@ public class DownloadsActivity extends Activity {
             Icons.press(card);
             card.setOnClickListener(v -> openFile(t));
         }
+
+        // 操作按钮：运行中可停止；已完成可打开/删除文件；失败/已停止可删记录
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = Icons.dp(this, 11);
+        if (t.state == DownloadCenter.RUNNING) {
+            actions.addView(actionBtn("停止下载", 0xFFFFB387, 0x26FFB387, v -> {
+                DownloadUtil.cancel(t);
+                lastSample.remove(key);
+                speed.remove(key);
+                Toast.makeText(this, "已停止：" + t.name, Toast.LENGTH_SHORT).show();
+                render();
+            }));
+        } else if (t.state == DownloadCenter.DONE) {
+            actions.addView(actionBtn("打开文件", 0xFFEDF2F7, 0x1FFFFFFF, v -> openFile(t)));
+            actions.addView(actionBtn("删除文件", 0xFFFF8FA8, 0x26FF8FA8, v -> confirmDelete(t)));
+        } else {
+            actions.addView(actionBtn("删除记录", 0xFFFFB387, 0x1FFFFFFF, v -> {
+                DownloadCenter.remove(this, t, true);
+                lastSample.remove(key);
+                speed.remove(key);
+                render();
+                Toast.makeText(this, "已删除记录", Toast.LENGTH_SHORT).show();
+            }));
+        }
+        card.addView(actions, alp);
         return card;
+    }
+
+    private TextView actionBtn(String text, int color, int bgColor, View.OnClickListener click) {
+        TextView tv = Icons.label(this, text, 12f, color);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setPadding(Icons.dp(this, 14), 0, Icons.dp(this, 14), 0);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(Icons.dp(this, 16));
+        bg.setStroke(Math.max(1, Icons.dp(this, 0.7f)), 0x26FFFFFF);
+        tv.setBackground(bg);
+        Icons.press(tv);
+        tv.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Icons.dp(this, 32));
+        lp.rightMargin = Icons.dp(this, 8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void confirmDelete(final DownloadCenter.Task t) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除已下载文件？")
+                .setMessage((t.name == null ? "文件" : t.name) + "\n会从手机里删掉这个文件，同时移除这条记录。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = DownloadCenter.remove(this, t, true);
+                    lastSample.clear();
+                    speed.clear();
+                    render();
+                    Toast.makeText(this, ok ? "已删除：" + t.name : "记录已移除，但文件删除失败（可能没有存储权限）",
+                            Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 
     private String metaText(DownloadCenter.Task t, float sp) {
@@ -222,6 +291,9 @@ public class DownloadsActivity extends Activity {
         }
         if (t.state == DownloadCenter.ERROR) {
             return "失败：" + (t.error == null ? "未知原因" : t.error);
+        }
+        if (t.state == DownloadCenter.CANCELLED) {
+            return "已停止 · " + done + " / " + total;
         }
         StringBuilder sb = new StringBuilder();
         sb.append(done).append(" / ").append(total);
@@ -265,8 +337,12 @@ public class DownloadsActivity extends Activity {
         try {
             String mime = t.mime == null || t.mime.isEmpty() ? "*/*" : t.mime;
             Intent i = new Intent(Intent.ACTION_VIEW);
-            Uri u = t.uri == null || t.uri.isEmpty()
-                    ? Uri.parse("content://media/external/file") : Uri.parse(t.uri);
+            if (t.uri == null || t.uri.isEmpty()) {
+                Toast.makeText(this, "文件路径：" + (t.path == null || t.path.isEmpty() ? "未知" : t.path),
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Uri u = Uri.parse(t.uri);
             i.setDataAndType(u, mime);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(i);
