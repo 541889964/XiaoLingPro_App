@@ -234,9 +234,9 @@ public class WebViewActivity extends Activity {
         String js = "(function(){try{fetch(" + JSONObject.quote(blobUrl)
                 + ").then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.blob();})"
                 + ".then(function(b){if(b.size>32*1024*1024){XLDownload.onBlobError('文件太大（超过 32MB），网页内生成的文件暂不支持中转保存');return;}"
-                + "var fr=new FileReader();"
+                + "var bt=b.type||'';var fr=new FileReader();"
                 + "fr.onload=function(){XLDownload.onBlob(fr.result," + JSONObject.quote(name)
-                + "," + JSONObject.quote(mime == null ? "" : mime) + ");};"
+                + ",bt||" + JSONObject.quote(mime == null ? "" : mime) + ");};"
                 + "fr.onerror=function(){XLDownload.onBlobError('读取失败');};"
                 + "fr.readAsDataURL(b);})"
                 + ".catch(function(e){XLDownload.onBlobError(String(e&&e.message?e.message:e));});}"

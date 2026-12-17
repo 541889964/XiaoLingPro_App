@@ -152,15 +152,23 @@ public class DownloadUtil {
             String err = lastErr == null || lastErr.getMessage() == null
                     ? "" : lastErr.getMessage();
             if (err.isEmpty()) err = cancelled ? "已停止" : "下载失败";
+            boolean finished = false;
             if (ok && !cancelled) {
-                DownloadCenter.finish(task, savedPath);
-            } else if (cancelled) {
+                finished = DownloadCenter.finish(task, savedPath);
+                if (!finished) {
+                    // 完成瞬间刚好被取消/移除：finish 没落成 DONE，清掉刚下好的文件
+                    cancelled = task.isCancelled() || task.isRemoved();
+                    ok = false;
+                }
+            }
+            if (!finished && task.isCancelled()) {
                 DownloadCenter.deletePartial(app, task);
                 if (!task.isRemoved()) DownloadCenter.cancel(app, task);
                 ok = false;
-            } else {
+            } else if (!finished) {
                 DownloadCenter.deletePartial(app, task);
                 DownloadCenter.fail(task, err);
+                ok = false;
             }
             final boolean okFinal = ok && !task.isCancelled() && !task.isRemoved();
             final String pathFinal = savedPath;
@@ -555,6 +563,8 @@ public class DownloadUtil {
         if (!m.isEmpty()) return m;
         if (fallback != null) {
             String f = fallback.trim().toLowerCase(Locale.ROOT);
+            int semi = f.indexOf(';');
+            if (semi >= 0) f = f.substring(0, semi).trim();
             if (!f.isEmpty() && !f.equals("*/*") && f.contains("/")) return f;
         }
         return "application/octet-stream";

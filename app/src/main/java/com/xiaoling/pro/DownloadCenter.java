@@ -220,10 +220,10 @@ public class DownloadCenter {
         });
     }
 
-    static void finish(Task t, String path) {
-        if (t == null) return;
+    static boolean finish(Task t, String path) {
+        if (t == null) return false;
         synchronized (LOCK) {
-            if (t.removed || t.state != RUNNING) return;
+            if (t.removed || t.state != RUNNING) return false;
             t.state = DONE;
             t.error = "";
             t.path = path == null ? "" : path;
@@ -236,6 +236,7 @@ public class DownloadCenter {
             fire();
             notifyBar(t);
         });
+        return true;
     }
 
     static void fail(Task t, String msg) {
