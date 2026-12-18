@@ -9,6 +9,8 @@ import android.widget.FrameLayout;
 public class AiFloatRootView extends FrameLayout {
 
     public Runnable onBack;
+    /** 悬浮窗拿到输入焦点时回调：Android 10+ 只有拿到焦点才能读取剪贴板。 */
+    public Runnable onWindowFocus;
 
     public AiFloatRootView(Context c) {
         super(c);
@@ -16,6 +18,12 @@ public class AiFloatRootView extends FrameLayout {
 
     public AiFloatRootView(Context c, AttributeSet attrs) {
         super(c, attrs);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus && onWindowFocus != null) onWindowFocus.run();
     }
 
     @Override

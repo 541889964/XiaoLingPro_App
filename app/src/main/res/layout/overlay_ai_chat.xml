@@ -119,17 +119,21 @@
 
         <TextView
             android:id="@+id/tvFloatVoice"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
+            android:layout_marginStart="18dp"
+            android:layout_marginEnd="18dp"
             android:layout_marginBottom="2dp"
+            android:gravity="center_horizontal"
             android:includeFontPadding="false"
+            android:maxLines="2"
+            android:ellipsize="end"
             android:text="正在听你说…"
             android:textColor="#FFD0B6"
-            android:textSize="11sp"
+            android:textSize="12sp"
             android:visibility="gone" />
 
-        <!-- 输入区：麦克风 + 输入框 + 发送 / 停止 -->
+        <!-- 语音区：点桌宠即自动开口说话，不出现输入框、不弹输入法 -->
         <LinearLayout
             android:id="@+id/floatComposer"
             android:layout_width="match_parent"
@@ -137,59 +141,56 @@
             android:layout_marginStart="9dp"
             android:layout_marginTop="4dp"
             android:layout_marginEnd="9dp"
-            android:layout_marginBottom="9dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="5dp"
-            android:paddingTop="5dp"
-            android:paddingEnd="5dp"
-            android:paddingBottom="5dp">
+            android:layout_marginBottom="10dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
-            <ImageView
-                android:id="@+id/floatMic"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:contentDescription="语音输入"
-                android:padding="9dp"
-                android:scaleType="fitCenter" />
-
-            <EditText
-                android:id="@+id/floatInput"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:background="@android:color/transparent"
-                android:hint="和小灵说点什么…"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/floatMic"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:contentDescription="点击直接说话"
+                    android:padding="17dp"
+                    android:scaleType="fitCenter" />
+
+                <FrameLayout
+                    android:id="@+id/floatSend"
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="10dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/floatSendIcon"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:text="■"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvFloatMicHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
                 android:includeFontPadding="false"
-                android:inputType="textMultiLine|textCapSentences"
-                android:maxLines="4"
-                android:minHeight="40dp"
-                android:paddingStart="7dp"
-                android:paddingTop="9dp"
-                android:paddingEnd="7dp"
-                android:paddingBottom="9dp"
-                android:textColor="#FFF7F3FF"
-                android:textColorHint="#7AFFFFFF"
-                android:textSize="14sp" />
-
-            <FrameLayout
-                android:id="@+id/floatSend"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:clickable="true"
-                android:focusable="true">
-
-                <TextView
-                    android:id="@+id/floatSendIcon"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:includeFontPadding="false"
-                    android:text="↑"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
-            </FrameLayout>
+                android:text="点一下直接说话 · 不弹键盘"
+                android:textColor="#A8BBDD"
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 </com.xiaoling.pro.AiFloatRootView>

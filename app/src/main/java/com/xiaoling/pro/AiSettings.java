@@ -24,6 +24,7 @@ public final class AiSettings {
         switch (key) {
             case WEB:
             case CONTEXT:
+            case SPEAK:
                 def = true;
                 break;
             default:
