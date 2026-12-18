@@ -1,600 +1,811 @@
 package com.xiaoling.pro;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.TextUtils;
-import android.text.style.ForegroundColorSpan;
-import android.util.TypedValue;
-import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 /**
- * 灵动岛（第三次重做）。
- *
- * 上一版只是个「黑色药丸 + 一行字」，在平板上小得像块补丁。
- * 这一版把它当成一个真正的小播放器来做：
- *
- * 收起：唱片环 + 歌名/歌手（或逐字歌词）+ 跳动波形 + 播放键 + 底部细进度
- * 展开：唱片 + 歌名 + 歌手 + 上一首/播放/下一首 + 锁定/收起
- * 调音量：临时整条换成「音量 70%」，带一圈进度
- *
- * 宽度跟着内容长，但封顶（手机 320dp / 平板 380dp），不会横穿整个屏幕。
+ * 灵动岛（12.26.19 全新重做，Canvas 单 View 绘制）。
+ * 收起：黑胶胶囊 + 专辑封面 + 歌名/逐字歌词 + 跳动声波 + 播放键 + 进度。
+ * 展开：液态玻璃卡片，控制键、逐字歌词、软件内音量滑块（只调播放器，不碰系统音量）。
+ * 所有点击区域由 onTouchEvent 精确命中，不再依赖嵌套 TextView marquee。
  */
-public class IslandBar extends LinearLayout {
+public class IslandBar extends View {
 
     public interface Listener {
         void onPrev();
-
         void onToggle();
-
         void onNext();
-
         void onLock();
-
         void onHide();
-
         void onOpen();
+        void onVolume(int percent);
     }
 
-    private final TextView tvMain;
-    private final TextView tvSub;
-    private final TextView tvState;
-    private final ImageView ivPlay;
-    private final LinearLayout rowCtrl;
-    private final Disc disc;
-    private final Wave wave;
-    private final Line line;
-
-    /** 平板/低密度屏上 12.5sp 真的只有指甲盖那么大，这里整体放大 */
     private final float sc;
-
     private Listener listener;
     private String songName = "";
     private String singer = "";
     private boolean playing = false;
     private boolean lyricMode = false;
     private boolean expanded = false;
+    private float morph = 0f;
+    private long expandAt = 0;
 
     private String lyric = "";
     private long lyricBase = Long.MIN_VALUE;
     private long[] lyricSt = null;
     private long[] lyricEn = null;
-    private long lineStart, lineEnd, posAt, setAt;
+    private long lineStart = 0, lineEnd = 1, posAt = 0, setAt = 0;
     private boolean timing = false;
-    private long totalDur = 0;
-    private long totalPos = 0;
+    private long totalDur = 0, totalPos = 0;
 
     private int accent = 0xFFFFC49B;
     private String volumeTip = "";
-    private boolean ticking = false;
     private long volumeAt = 0;
+    private int appVolPct = 100;
+    private Bitmap cover;
+    private final Matrix coverMat = new Matrix();
+    private BitmapShader coverShader;
 
-    private final Runnable beat = new Runnable() {
-        @Override
-        public void run() {
-            if (!playing) {
-                ticking = false;
-                wave.setActive(false);
-                return;
-            }
-            wave.setActive(true);
-            refresh();
-            postDelayed(this, 120);
-        }
-    };
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF card = new RectF();
+    private final RectF tmp = new RectF();
+    private final RectF playRect = new RectF();
+    private final RectF sliderRect = new RectF();
+    private final RectF rPrev = new RectF(), rPlay = new RectF(), rNext = new RectF();
+    private final RectF rLock = new RectF(), rHide = new RectF();
+    private final Path path = new Path();
 
-    private int d(float v) {
-        return Math.round(Icons.dp(getContext(), v) * sc);
-    }
+    private long animStart = 0;
+    private float touchX, touchY;
+    private boolean draggingSlider = false;
+    private boolean moved = false;
+    private int activeBtn = -1;
 
     public IslandBar(Context c) {
         super(c);
         float swDp = getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density;
         sc = Math.max(1f, Math.min(1.45f, swDp / 380f));
-        setOrientation(VERTICAL);
-        int padH = d(13);
-        int padV = d(7);
-        setPadding(padH, padV, padH, padV);
-        setBackground(pill());
-        setClipToOutline(false);
-
-        // ---- 收起态一行 ----
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        disc = new Disc(c);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                d(22), d(22));
-        row.addView(disc, dlp);
-
-        LinearLayout texts = new LinearLayout(c);
-        texts.setOrientation(VERTICAL);
-        texts.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = d(9);
-        row.addView(texts, tlp);
-
-        tvMain = new TextView(c);
-        tvMain.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * sc);
-        tvMain.setTextColor(0xF2FFFFFF);
-        tvMain.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tvMain.setSingleLine(true);
-        tvMain.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-        tvMain.setMarqueeRepeatLimit(-1);
-        tvMain.setSelected(true);
-        tvMain.setIncludeFontPadding(false);
-        texts.addView(tvMain);
-
-        tvSub = new TextView(c);
-        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f * sc);
-        tvSub.setTextColor(0x8CFFFFFF);
-        tvSub.setSingleLine(true);
-        tvSub.setIncludeFontPadding(false);
-        tvSub.setVisibility(GONE);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = d(1);
-        texts.addView(tvSub, slp);
-
-        wave = new Wave(c);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                d(15), d(15));
-        wlp.leftMargin = d(6);
-        row.addView(wave, wlp);
-
-        ivPlay = new ImageView(c);
-        Icons.set(ivPlay, "pause", 0xF2FFFFFF);
-        ivPlay.setPadding(d(4), d(4), d(4), d(4));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(d(24), d(24));
-        plp.leftMargin = d(4);
-        row.addView(ivPlay, plp);
-
-        addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // ---- 底部细进度 ----
-        line = new Line(c);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, d(1.6f));
-        llp.topMargin = d(6);
-        addView(line, llp);
-
-        // ---- 展开态控制 ----
-        rowCtrl = new LinearLayout(c);
-        rowCtrl.setOrientation(HORIZONTAL);
-        rowCtrl.setGravity(Gravity.CENTER);
-        rowCtrl.setVisibility(GONE);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = d(8);
-        clp.gravity = Gravity.CENTER_HORIZONTAL;
-        addView(rowCtrl, clp);
-
-        rowCtrl.addView(btn(c, "prev"));
-        rowCtrl.addView(btn(c, "play"));
-        rowCtrl.addView(btn(c, "next"));
-        rowCtrl.addView(btn(c, "lock"));
-        rowCtrl.addView(btn(c, "close"));
-
-        tvState = new TextView(c);
-        tvState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f * sc);
-        tvState.setTextColor(0x99FFFFFF);
-        tvState.setSingleLine(true);
-        tvState.setVisibility(GONE);
-        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        stlp.gravity = Gravity.CENTER_HORIZONTAL;
-        stlp.topMargin = d(4);
-        addView(tvState, stlp);
-
-        row.setOnClickListener(v -> {
-            if (expanded) {
-                setExpanded(false);
-            } else {
-                setExpanded(true);
-                if (listener != null) listener.onOpen();
-            }
-        });
-        ivPlay.setOnClickListener(v -> {
-            if (listener != null) listener.onToggle();
-        });
-        tvMain.setOnClickListener(v -> row.performClick());
-        tvSub.setOnClickListener(v -> row.performClick());
-
-        fitWidth();
-        refresh();
-        wave.setActive(false);
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        sp.setStrokeCap(Paint.Cap.ROUND);
+        sp.setStrokeJoin(Paint.Join.ROUND);
+        setLayerType(LAYER_TYPE_HARDWARE, null);
+        setClickable(true);
     }
 
-    /** 平板上一屏能放下，岛不该横穿整个桌面 */
-    private void fitWidth() {
-        int sw = getResources().getDisplayMetrics().widthPixels;
-        int capDp = Adaptive.isTablet(getContext()) ? 380 : 320;
-        int cap = Math.min(Icons.dp(getContext(), capDp), (int) (sw * 0.72f));
-        tvMain.setMaxWidth((int) (cap * 0.62f));
-        setMinimumWidth(Icons.dp(getContext(), 168));
+    private float d(float v) {
+        return v * sc * getResources().getDisplayMetrics().density;
     }
 
-    private GradientDrawable pill() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF50C0C0E, 0xF2070708});
-        g.setCornerRadius(Icons.dp(getContext(), 24));
-        g.setStroke(Icons.dp(getContext(), 0.8f), 0x26FFFFFF);
-        return g;
-    }
-
-    private LinearLayout.LayoutParams lp(Context c) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Icons.dp(c, 34), Icons.dp(c, 34));
-        lp.leftMargin = Icons.dp(c, 3);
-        lp.rightMargin = Icons.dp(c, 3);
-        return lp;
-    }
-
-    private ImageView btn(Context c, String icon) {
-        ImageView iv = new ImageView(c);
-        Icons.set(iv, icon, 0xE6FFFFFF);
-        iv.setPadding(Icons.dp(c, 8), Icons.dp(c, 8), Icons.dp(c, 8), Icons.dp(c, 8));
-        iv.setOnClickListener(v -> {
-            if (listener == null) return;
-            switch (icon) {
-                case "prev":
-                    listener.onPrev();
-                    break;
-                case "play":
-                    listener.onToggle();
-                    break;
-                case "next":
-                    listener.onNext();
-                    break;
-                case "lock":
-                    listener.onLock();
-                    break;
-                default:
-                    listener.onHide();
-                    break;
-            }
-        });
-        Icons.press(iv);
-        return iv;
-    }
-
-    public void setListener(Listener l) {
-        listener = l;
-    }
+    public void setListener(Listener l) { listener = l; }
 
     public void setAccent(int c) {
-        accent = c;
-        disc.setAccent(c);
-        wave.setAccent(c);
-        line.setAccent(c);
-        refresh();
+        accent = 0xFF000000 | (c & 0x00FFFFFF);
+        invalidate();
+    }
+
+    public void setCover(Bitmap b) {
+        cover = (b != null && !b.isRecycled()) ? b : null;
+        if (cover != null) {
+            coverShader = new BitmapShader(cover, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        } else {
+            coverShader = null;
+        }
+        invalidate();
     }
 
     public void setSong(String name, String singer) {
         this.songName = name == null ? "" : name;
         this.singer = singer == null ? "" : singer;
-        refresh();
+        invalidate();
     }
 
     public void setPlaying(boolean p) {
         playing = p;
-        wave.setActive(p);
-        if (p && !ticking) {
-            ticking = true;
-            postDelayed(beat, 120);
-        }
-        refresh();
+        if (p) startTick();
+        invalidate();
     }
 
     public void setLyricMode(boolean on) {
         lyricMode = on;
-        refresh();
+        requestLayout();
+        invalidate();
     }
 
-    public boolean isLyricMode() {
-        return lyricMode;
-    }
+    public boolean isLyricMode() { return lyricMode; }
 
-    public void setLyric(String line) {
-        setLyric(line, 0, null);
-    }
+    public void setLyric(String line) { setLyric(line, 0, null); }
 
-    /** 与 Folia / 悬浮歌词卡片同源：用真实逐字时间点亮，而不是按整句均分冒估 */
     public void setLyric(String line, long base, String words) {
         String s = line == null ? "" : line;
-        long[] st = null;
-        long[] en = null;
+        long[] st = null, en = null;
         if (words != null && !words.isEmpty() && !s.isEmpty()) {
             long[][] w = LyricTiming.decodeWords(words, s.length());
-            if (w != null) {
-                st = w[0];
-                en = w[1];
-            }
+            if (w != null) { st = w[0]; en = w[1]; }
         }
-        boolean changed = !s.equals(lyric);
         lyric = s;
         lyricBase = st == null ? Long.MIN_VALUE : base;
         lyricSt = st;
         lyricEn = en;
-        refresh();
-        if (changed) {
-            // 换句轻推一下
-            tvMain.setAlpha(0.45f);
-            tvMain.setTranslationY(Icons.dp(getContext(), 3));
-            tvMain.animate().alpha(1f).translationY(0).setDuration(160)
-                    .setInterpolator(new DecelerateInterpolator()).start();
-        }
+        lineStart = base;
+        invalidate();
     }
 
     public void setTiming(long start, long end, long pos, boolean isPlaying) {
         lineStart = start;
-        lineEnd = Math.max(end, start + 800);
+        lineEnd = Math.max(end, start + 600);
         posAt = pos;
         setAt = SystemClock.uptimeMillis();
         playing = isPlaying;
         timing = true;
-        refresh();
-        if (playing && !ticking) {
-            ticking = true;
-            postDelayed(beat, 120);
-        }
+        if (isPlaying) startTick();
+        invalidate();
     }
 
-    /** 整首进度：展开态用来画那条长条 */
     public void setSongProgress(long pos, long dur) {
         totalPos = pos;
         totalDur = dur;
-        line.setSong(pos, dur);
+        invalidate();
+    }
+
+    public void setAppVolume(int percent) {
+        appVolPct = Math.max(0, Math.min(100, percent));
+        invalidate();
     }
 
     public void setExpanded(boolean e) {
         if (expanded == e) return;
         expanded = e;
-        rowCtrl.setVisibility(e ? VISIBLE : GONE);
-        tvSub.setVisibility(e && !singer.isEmpty() ? VISIBLE : GONE);
-        animate().cancel();
-        setPivotY(0f);
-        setScaleX(0.96f);
-        setScaleY(0.96f);
-        animate().scaleX(1f).scaleY(1f).setDuration(180)
-                .setInterpolator(new DecelerateInterpolator()).start();
+        expandAt = SystemClock.uptimeMillis();
+        requestLayout();
+        startTick();
         Haptics.tick(getContext());
     }
 
-    public boolean isExpanded() {
-        return expanded;
-    }
+    public boolean isExpanded() { return expanded; }
 
+    /** 旧接口：兼容外部调用，显示音量提示（现在是软件内音量）。 */
     public void showVolume(int percent) {
-        volumeTip = "音量 " + percent + "%";
+        appVolPct = Math.max(0, Math.min(100, percent));
+        volumeTip = "软件音量 " + appVolPct + "%";
         volumeAt = SystemClock.uptimeMillis();
-        tvState.setVisibility(VISIBLE);
-        tvState.setText(volumeTip);
-        line.setFraction(Math.max(0f, Math.min(1f, percent / 100f)));
-        postDelayed(() -> {
-            if (SystemClock.uptimeMillis() - volumeAt >= 1600) {
-                volumeTip = "";
-                tvState.setVisibility(GONE);
-                refresh();
-            }
-        }, 1700);
+        startTick();
+        invalidate();
     }
 
-    private static int mixAccent(int a, int b, float t) {
-        t = Math.max(0f, Math.min(1f, t));
-        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
-        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
-        return 0xFF000000 | ((int) (ar + (br - ar) * t) << 16)
-                | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
+    private void startTick() {
+        removeCallbacks(tick);
+        postDelayed(tick, 16);
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            boolean should = playing || expanded || SystemClock.uptimeMillis() - expandAt < 360
+                    || !volumeTip.isEmpty();
+            invalidate();
+            if (should) postDelayed(this, 32);
+        }
+    };
+
+    @Override
+    protected void onMeasure(int wSpec, int hSpec) {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        float expW = Math.min(sw - d(20), d(340));
+        float colW = Math.min(sw * 0.80f, d(230));
+        int w = (int) (expanded ? expW : colW);
+        int h = (int) (expanded ? d(190) : d(48));
+        setMeasuredDimension(resolveSize(w, wSpec), resolveSize(h, hSpec));
+    }
+
+    // ==================== 绘制 ====================
+
+    @Override
+    protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        long now = SystemClock.uptimeMillis();
+        if (expandAt > 0) {
+            float k = Math.min(1f, (now - expandAt) / 260f);
+            morph += ((expanded ? 1f : 0f) - morph) * Math.min(1f, 0.22f + k * 0.18f);
+            if (Math.abs(morph - (expanded ? 1f : 0f)) < 0.002f) morph = expanded ? 1f : 0f;
+        } else {
+            morph = expanded ? 1f : 0f;
+        }
+        if (!volumeTip.isEmpty() && now - volumeAt > 1500) volumeTip = "";
+
+        float r = h * 0.5f;
+        card.set(d(2), d(2), w - d(2), h - d(2));
+
+        // 外发光
+        p.setShader(new RadialGradient(w * 0.5f, d(6), w * 0.62f,
+                new int[]{withA(accent, 70), withA(accent, 22), 0x00000000},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        p.setAlpha(255);
+        c.drawRoundRect(card, r, r, p);
+        p.setShader(null);
+
+        // 主体黑玻璃
+        p.setShader(new LinearGradient(0, 0, w, h,
+                new int[]{0xF4141217, 0xF2080709, 0xF60D0A0E},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRoundRect(card, r, r, p);
+        p.setShader(null);
+
+        // 顶部高光 + 主色描边
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, d(0.9f)));
+        p.setShader(new LinearGradient(0, 0, w, h,
+                new int[]{withA(accent, 170), 0x30FFFFFF, withA(accent, 60)},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRoundRect(card, r, r, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+
+        // 内部主色氛围
+        c.save();
+        path.reset();
+        path.addRoundRect(card, r, r, Path.Direction.CW);
+        c.clipPath(path);
+        p.setShader(new RadialGradient(w * 0.16f, d(10), w * 0.7f,
+                new int[]{withA(accent, 42), withA(accent, 10), 0x00000000},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(card, p);
+        p.setShader(null);
+        c.restore();
+
+        if (morph < 0.98f) drawCollapsed(c, w, h, now, 1f - morph);
+        if (morph > 0.02f) drawExpanded(c, w, h, now, morph);
+    }
+
+    private void drawCollapsed(Canvas c, int w, int h, long now, float alpha) {
+        float cy = h * 0.5f;
+        float discR = d(16);
+        float cx = d(16) + discR;
+        drawDisc(c, cx, cy, discR, now, alpha);
+
+        // 声波
+        float waveX = cx + discR + d(12);
+        float waveW = d(15);
+        drawWave(c, waveX, cy, waveD(), waveW, alpha);
+
+        // 播放键（右侧圆形）
+        float pr = d(15);
+        playRect.set(w - d(14) - pr * 2, cy - pr, w - d(14), cy + pr);
+        p.setColor(withA(accent, (int) (44 * alpha)));
+        c.drawCircle(playRect.centerX(), playRect.centerY(), pr, p);
+        drawPlayPause(c, playRect.centerX(), playRect.centerY(), d(6.5f), alpha);
+
+        // 文本区
+        float left = waveX + waveW + d(10);
+        float right = playRect.left - d(8);
+        float avail = Math.max(0, right - left);
+        if (avail <= 4) return;
+        if (volumeTip.isEmpty() && lyricMode && !lyric.isEmpty()) {
+            drawKaraokeLine(c, lyric, left, cy + d(1), avail, d(13.5f), now, alpha, true);
+        } else if (!volumeTip.isEmpty()) {
+            tp.setTextSize(d(13f));
+            tp.setColor(withA(0xFFFFFFFF, (int) (alpha * 240)));
+            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            c.drawText(ellipsize(tp, volumeTip, avail), left, cy + tp.getTextSize() * 0.36f, tp);
+        } else {
+            String title = songName.isEmpty() ? "小灵 Pro" : songName;
+            tp.setTextSize(d(13.2f));
+            tp.setColor(withA(0xFFFFFFFF, (int) (alpha * 245)));
+            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            c.drawText(ellipsize(tp, title, avail), left, cy + d(0.5f), tp);
+            if (!singer.isEmpty()) {
+                tp.setTextSize(d(9.2f));
+                tp.setAlpha((int) (alpha * 150));
+                c.drawText(ellipsize(tp, singer, avail), left, cy + d(13f), tp);
+            }
+        }
+
+        // 底部整首/句进度线
+        float f = timing ? progress() : (totalDur > 0 ? totalPos / (float) totalDur : 0f);
+        f = clamp(f, 0f, 1f);
+        float by = h - d(7f);
+        float bl = cx - discR + d(2);
+        float br = playRect.left - d(10);
+        p.setColor(withA(0xFFFFFF, (int) (26 * alpha)));
+        c.drawRoundRect(new RectF(bl, by, br, by + d(1.3f)), d(1f), d(1f), p);
+        if (f > 0.005f) {
+            p.setShader(new LinearGradient(bl, 0, br, 0,
+                    withA(accent, 170), withA(mix(accent, 0xFFFFFF, 0.45f), 255), Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(bl, by, bl + (br - bl) * f, by + d(1.3f)), d(1f), d(1f), p);
+            p.setShader(null);
+        }
+    }
+
+    private float waveD() { return d(15f); }
+
+    private void drawExpanded(Canvas c, int w, int h, long now, float m) {
+        float a = clamp((m - 0.1f) / 0.8f, 0f, 1f);
+        float pad = d(17);
+
+        // 顶部：大唱片 + 歌名/歌手 + 声波
+        float discR = d(25);
+        float dcx = pad + discR, dcy = pad + discR + d(2);
+        drawDisc(c, dcx, dcy, discR, now, a);
+
+        float tx = dcx + discR + d(13);
+        float right = w - pad - d(18);
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setTextSize(d(15.5f));
+        tp.setColor(withA(0xFFFFFFFF, (int) (245 * a)));
+        c.drawText(ellipsize(tp, songName.isEmpty() ? "小灵 Pro" : songName, right - tx),
+                tx, dcy - d(2), tp);
+        tp.setTextSize(d(10.5f));
+        tp.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        tp.setColor(withA(0xFFFFFFFF, (int) (150 * a)));
+        c.drawText(ellipsize(tp, singer.isEmpty() ? "小灵 Pro · 正在播放" : singer, right - tx),
+                tx, dcy + d(15), tp);
+
+        drawWave(c, right - d(4), dcy, d(16), d(16), a);
+
+        // 歌词/提示行
+        float ly = d(94);
+        if (!volumeTip.isEmpty()) {
+            tp.setTextSize(d(12.5f));
+            tp.setColor(withA(0xFFFFFFFF, (int) (235 * a)));
+            c.drawText(ellipsize(tp, volumeTip, w - pad * 2), pad, ly, tp);
+        } else if (!lyric.isEmpty() && lyricMode) {
+            drawKaraokeLine(c, lyric, pad, ly, w - pad * 2, d(16f), now, a, false);
+        } else {
+            tp.setTextSize(d(12.5f));
+            tp.setColor(withA(0xFFFFFFFF, (int) (110 * a)));
+            c.drawText(ellipsize(tp, "逐字歌词已关闭 · 点悬浮歌词可开启", w - pad * 2),
+                    pad, ly, tp);
+        }
+
+        // 控制键
+        float btnY = d(122);
+        float bw = d(34), gap = (w - pad * 2 - bw * 5) / 4f;
+        rPrev.set(pad, btnY - bw / 2, pad + bw, btnY + bw / 2);
+        rPlay.set(rPrev.right + gap, btnY - bw / 2, rPrev.right + gap + bw, btnY + bw / 2);
+        rNext.set(rPlay.right + gap, btnY - bw / 2, rPlay.right + gap + bw, btnY + bw / 2);
+        rLock.set(rNext.right + gap, btnY - bw / 2, rNext.right + gap + bw, btnY + bw / 2);
+        rHide.set(rLock.right + gap, btnY - bw / 2, rLock.right + gap + bw, btnY + bw / 2);
+
+        drawCtlBg(c, rPrev, a);
+        drawCtlBg(c, rPlay, a);
+        drawCtlBg(c, rNext, a);
+        drawCtlBg(c, rLock, a);
+        drawCtlBg(c, rHide, a);
+
+        drawPrev(c, rPrev.centerX(), rPrev.centerY(), d(6), a);
+        p.setColor(withA(accent, (int) (44 * a)));
+        c.drawCircle(rPlay.centerX(), rPlay.centerY(), d(16), p);
+        drawPlayPause(c, rPlay.centerX(), rPlay.centerY(), d(7), a);
+        drawNext(c, rNext.centerX(), rNext.centerY(), d(6), a);
+        drawLock(c, rLock.centerX(), rLock.centerY(), d(6), a);
+        drawClose(c, rHide.centerX(), rHide.centerY(), d(5.5f), a);
+
+        // 音量滑块（只调软件内歌曲音量）
+        float vy = d(163);
+        float sx = pad + d(18), sr = w - pad - d(38);
+        drawSpeaker(c, pad + d(5), vy, d(6.5f), a);
+        sliderRect.set(sx, vy - d(12), sr, vy + d(12));
+        float f = appVolPct / 100f;
+        p.setColor(withA(0xFFFFFF, (int) (32 * a)));
+        c.drawRoundRect(new RectF(sx, vy - d(1.6f), sr, vy + d(1.6f)), d(2), d(2), p);
+        if (f > 0.01f) {
+            p.setShader(new LinearGradient(sx, 0, sr, 0,
+                    withA(accent, (int) (190 * a)), withA(mix(accent, 0xFFFFFF, 0.45f), (int) (255 * a)),
+                    Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(sx, vy - d(1.6f), sx + (sr - sx) * f, vy + d(1.6f)),
+                    d(2), d(2), p);
+            p.setShader(null);
+        }
+        float kx = sx + (sr - sx) * f;
+        p.setColor(withA(0xFFFFFF, (int) (245 * a)));
+        c.drawCircle(kx, vy, d(5.2f), p);
+        p.setColor(withA(accent, (int) (255 * a)));
+        c.drawCircle(kx, vy, d(2.2f), p);
+        tp.setTextSize(d(10.5f));
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setColor(withA(0xFFFFFFFF, (int) (170 * a)));
+        c.drawText(appVolPct + "%", w - pad - d(30), vy + d(3.8f), tp);
+    }
+
+    private void drawCtlBg(Canvas c, RectF r, float a) {
+        p.setColor(withA(0xFFFFFF, (int) (16 * a)));
+        c.drawRoundRect(r, d(12), d(12), p);
+        p.setColor(withA(0xFFFFFF, (int) (26 * a)));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(d(0.8f));
+        c.drawRoundRect(r, d(12), d(12), p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ==================== 小图标 ====================
+
+    private void drawDisc(Canvas c, float cx, float cy, float r, long now, float a) {
+        int save = c.save();
+        c.clipPath(pathResetting(cx, cy, r));
+        if (coverShader != null && cover != null) {
+            float scale = (r * 2f) / Math.min(cover.getWidth(), cover.getHeight());
+            coverMat.reset();
+            coverMat.setScale(scale, scale);
+            coverMat.postTranslate(cx - cover.getWidth() * scale * 0.5f,
+                    cy - cover.getHeight() * scale * 0.5f);
+            // 播放时缓慢旋转
+            if (playing) {
+                float deg = (now % 16000L) * 360f / 16000f;
+                coverMat.postRotate(deg, cx, cy);
+            }
+            coverShader.setLocalMatrix(coverMat);
+            p.setShader(coverShader);
+            p.setAlpha((int) (255 * a));
+            c.drawCircle(cx, cy, r, p);
+            p.setShader(null);
+            p.setAlpha(255);
+        } else {
+            p.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.35f, r * 1.4f,
+                    new int[]{mix(accent, 0xFFFFFF, 0.35f), accent, mix(accent, 0x000000, 0.55f)},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            p.setAlpha((int) (255 * a));
+            c.drawCircle(cx, cy, r, p);
+            p.setShader(null);
+            p.setAlpha(255);
+            // 小鲸尾/音符感：两段弧
+            sp.setColor(withA(0xFFFFFF, (int) (220 * a)));
+            sp.setStyle(Paint.Style.STROKE);
+            sp.setStrokeWidth(Math.max(d(1.2f), r * 0.12f));
+            c.drawArc(new RectF(cx - r * 0.48f, cy - r * 0.46f, cx + r * 0.24f, cy + r * 0.26f),
+                    200, 150, false, sp);
+            sp.setStyle(Paint.Style.FILL);
+        }
+        c.restoreToCount(save);
+        // 外圈细环 + 高光
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(d(1f), r * 0.09f));
+        p.setColor(withA(0xFFFFFF, (int) (70 * a)));
+        c.drawCircle(cx, cy, r - p.getStrokeWidth() * 0.5f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withA(0xFFFFFF, (int) (115 * a)));
+        c.drawCircle(cx, cy, Math.max(d(1.8f), r * 0.13f), p);
+        p.setColor(withA(0x000000, 0));
+    }
+
+    private Path pathResetting(float cx, float cy, float r) {
+        path.reset();
+        path.addCircle(cx, cy, r, Path.Direction.CW);
+        return path;
+    }
+
+    private void drawWave(Canvas c, float x, float cy, float h, float w, float a) {
+        float barW = w * 0.18f;
+        float gap = (w - barW * 4) / 3f;
+        long t = SystemClock.uptimeMillis();
+        for (int i = 0; i < 4; i++) {
+            float ph = (t % 1200) / 1200f * (float) Math.PI * 2f + i * 1.25f;
+            float amp = playing ? (0.28f + 0.72f * Math.abs((float) Math.sin(ph))) : 0.22f;
+            float bh = h * amp;
+            float lx = x + i * (barW + gap);
+            p.setColor(withA(mix(accent, 0xFFFFFF, 0.25f), (int) (235 * a)));
+            c.drawRoundRect(new RectF(lx, cy - bh * 0.5f, lx + barW, cy + bh * 0.5f),
+                    barW * 0.5f, barW * 0.5f, p);
+        }
+    }
+
+    private void drawPlayPause(Canvas c, float cx, float cy, float s, float a) {
+        p.setColor(withA(0xFFFFFFFF, (int) (245 * a)));
+        if (playing) {
+            float bw = s * 0.42f;
+            c.drawRoundRect(new RectF(cx - s * 0.62f, cy - s * 0.82f, cx - s * 0.62f + bw, cy + s * 0.82f),
+                    bw * 0.25f, bw * 0.25f, p);
+            c.drawRoundRect(new RectF(cx + s * 0.62f - bw, cy - s * 0.82f, cx + s * 0.62f, cy + s * 0.82f),
+                    bw * 0.25f, bw * 0.25f, p);
+        } else {
+            path.reset();
+            path.moveTo(cx - s * 0.55f, cy - s * 0.88f);
+            path.lineTo(cx + s * 0.88f, cy);
+            path.lineTo(cx - s * 0.55f, cy + s * 0.88f);
+            path.close();
+            c.drawPath(path, p);
+        }
+    }
+
+    private void drawPrev(Canvas c, float cx, float cy, float s, float a) {
+        p.setColor(withA(0xFFFFFFFF, (int) (225 * a)));
+        for (int i = 0; i < 2; i++) {
+            float ox = cx - s * 0.95f + i * s * 0.85f;
+            path.reset();
+            path.moveTo(ox + s * 0.7f, cy - s * 0.85f);
+            path.lineTo(ox - s * 0.45f, cy);
+            path.lineTo(ox + s * 0.7f, cy + s * 0.85f);
+            path.close();
+            c.drawPath(path, p);
+        }
+        c.drawRoundRect(new RectF(cx + s * 0.78f, cy - s * 0.85f, cx + s * 1.05f, cy + s * 0.85f),
+                s * 0.1f, s * 0.1f, p);
+    }
+
+    private void drawNext(Canvas c, float cx, float cy, float s, float a) {
+        p.setColor(withA(0xFFFFFFFF, (int) (225 * a)));
+        for (int i = 0; i < 2; i++) {
+            float ox = cx - s * 0.05f + i * s * 0.85f;
+            path.reset();
+            path.moveTo(ox - s * 0.7f, cy - s * 0.85f);
+            path.lineTo(ox + s * 0.45f, cy);
+            path.lineTo(ox - s * 0.7f, cy + s * 0.85f);
+            path.close();
+            c.drawPath(path, p);
+        }
+        c.drawRoundRect(new RectF(cx - s * 1.08f, cy - s * 0.85f, cx - s * 0.81f, cy + s * 0.85f),
+                s * 0.1f, s * 0.1f, p);
+    }
+
+    private void drawLock(Canvas c, float cx, float cy, float s, float a) {
+        p.setColor(withA(0xFFFFFFFF, (int) (225 * a)));
+        c.drawRoundRect(new RectF(cx - s * 0.78f, cy - s * 0.05f, cx + s * 0.78f, cy + s * 0.95f),
+                s * 0.22f, s * 0.22f, p);
+        sp.setColor(withA(0xFFFFFFFF, (int) (225 * a)));
+        sp.setStyle(Paint.Style.STROKE);
+        sp.setStrokeWidth(s * 0.32f);
+        c.drawArc(new RectF(cx - s * 0.55f, cy - s * 0.95f, cx + s * 0.55f, cy + s * 0.25f),
+                180, 180, false, sp);
+        sp.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawClose(Canvas c, float cx, float cy, float s, float a) {
+        sp.setColor(withA(0xFFFFFFFF, (int) (225 * a)));
+        sp.setStyle(Paint.Style.STROKE);
+        sp.setStrokeWidth(s * 0.42f);
+        c.drawLine(cx - s * 0.7f, cy - s * 0.7f, cx + s * 0.7f, cy + s * 0.7f, sp);
+        c.drawLine(cx + s * 0.7f, cy - s * 0.7f, cx - s * 0.7f, cy + s * 0.7f, sp);
+        sp.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawSpeaker(Canvas c, float cx, float cy, float s, float a) {
+        p.setColor(withA(0xFFFFFFFF, (int) (200 * a)));
+        path.reset();
+        path.moveTo(cx - s * 0.95f, cy - s * 0.35f);
+        path.lineTo(cx - s * 0.35f, cy - s * 0.35f);
+        path.lineTo(cx + s * 0.35f, cy - s * 0.95f);
+        path.lineTo(cx + s * 0.35f, cy + s * 0.95f);
+        path.lineTo(cx - s * 0.35f, cy + s * 0.35f);
+        path.lineTo(cx - s * 0.95f, cy + s * 0.35f);
+        path.close();
+        c.drawPath(path, p);
+        sp.setColor(withA(0xFFFFFFFF, (int) (190 * a)));
+        sp.setStyle(Paint.Style.STROKE);
+        sp.setStrokeWidth(s * 0.28f);
+        c.drawArc(new RectF(cx + s * 0.15f, cy - s * 0.75f, cx + s * 1.5f, cy + s * 0.75f),
+                -50, 100, false, sp);
+        sp.setStyle(Paint.Style.FILL);
+    }
+
+    // ==================== 逐字歌词 ====================
+
+    private void drawKaraokeLine(Canvas c, String text, float left, float baseline, float maxW,
+                                 float sizePx, long now, float alpha, boolean compact) {
+        tp.setTextSize(sizePx);
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setColor(withA(0xFFFFFFFF, (int) (110 * alpha)));
+        // 超长时用滚动窗口，保留当前唱到的字在可见区
+        float fullW = tp.measureText(text);
+        float scroll = 0f;
+        if (fullW > maxW) {
+            float prog = currentProgress(now);
+            scroll = (fullW - maxW) * clamp(prog, 0f, 1f);
+            scroll = Math.min(fullW - maxW, Math.max(0, scroll));
+        }
+        c.save();
+        c.clipRect(left, baseline - sizePx * 1.25f, left + maxW, baseline + sizePx * 0.45f);
+        float x0 = left - scroll;
+
+        // 完整文字（暗）
+        c.drawText(text, x0, baseline, tp);
+
+        // 已唱部分：逐字累计宽度，当前字内平滑扫光
+        long t = now;
+        int n = text.length();
+        float litW = 0f;
+        int active = -1;
+        if (lyricSt != null && lyricBase != Long.MIN_VALUE && lyricSt.length == n) {
+            float[] widths = new float[n];
+            for (int i = 0; i < n; i++) widths[i] = tp.measureText(text, i, i + 1);
+            float acc = 0f;
+            for (int i = 0; i < n; i++) {
+                long cs = lyricBase + lyricSt[i];
+                long ce = Math.max(cs + 30, lyricBase + (lyricEn != null && lyricEn.length == n ? lyricEn[i] : lyricSt[i] + 220));
+                if (t >= cs) {
+                    float q = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
+                    litW = acc + widths[i] * q;
+                    if (q < 1f) active = i;
+                    else active = i;
+                } else break;
+                acc += widths[i];
+            }
+        } else {
+            float prog = currentProgress(now);
+            litW = (fullW) * clamp(prog, 0f, 1f);
+        }
+        if (litW > 0.2f) {
+            tp.setShader(new LinearGradient(x0, 0, x0 + fullW, 0,
+                    mix(accent, 0xFFFFFF, 0.25f), mix(accent, 0xFFFFFF, 0.75f),
+                    Shader.TileMode.CLAMP));
+            tp.setColor(withA(mix(accent, 0xFFFFFF, 0.55f), (int) (255 * alpha)));
+            int save = c.save();
+            c.clipRect(x0, baseline - sizePx * 1.35f, x0 + litW, baseline + sizePx * 0.5f);
+            c.drawText(text, x0, baseline, tp);
+            c.restoreToCount(save);
+            tp.setShader(null);
+        }
+
+        // 当前字轻跳 + 主色光晕，让「一个字跳到下一个字」更明确
+        if (active >= 0 && active < n) {
+            String ch = text.substring(active, active + 1);
+            float bx = x0 + tp.measureText(text, 0, active);
+            float cw = tp.measureText(ch);
+            long cs = lyricBase + lyricSt[active];
+            long ce = Math.max(cs + 30, lyricBase + (lyricEn != null ? lyricEn[active] : lyricSt[active] + 220));
+            float q = clamp((t - cs) / (float) Math.max(1, ce - cs), 0f, 1f);
+            float pop = (float) Math.sin(Math.PI * q);
+            float lift = (compact ? sizePx * 0.05f : sizePx * 0.14f) * pop;
+            float sc = 1f + 0.10f * pop;
+            p.setShader(new RadialGradient(bx + cw / 2f, baseline - sizePx * 0.35f, sizePx * 1.1f,
+                    new int[]{withA(accent, (int) (120 * alpha * (0.4f + 0.6f * pop))), 0x00000000},
+                    null, Shader.TileMode.CLAMP));
+            c.drawCircle(bx + cw / 2f, baseline - sizePx * 0.35f, sizePx * 1.1f, p);
+            p.setShader(null);
+            int save = c.save();
+            c.translate(bx + cw / 2f, baseline - sizePx * 0.3f - lift);
+            c.scale(sc, sc);
+            c.translate(-(bx + cw / 2f), -(baseline - sizePx * 0.3f));
+            tp.setShader(null);
+            tp.setColor(withA(mix(accent, 0xFFFFFF, 0.65f), (int) (255 * alpha)));
+            c.drawText(ch, bx, baseline, tp);
+            c.restoreToCount(save);
+        }
+        c.restore();
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setShader(null);
+    }
+
+    private long lyricNow() {
+        return posAt + (playing ? SystemClock.uptimeMillis() - setAt : 0);
+    }
+
+    private float currentProgress(long now) {
+        if (timing) {
+            long n = lyricNow();
+            return clamp((n - lineStart) / (float) Math.max(1, lineEnd - lineStart), 0f, 1f);
+        }
+        if (lyricSt != null && lyricBase != Long.MIN_VALUE && lyricEn != null && lyricEn.length > 0) {
+            long n = lyricNow() - lyricBase;
+            long end = lyricEn[lyricEn.length - 1];
+            return clamp(n / (float) Math.max(1, end), 0f, 1f);
+        }
+        return 0f;
     }
 
     private float progress() {
         if (!timing) return 0f;
         long n = posAt + (playing ? SystemClock.uptimeMillis() - setAt : 0);
-        if (n <= lineStart) return 0f;
-        if (n >= lineEnd) return 1f;
-        return (n - lineStart) / (float) Math.max(1, lineEnd - lineStart);
+        return clamp((n - lineStart) / (float) Math.max(1, lineEnd - lineStart), 0f, 1f);
     }
 
-    private void refresh() {
-        Icons.set(ivPlay, playing ? "pause" : "play", 0xF2FFFFFF);
-        if (!volumeTip.isEmpty()) return;
+    // ==================== 触摸 ====================
 
-        if (lyricMode && !lyric.isEmpty()) {
-            long n = posAt + (playing ? SystemClock.uptimeMillis() - setAt : 0);
-            int lit;
-            if (lyricSt != null && lyricBase != Long.MIN_VALUE) {
-                lit = 0;
-                int lim = Math.min(lyricSt.length, lyric.length());
-                for (int i = 0; i < lim; i++) {
-                    if (n >= lyricBase + lyricSt[i]) lit = i + 1;
-                    else break;
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touchX = x; touchY = y; moved = false; activeBtn = -1;
+                draggingSlider = false;
+                if (expanded && morph > 0.5f && sliderRect.contains(x, y)) {
+                    draggingSlider = true;
+                    applySlider(x);
+                    return true;
                 }
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (draggingSlider) {
+                    applySlider(x);
+                    return true;
+                }
+                if (Math.abs(x - touchX) > d(8) || Math.abs(y - touchY) > d(8)) moved = true;
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (draggingSlider) {
+                    draggingSlider = false;
+                    if (listener != null) listener.onVolume(appVolPct);
+                    return true;
+                }
+                if (!moved && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    handleTap(x, y);
+                }
+                return true;
+            default:
+                return super.onTouchEvent(e);
+        }
+    }
+
+    private void applySlider(float x) {
+        float pad = d(17);
+        float sx = pad + d(18), sr = getWidth() - pad - d(38);
+        float f = clamp((x - sx) / Math.max(1f, sr - sx), 0f, 1f);
+        int pct = Math.round(f * 100f);
+        if (pct != appVolPct) {
+            appVolPct = pct;
+            if (listener != null) listener.onVolume(pct);
+            invalidate();
+        }
+    }
+
+    private void handleTap(float x, float y) {
+        if (listener == null) return;
+        if (!expanded) {
+            if (playRect.contains(x, y)) {
+                Haptics.tick(getContext());
+                listener.onToggle();
             } else {
-                lit = (int) Math.floor(progress() * lyric.length());
+                setExpanded(true);
+                listener.onOpen();
             }
-            SpannableStringBuilder sb = new SpannableStringBuilder(lyric);
-            int bright = mixAccent(accent, 0xFFFFFFFF, 0.35f);
-            for (int i = 0; i < lyric.length(); i++) {
-                int col = i < lit ? bright : 0x99FFFFFF;
-                sb.setSpan(new ForegroundColorSpan(col), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            tvMain.setText(sb);
-            tvSub.setVisibility(expanded && !singer.isEmpty() ? VISIBLE : GONE);
-        } else {
-            tvMain.setText(songName.isEmpty() ? "小灵 Pro" : songName);
-            boolean showSinger = expanded || songName.isEmpty();
-            tvSub.setVisibility(showSinger && !singer.isEmpty() ? VISIBLE : GONE);
+            return;
         }
-        if (!singer.isEmpty()) tvSub.setText(singer);
-        line.setFraction(timing ? progress() : 0f);
-        disc.setPlaying(playing);
-    }
-
-    // ==================== 小部件 ====================
-
-    /** 唱片：两圈细环 + 中心点，播放时慢转 */
-    private static class Disc extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int accent = 0xFFFFC49B;
-        private float turn = 0;
-        private boolean playing = false;
-        private long last;
-
-        Disc(Context c) {
-            super(c);
-            p.setStyle(Paint.Style.STROKE);
-        }
-
-        void setAccent(int c) {
-            accent = c;
-            invalidate();
-        }
-
-        void setPlaying(boolean on) {
-            if (on == playing) return;
-            playing = on;
-            if (on) {
-                last = SystemClock.uptimeMillis();
-                postInvalidateOnAnimation();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            float r = Math.min(w, h) / 2f;
-            float cx = w / 2f, cy = h / 2f;
-
-            p.setShader(new android.graphics.RadialGradient(cx, cy, r,
-                    (accent & 0x00FFFFFF) | 0x33000000, 0x00000000, Shader.TileMode.CLAMP));
-            p.setStyle(Paint.Style.FILL);
-            c.drawCircle(cx, cy, r, p);
-            p.setShader(null);
-
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(1f, r * 0.12f));
-            p.setColor((accent & 0x00FFFFFF) | 0xBB000000);
-            c.drawCircle(cx, cy, r * 0.72f, p);
-
-            // 转起来的那一小段弧
-            p.setColor((accent & 0x00FFFFFF) | 0xFF000000);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            RectF box = new RectF(cx - r * 0.72f, cy - r * 0.72f, cx + r * 0.72f, cy + r * 0.72f);
-            c.drawArc(box, turn, playing ? 84 : 40, false, p);
-
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFFFFFFFF);
-            c.drawCircle(cx, cy, r * 0.16f, p);
-
-            if (playing) {
-                long now = SystemClock.uptimeMillis();
-                turn += (now - last) * 0.08f;
-                last = now;
-                postInvalidateOnAnimation();
-            }
+        if (rPrev.contains(x, y)) { Haptics.tick(getContext()); listener.onPrev(); return; }
+        if (rPlay.contains(x, y)) { Haptics.tick(getContext()); listener.onToggle(); return; }
+        if (rNext.contains(x, y)) { Haptics.tick(getContext()); listener.onNext(); return; }
+        if (rLock.contains(x, y)) { Haptics.tick(getContext()); listener.onLock(); return; }
+        if (rHide.contains(x, y)) { Haptics.tick(getContext()); listener.onHide(); return; }
+        // 点顶部/空白收起
+        if (y < d(90)) {
+            setExpanded(false);
+        } else if (listener != null) {
+            listener.onOpen();
         }
     }
 
-    /** 三根跳动柱：只有真在播才动 */
-    private static class Wave extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int accent = 0xFFFFC49B;
-        private boolean active;
-        private float phase;
-
-        Wave(Context c) {
-            super(c);
+    private String ellipsize(Paint paint, String s, float maxW) {
+        if (s == null) return "";
+        if (paint.measureText(s) <= maxW) return s;
+        String ell = "…";
+        int lo = 0, hi = s.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (paint.measureText(s.substring(0, mid)) + paint.measureText(ell) <= maxW) lo = mid;
+            else hi = mid - 1;
         }
-
-        void setAccent(int c) {
-            accent = c;
-            invalidate();
-        }
-
-        void setActive(boolean a) {
-            active = a;
-            if (a) postInvalidateOnAnimation();
-            else invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            float barW = Math.max(2f, w * 0.16f);
-            float gap = (w - barW * 3) / 2f;
-            p.setColor((accent & 0x00FFFFFF) | 0xEE000000);
-            for (int i = 0; i < 3; i++) {
-                float ph = phase + i * 1.7f;
-                float amp = active ? (0.35f + 0.65f * Math.abs((float) Math.sin(ph))) : 0.22f;
-                float bh = h * amp;
-                float left = i * (barW + gap);
-                float top = (h - bh) / 2f;
-                c.drawRoundRect(left, top, left + barW, top + bh, barW / 2, barW / 2, p);
-            }
-            if (active) {
-                phase += 0.16f;
-                postInvalidateOnAnimation();
-            }
-        }
+        return s.substring(0, Math.max(0, lo)) + ell;
     }
 
-    /** 底部细线：句内进度；展开时按整首进度铺满 */
-    private static class Line extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF r = new RectF();
-        private int accent = 0xFFFFC49B;
-        private float f = 0;
+    private static int withA(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (Math.max(0, Math.min(255, alpha)) << 24);
+    }
 
-        Line(Context c) {
-            super(c);
-        }
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
 
-        void setAccent(int c) {
-            accent = c;
-            invalidate();
-        }
-
-        void setFraction(float v) {
-            f = Math.max(0f, Math.min(1f, v));
-            invalidate();
-        }
-
-        void setSong(long pos, long dur) {
-            setFraction(dur <= 0 ? 0 : pos / (float) dur);
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float h = getHeight();
-            float fill = f;
-            r.set(0, 0, getWidth(), h);
-            p.setShader(null);
-            p.setColor(0x1FFFFFFF);
-            c.drawRoundRect(r, h / 2, h / 2, p);
-            if (fill <= 0) return;
-            r.right = getWidth() * fill;
-            p.setShader(new LinearGradient(0, 0, getWidth(), 0,
-                    (accent & 0x00FFFFFF) | 0x88000000,
-                    (accent & 0x00FFFFFF) | 0xFF000000, Shader.TileMode.CLAMP));
-            c.drawRoundRect(r, h / 2, h / 2, p);
-            p.setShader(null);
-        }
+    private static int mix(int a, int b, float t) {
+        t = clamp(t, 0f, 1f);
+        int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+        int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+        return 0xFF000000 | ((int) (ar + (br - ar) * t) << 16)
+                | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
     }
 }

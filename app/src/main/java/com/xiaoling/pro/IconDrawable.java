@@ -380,6 +380,25 @@ public class IconDrawable extends Drawable {
                 c.drawPath(path, p);
                 line(c, 12f, 17.2f, 12f, 20.4f);
                 break;
+            case "volume":
+                path.reset();
+                path.moveTo(4f, 9.6f);
+                path.lineTo(7.2f, 9.6f);
+                path.lineTo(11.2f, 6.2f);
+                path.lineTo(11.2f, 17.8f);
+                path.lineTo(7.2f, 14.4f);
+                path.lineTo(4f, 14.4f);
+                path.close();
+                c.drawPath(path, p);
+                path.reset();
+                path.moveTo(14.2f, 9.4f);
+                path.cubicTo(15.8f, 10.9f, 15.8f, 13.1f, 14.2f, 14.6f);
+                c.drawPath(path, p);
+                path.reset();
+                path.moveTo(16.8f, 7.2f);
+                path.cubicTo(19.7f, 10f, 19.7f, 14f, 16.8f, 16.8f);
+                c.drawPath(path, p);
+                break;
             case "wave":
                 path.reset();
                 path.moveTo(3f, 14f);

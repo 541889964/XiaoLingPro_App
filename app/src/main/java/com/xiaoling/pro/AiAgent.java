@@ -218,6 +218,9 @@ public final class AiAgent {
                 .append("[PLAYLIST]歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST]  生成并直接播放 4~6 首真实存在的歌，风格要贴用户要求\n")
                 .append("[PAUSE] [RESUME] [NEXT] [PREV] [FAVORITE] [OPEN_PLAYER]\n")
                 .append("[OPEN]downloads[/OPEN] 打开下载管理；[OPEN]recognize[/OPEN] 打开听歌识曲；[OPEN]link[/OPEN] 打开链接识曲\n")
+                .append("[LYRIC]on[/LYRIC] 开启桌面悬浮歌词；[LYRIC]off[/LYRIC] 关闭悬浮歌词\n")
+                .append("[ISLAND]on[/ISLAND] 开启/唤回灵动岛；[ISLAND]off[/ISLAND] 隐藏灵动岛\n")
+                .append("[VOLUME]50[/VOLUME] 把软件内歌曲音量调到 0~100（也可以写 up / down / mute；只调小灵自己的播放音量，不动系统音量）\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
                 .append("收到「动作执行结果：…」后，根据结果用一两句自然中文回复用户，绝对不要再输出动作块。\n")
                 .append("普通聊天直接回答，不要输出动作块；回复简洁自然，像朋友聊天，不用 Markdown 符号（不要星号、井号、代码块）。\n");
@@ -333,6 +336,12 @@ public final class AiAgent {
             "\\[REMEMBER\\]([\\s\\S]*?)\\[/REMEMBER\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_OPEN = Pattern.compile(
             "\\[OPEN\\]([\\s\\S]*?)\\[/OPEN\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LYRIC = Pattern.compile(
+            "\\[LYRIC\\]([\\s\\S]*?)\\[/LYRIC\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_ISLAND = Pattern.compile(
+            "\\[ISLAND\\]([\\s\\S]*?)\\[/ISLAND\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_VOLUME = Pattern.compile(
+            "\\[VOLUME\\]([\\s\\S]*?)\\[/VOLUME\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_SIMPLE = Pattern.compile(
             "\\[(PAUSE|RESUME|NEXT|PREV|FAVORITE|OPEN_PLAYER)\\]", Pattern.CASE_INSENSITIVE);
 
@@ -359,6 +368,21 @@ public final class AiAgent {
             String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
             if (!inner.isEmpty()) out.add(new Action("OPEN", inner));
         }
+        m = P_LYRIC.matcher(full);
+        while (m.find()) {
+            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
+            out.add(new Action("LYRIC", inner));
+        }
+        m = P_ISLAND.matcher(full);
+        while (m.find()) {
+            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
+            out.add(new Action("ISLAND", inner));
+        }
+        m = P_VOLUME.matcher(full);
+        while (m.find()) {
+            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
+            out.add(new Action("VOLUME", inner));
+        }
         m = P_SIMPLE.matcher(full);
         while (m.find()) {
             String inner = m.group(1).toUpperCase(Locale.ROOT);
@@ -381,6 +405,9 @@ public final class AiAgent {
         t = P_PLAY.matcher(t).replaceAll("");
         t = P_REMEMBER.matcher(t).replaceAll("");
         t = P_OPEN.matcher(t).replaceAll("");
+        t = P_LYRIC.matcher(t).replaceAll("");
+        t = P_ISLAND.matcher(t).replaceAll("");
+        t = P_VOLUME.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
         t = t.replace("**", "").replace("__", "");
@@ -397,6 +424,12 @@ public final class AiAgent {
         if (cut4 >= 0) t = t.substring(0, cut4);
         int cut5 = t.indexOf("[OPEN");
         if (cut5 >= 0) t = t.substring(0, cut5);
+        int cut6 = t.indexOf("[LYRIC");
+        if (cut6 >= 0) t = t.substring(0, cut6);
+        int cut7 = t.indexOf("[ISLAND");
+        if (cut7 >= 0) t = t.substring(0, cut7);
+        int cut8 = t.indexOf("[VOLUME");
+        if (cut8 >= 0) t = t.substring(0, cut8);
         return t.trim();
     }
 
@@ -441,6 +474,15 @@ public final class AiAgent {
                 case "OPEN":
                     r = executeOpen(ctx, a.arg);
                     break;
+                case "LYRIC":
+                    r = executeLyric(ctx, a.arg);
+                    break;
+                case "ISLAND":
+                    r = executeIsland(ctx, a.arg);
+                    break;
+                case "VOLUME":
+                    r = executeVolume(ctx, a.arg);
+                    break;
                 case "REMEMBER":
                     AiChatStore.addMemory(ctx, a.arg);
                     r = "已记住偏好：" + a.arg;
@@ -474,7 +516,67 @@ public final class AiAgent {
             openActivity(ctx, MusicPlayerActivity.class);
             return "已打开播放器";
         }
+        if (k.contains("lyric") || k.contains("歌词")) return executeLyric(ctx, "on");
+        if (k.contains("island") || k.contains("灵动岛")) return executeIsland(ctx, "on");
         return "不认识要打开的功能：" + arg;
+    }
+
+    private static boolean wantsOn(String arg) {
+        String k = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        return !(k.contains("off") || k.contains("关") || k.contains("隐藏")
+                || k.contains("hide") || k.contains("close") || k.equals("0") || k.equals("false"));
+    }
+
+    private static String executeLyric(Context ctx, String arg) {
+        boolean on = wantsOn(arg);
+        if (on && !LyricService.canOverlay(ctx)) {
+            return "还没有悬浮窗权限，请先到系统设置里给小灵 Pro 打开「显示在其他应用上层」";
+        }
+        LyricService.setLyricsEnabled(ctx, on);
+        return on ? "已开启桌面悬浮歌词" : "已关闭桌面悬浮歌词";
+    }
+
+    private static String executeIsland(Context ctx, String arg) {
+        boolean on = wantsOn(arg);
+        if (on && !LyricService.canOverlay(ctx)) {
+            return "还没有悬浮窗权限，请先到系统设置里给小灵 Pro 打开「显示在其他应用上层」";
+        }
+        LyricService.setIslandEnabled(ctx, on);
+        return on ? "已开启灵动岛" : "已隐藏灵动岛";
+    }
+
+    private static String executeVolume(Context ctx, String arg) {
+        float cur = MusicService.appVolume(ctx);
+        String k = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        float target;
+        if (k.contains("mute") || k.contains("静音")) {
+            target = 0f;
+        } else if (k.contains("max") || k.contains("最大")) {
+            target = 1f;
+        } else if (k.contains("up") || k.contains("大") || k.contains("加")) {
+            target = cur + 0.1f;
+        } else if (k.contains("down") || k.contains("小") || k.contains("减")) {
+            target = cur - 0.1f;
+        } else {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})").matcher(k);
+            if (!m.find()) return "没听清要调到多少音量，可以说「音量调到 50%」";
+            int v;
+            try { v = Integer.parseInt(m.group(1)); } catch (Exception e) { v = 50; }
+            if (v > 10 && v <= 100) target = v / 100f;
+            else if (v >= 0 && v <= 10) target = v / 10f;
+            else target = cur;
+        }
+        target = Math.max(0f, Math.min(1f, target));
+        MusicService.setAppVolume(ctx, target);
+        try {
+            Intent i = new Intent(ctx, MusicService.class);
+            i.setAction("APP_VOLUME");
+            i.putExtra("value", target);
+            ctx.startService(i);
+        } catch (Exception ignored) {
+        }
+        int pct = Math.round(target * 100f);
+        return "软件内歌曲音量已调到 " + pct + "%（没有动系统音量）";
     }
 
     private static String executePlay(Context ctx, String kw, AiTask task, Listener l) {

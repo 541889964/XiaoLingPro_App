@@ -57,6 +57,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
     private BackdropVideo backdrop;
     private boolean squareOn = false;
     private SeekBar seekBar;
+    private SeekBar appVolumeBar;
+    private TextView tvVolPct;
+    private ImageView ivAppVol;
+    private boolean volDragging = false;
 
     private BroadcastReceiver receiver;
     private boolean dragging;
@@ -72,6 +76,40 @@ public class MusicPlayerActivity extends AppCompatActivity {
 
     private static final float[] SPEEDS = new float[]{1f, 1.25f, 1.5f, 2f, 0.75f};
     private int speedIndex = 0;
+
+    private void initAppVolume() {
+        if (appVolumeBar == null) return;
+        int init = Math.round(MusicService.appVolume(this) * 100f);
+        appVolumeBar.setMax(100);
+        appVolumeBar.setProgress(init);
+        if (tvVolPct != null) tvVolPct.setText(init + "%");
+        if (ivAppVol != null) Icons.set(ivAppVol, "volume", 0xCCFFFFFF);
+        appVolumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                if (tvVolPct != null) tvVolPct.setText(progress + "%");
+                MusicService.setAppVolume(MusicPlayerActivity.this, progress / 100f);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                volDragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                volDragging = false;
+                try {
+                    Intent i = new Intent(MusicPlayerActivity.this, MusicService.class);
+                    i.setAction("APP_VOLUME");
+                    i.putExtra("value", sb.getProgress() / 100f);
+                    startService(i);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,6 +129,10 @@ public class MusicPlayerActivity extends AppCompatActivity {
         btnPlay = findViewById(R.id.btnPlay);
         btnFav = findViewById(R.id.btnFav);
         seekBar = findViewById(R.id.seekBar);
+        appVolumeBar = findViewById(R.id.appVolumeBar);
+        tvVolPct = findViewById(R.id.tvVolPct);
+        ivAppVol = findViewById(R.id.ivAppVol);
+        initAppVolume();
         ivBigCover = findViewById(R.id.ivBigCover);
         lyricView = findViewById(R.id.lyricView);
         ivBackdrop = findViewById(R.id.ivBackdrop);
@@ -438,6 +480,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
         foliaLyric.setOnTapListener(() -> send("TOGGLE"));
         foliaLyric.setOnSeekListener(ms -> seekTo(ms));
+        foliaLyric.setOnVolumeListener(pct -> {
+            MusicService.setAppVolume(this, pct / 100f);
+            if (appVolumeBar != null && !volDragging) {
+                appVolumeBar.setProgress(pct);
+                if (tvVolPct != null) tvVolPct.setText(pct + "%");
+            }
+        });
+        foliaLyric.setVolumePercent(Math.round(MusicService.appVolume(this) * 100f));
         foliaLyric.setSongInfo(currentName, currentSinger);
 
         TextView wordmark = new TextView(this);
@@ -1244,6 +1294,14 @@ public class MusicPlayerActivity extends AppCompatActivity {
                 }
                 int loop = intent.getIntExtra("loop", 0);
                 float speed = intent.getFloatExtra("speed", 1f);
+                if (intent.hasExtra("appVol")) {
+                    int vp = Math.round(intent.getFloatExtra("appVol", 1f) * 100f);
+                    if (foliaLyric != null) foliaLyric.setVolumePercent(vp);
+                    if (!volDragging && appVolumeBar != null) {
+                        appVolumeBar.setProgress(vp);
+                        if (tvVolPct != null) tvVolPct.setText(vp + "%");
+                    }
+                }
                 sleepAt = intent.getLongExtra("sleepAt", sleepAt);
                 stopAfter = intent.getBooleanExtra("stopAfter", stopAfter);
 

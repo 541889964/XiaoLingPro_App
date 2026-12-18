@@ -96,6 +96,42 @@ public class MusicService extends Service {
 
     /** 服务是否活着（切音质时界面据此决定要不要通知它重载当前曲，避免把服务误拉起） */
     public static volatile boolean alive = false;
+    /** 软件内播放音量（0-1），只作用在 ExoPlayer，不碰系统音量 */
+    private static volatile float appVol = 1f;
+    private static volatile MusicService inst = null;
+    public static final String ACTION_APP_VOLUME = "com.xiaoling.pro.APP_VOLUME";
+
+    public static float appVolume(Context c) {
+        if (c == null) return appVol;
+        float v = c.getSharedPreferences("app_prefs", MODE_PRIVATE).getFloat("app_vol", 1f);
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    /** 调软件内歌曲音量：改 ExoPlayer 的音量，不动系统音量条 */
+    public static void setAppVolume(Context c, float v) {
+        v = Math.max(0f, Math.min(1f, v));
+        if (c != null) {
+            c.getSharedPreferences("app_prefs", MODE_PRIVATE).edit().putFloat("app_vol", v).apply();
+        }
+        appVol = v;
+        MusicService s = inst;
+        if (s != null) s.applyAppVolume(v);
+    }
+
+    private void applyAppVolume(float v) {
+        float old = Math.max(0.01f, appVolBefore);
+        appVolBefore = v;
+        try {
+            if (player != null && !fadeTasks.containsKey(player)) {
+                float base = player.getVolume() / old;
+                player.setVolume(clamp01(base * v));
+            }
+        } catch (Exception ignored) {
+        }
+        broadcastState();
+    }
+
+    private float appVolBefore = 1f;
     private String currentSinger = "";
 
     private AudioManager audio;
@@ -138,6 +174,9 @@ public class MusicService extends Service {
     public void onCreate() {
         super.onCreate();
         alive = true;
+        inst = this;
+        appVol = appVolume(this);
+        appVolBefore = appVol;
         loopMode = MusicStore.getInt(this, "loop", LOOP_SEQUENCE);
         speed = MusicStore.getFloat(this, "speed", 1f);
 
@@ -298,7 +337,7 @@ public class MusicService extends Service {
         final String rid = currentRid;
         float from = 1f;
         try {
-            from = cur.getVolume();
+            from = clamp01(cur.getVolume() / Math.max(0.01f, appVol));
         } catch (Exception ignored) {
         }
         fadeTo(cur, from, 0f, 420, false);
@@ -308,7 +347,7 @@ public class MusicService extends Service {
             try {
                 if (cur == player) {
                     if (rid != null && rid.equals(currentRid)) cur.pause();
-                    cur.setVolume(1f);
+                    cur.setVolume(appVol);
                 }
             } catch (Exception ignored) {
             }
@@ -596,6 +635,17 @@ public class MusicService extends Service {
                 broadcastState();
                 break;
             }
+            case "APP_VOLUME": {
+                float v = intent.getFloatExtra("value", appVolume(this));
+                appVol = Math.max(0f, Math.min(1f, v));
+                appVolBefore = appVol;
+                getSharedPreferences("app_prefs", MODE_PRIVATE).edit().putFloat("app_vol", appVol).apply();
+                if (player != null && !fadeTasks.containsKey(player)) {
+                    try { player.setVolume(appVol); } catch (Exception ignored) {}
+                }
+                broadcastState();
+                break;
+            }
             case "REQUEST_STATE":
                 // 播放页进来时只回一次当前状态，不重新解析、不从头放
                 broadcastState();
@@ -844,12 +894,12 @@ public class MusicService extends Service {
                 try {
                     spare.stop();
                     spare.clearMediaItems();
-                    spare.setVolume(1f);
+                    spare.setVolume(appVol);
                 } catch (Exception ignored) {
                 }
             }
             player.setPlaybackParameters(new PlaybackParameters(speed));
-            player.setVolume(1f);
+            player.setVolume(appVol);
             player.setMediaItem(item);
             player.prepare();
             if (startPos > 0) player.seekTo(startPos);
@@ -891,7 +941,7 @@ public class MusicService extends Service {
 
         float oldVol = 1f;
         try {
-            oldVol = old.getVolume();
+            oldVol = clamp01(old.getVolume() / Math.max(0.01f, appVol));
         } catch (Exception ignored) {
         }
 
@@ -913,7 +963,7 @@ public class MusicService extends Service {
                 try {
                     old.stop();
                     old.clearMediaItems();
-                    old.setVolume(1f);
+                    old.setVolume(appVol);
                 } catch (Exception ignored) {
                 }
             }
@@ -1079,7 +1129,7 @@ public class MusicService extends Service {
         stopFade(p);
         if (ms <= 0) {
             try {
-                p.setVolume(clamp01(to));
+                p.setVolume(clamp01(to * appVol));
             } catch (Exception ignored) {
             }
             return;
@@ -1101,7 +1151,7 @@ public class MusicService extends Service {
                             : (float) Math.pow(1f - k, 1.7);
                 }
                 try {
-                    p.setVolume(clamp01(from + (to - from) * s));
+                    p.setVolume(clamp01((from + (to - from) * s) * appVol));
                 } catch (Exception ignored) {
                 }
                 if (i < steps) handler.postDelayed(this, stepMs);
@@ -1234,7 +1284,7 @@ public class MusicService extends Service {
             try {
                 // 先停，再把音量复位——反过来会在静音前「嘭」一下最大声
                 player.pause();
-                player.setVolume(1f);
+                player.setVolume(appVol);
             } catch (Exception ignored) {
             }
             broadcastState();
@@ -1244,7 +1294,7 @@ public class MusicService extends Service {
         // 最后 30 秒把音量收下去；线性听着像「突然没声」，平方曲线才像自然睡过去
         if (left <= FADE_MS && !fadeTasks.containsKey(player)) {
             float k = Math.max(0f, Math.min(1f, left / (float) FADE_MS));
-            player.setVolume(k * k);
+            player.setVolume(clamp01(k * k * appVol));
         }
     }
 
@@ -1268,6 +1318,7 @@ public class MusicService extends Service {
         i.putExtra("size", queue.size());
         i.putExtra("loop", loopMode);
         i.putExtra("speed", speed);
+        i.putExtra("appVol", appVol);
         i.putExtra("sleepAt", sleepAt);
         i.putExtra("stopAfter", stopAfterTrack);
         sendBroadcast(i);
@@ -1418,6 +1469,7 @@ public class MusicService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (inst == this) inst = null;
         alive = false;
         handler.removeCallbacksAndMessages(null);
         if (gate != null) {

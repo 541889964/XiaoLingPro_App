@@ -13,6 +13,8 @@ import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.text.TextPaint;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -168,6 +170,17 @@ public class FoliaStageView extends View implements SensorEventListener {
     private Runnable onRetry;
     private Runnable onTap;
     private OnSeekListener onSeek;
+    private OnVolumeListener onVolume;
+    private int volumePct = 100;
+    private boolean volDrag = false;
+    private float volDownY = 0f;
+    private int volStartPct = 100;
+    private int volShowPct = 100;
+    private long volHudUntil = 0L;
+    private final Paint volPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint volText = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+
+    public interface OnVolumeListener { void onVolume(int percent); }
 
     public interface OnSeekListener {
         void onSeek(long ms);
@@ -197,6 +210,15 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setOnSeekListener(OnSeekListener l) {
         onSeek = l;
+    }
+
+    public void setOnVolumeListener(OnVolumeListener l) {
+        onVolume = l;
+    }
+
+    public void setVolumePercent(int pct) {
+        volumePct = Math.max(0, Math.min(100, pct));
+        if (!volDrag) invalidate();
     }
 
     public void setAccent(int color) {
@@ -1047,6 +1069,41 @@ public class FoliaStageView extends View implements SensorEventListener {
         // ── 底部细声波：补足歌词与播控之间的空白，随播放位置轻微起伏 ──
         drawSpectrum(c, w, h, cy, sys, playing, t);
 
+        // 右侧音量 HUD（只显示软件内音量）
+        if (sys < volHudUntil) {
+            float hudW = 42f * density, hudH = 138f * density;
+            float hx = w - hudW - 10f * density, hy = cy - hudH * 0.5f;
+            float ha = clamp((volHudUntil - sys) / 260f, 0f, 1f);
+            volPaint.setShader(null);
+            volPaint.setStyle(Paint.Style.FILL);
+            volPaint.setColor(0xE6140F12);
+            volPaint.setAlpha((int) (225 * ha));
+            c.drawRoundRect(hx, hy, hx + hudW, hy + hudH, hudW * 0.5f, hudW * 0.5f, volPaint);
+            volPaint.setStyle(Paint.Style.STROKE);
+            volPaint.setStrokeWidth(1f * density);
+            volPaint.setColor((accent & 0x00FFFFFF) | ((int) (150 * ha) << 24));
+            c.drawRoundRect(hx, hy, hx + hudW, hy + hudH, hudW * 0.5f, hudW * 0.5f, volPaint);
+            float trX = hx + hudW * 0.5f, trTop = hy + 22f * density, trBot = hy + hudH - 24f * density;
+            volPaint.setStyle(Paint.Style.STROKE);
+            volPaint.setStrokeCap(Paint.Cap.ROUND);
+            volPaint.setStrokeWidth(3.2f * density);
+            volPaint.setColor(0x33FFFFFF);
+            c.drawLine(trX, trTop, trX, trBot, volPaint);
+            float f = clamp(volShowPct / 100f, 0f, 1f);
+            volPaint.setColor((accent & 0x00FFFFFF) | ((int) (235 * ha) << 24));
+            c.drawLine(trX, trBot, trX, trBot - (trBot - trTop) * f, volPaint);
+            volPaint.setStyle(Paint.Style.FILL);
+            volPaint.setColor(0xFFFFFFFF);
+            volPaint.setAlpha((int) (240 * ha));
+            c.drawCircle(trX, trBot - (trBot - trTop) * f, 4.2f * density, volPaint);
+            volText.setTextSize(10.5f * density);
+            volText.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            volText.setTextAlign(Paint.Align.CENTER);
+            volText.setColor(0xFFFFFFFF);
+            volText.setAlpha((int) (220 * ha));
+            c.drawText(volShowPct + "%", hx + hudW * 0.5f, hy + 15f * density, volText);
+            if (sys < volHudUntil - 60) postInvalidateOnAnimation();
+        }
         // 播放中 / 入场 / 余光 / 滑动未停 / 视差或拖拽回弹未停 → 继续逐帧；静止后不空转
         boolean settling = scrollPos != idx || curX != tgtX || curY != tgtY
                 || dragYaw != 0f || dragPitch != 0f;
@@ -1488,9 +1545,30 @@ public class FoliaStageView extends View implements SensorEventListener {
                 dragActive = false;
                 dragVelYaw = 0f;
                 dragVelPitch = 0f;
+                volDrag = getWidth() > 0 && downX > getWidth() * 0.84f;
+                if (volDrag) {
+                    volDownY = downY;
+                    volStartPct = volumePct;
+                    volShowPct = volumePct;
+                    volHudUntil = SystemClock.uptimeMillis() + 900;
+                    invalidate();
+                }
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float x = e.getX(), y = e.getY();
+                if (volDrag) {
+                    float h = Math.max(1f, getHeight());
+                    int pct = Math.round(volStartPct + (volDownY - y) / (h * 0.55f) * 100f);
+                    pct = Math.max(0, Math.min(100, pct));
+                    if (pct != volumePct) {
+                        volumePct = pct;
+                        volShowPct = pct;
+                        if (onVolume != null) onVolume.onVolume(pct);
+                    }
+                    volHudUntil = SystemClock.uptimeMillis() + 1100;
+                    invalidate();
+                    return true;
+                }
                 if (!dragActive) {
                     float tx = x - downX, ty = y - downY;
                     if (tx * tx + ty * ty > Icons.dp(getContext(), 10f) * Icons.dp(getContext(), 10f)) {
@@ -1513,8 +1591,16 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
             case MotionEvent.ACTION_CANCEL:
                 dragActive = false;
+                volDrag = false;
                 return true;
             case MotionEvent.ACTION_UP: {
+                if (volDrag) {
+                    volDrag = false;
+                    if (onVolume != null) onVolume.onVolume(volumePct);
+                    volHudUntil = SystemClock.uptimeMillis() + 900;
+                    invalidate();
+                    return true;
+                }
                 if (dragActive) {
                     dragActive = false;         // 松手：惯性滑一下再弹回（onDraw 里衰减 + 回正）
                     postInvalidateOnAnimation();

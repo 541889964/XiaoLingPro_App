@@ -157,9 +157,15 @@ public class SettingsActivity extends AppCompatActivity {
         swIsland.setChecked(getSharedPreferences("lyric_prefs", MODE_PRIVATE)
                 .getBoolean("island_on", true));
         swIsland.setOnCheckedChangeListener((b, on) -> {
-            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
-                    .putBoolean("island_on", on).apply();
-            restartLyric();
+            if (on && !LyricService.canOverlay(this)) {
+                Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show();
+                swIsland.setChecked(false);
+                startActivityForResult(
+                        new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName())), REQ_OVERLAY);
+                return;
+            }
+            LyricService.setIslandEnabled(this, on);
             Toast.makeText(this, on ? "灵动岛已打开" : "灵动岛已关闭", Toast.LENGTH_SHORT).show();
         });
 
@@ -169,7 +175,9 @@ public class SettingsActivity extends AppCompatActivity {
         swIslandLyric.setOnCheckedChangeListener((b, on) -> {
             getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                     .putBoolean("island_lyric", on).apply();
-            restartLyric();
+            if (LyricService.canOverlay(this)) {
+                startService(new Intent(this, LyricService.class));
+            }
             Toast.makeText(this, on ? "歌词已移入灵动岛，桌面歌词窗收起" : "歌词回到桌面浮窗",
                     Toast.LENGTH_SHORT).show();
         });
