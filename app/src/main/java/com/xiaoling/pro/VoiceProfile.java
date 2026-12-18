@@ -138,7 +138,6 @@ public final class VoiceProfile {
                     ? fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 1;
             if (sampleRate <= 0) sampleRate = 44100;
             if (channels <= 0) channels = 1;
-            int effSr = Math.max(8000, sampleRate / step);
 
             dec = MediaCodec.createDecoderByType(mime);
             dec.configure(fmt, null, null, 0);
@@ -146,6 +145,7 @@ public final class VoiceProfile {
 
             // 直接降采样存到约 16kHz 单声道，够算基频/起伏又省内存
             int step = Math.max(1, sampleRate / SR);
+            int effSr = Math.max(8000, sampleRate / step);
             float[] pcm = new float[maxSamples + SR];
             int pcmN = 0;
             int totalFrames = 0;
