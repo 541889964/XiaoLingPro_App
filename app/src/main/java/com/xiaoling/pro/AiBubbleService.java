@@ -959,9 +959,10 @@ public class AiBubbleService extends Service {
                     .setShowWhen(false)
                     .setPriority(NotificationCompat.PRIORITY_MIN)
                     .setOnlyAlertOnce(true);
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFY_PET, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             } else {
+                // Android 10~13 用两参版本，避免旧系统不认 specialUse 位
                 startForeground(NOTIFY_PET, b.build());
             }
         } catch (Exception ignored) {

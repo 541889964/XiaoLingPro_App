@@ -98,7 +98,7 @@ public class WebViewActivity extends Activity {
         ws.setDisplayZoomControls(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         ws.setSupportMultipleWindows(false);
-        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.26.34");
+        ws.setUserAgentString(ws.getUserAgentString() + " XiaoLingPro/12.26.35");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new BlobBridge(), "XLDownload");
