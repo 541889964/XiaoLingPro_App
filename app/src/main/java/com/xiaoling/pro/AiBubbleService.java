@@ -934,7 +934,7 @@ public class AiBubbleService extends Service {
             probe.setFocusableInTouchMode(true);
             probe.setOnKeyListener((v, keyCode, event) -> {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                    if (event.isRepeat()) return true;
+                    if (volumeKeyDown) return true; // 长按期间的重复事件忽略
                     if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                         volumeKeyDown = true;
                         setPetHidden(!petHidden);
