@@ -1434,7 +1434,8 @@ public class AiHubActivity extends AppCompatActivity {
         toast("朗读语速：" + (n < 0 ? "慢" : (n > 0 ? "快" : "标准")));
         if (voiceSpeedRow != null) {
             try {
-                LinearLayout col = (LinearLayout) voiceSpeedRow.getChildAt(0);
+                ViewGroup row = (ViewGroup) voiceSpeedRow;
+                LinearLayout col = (LinearLayout) row.getChildAt(0);
                 TextView d = col == null ? null : (TextView) col.getChildAt(1);
                 if (d != null) d.setText(voiceSpeedDesc());
             } catch (Exception ignored) {
