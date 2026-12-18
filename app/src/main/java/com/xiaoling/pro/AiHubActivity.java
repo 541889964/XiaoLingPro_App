@@ -1374,7 +1374,7 @@ public class AiHubActivity extends AppCompatActivity {
         box.addView(captionSizeRow);
         box.addView(settingPetHideRow());
         box.addView(settingLinkRow("音量键显隐桌宠",
-                "点这里去系统无障碍开启「小灵音量键控制」后，任意界面按音量上 / 下键即可隐藏或唤回桌宠（不开启不影响其他功能）",
+                "点这里去系统无障碍开启「小灵音量键控制」后，任意界面长按音量上 / 下键约 0.6 秒即可隐藏或唤回桌宠；短按不抢键，照常调系统音量",
                 () -> {
                     try {
                         Intent i = new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);

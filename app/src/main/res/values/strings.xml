@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wallpaper_description">小灵动态壁纸</string>
-    <string name="pet_key_accessibility_desc">在任意界面按音量上键或音量下键，切换小灵桌宠的隐藏与显示；不读取屏幕内容，也不收集任何信息。</string>
+    <string name="pet_key_accessibility_desc">在任意界面长按音量上键或音量下键约 0.6 秒，切换小灵桌宠的隐藏与显示；短按只正常调节系统音量，不会抢夺音量键；不读取屏幕内容，也不收集任何信息。</string>
 </resources>
