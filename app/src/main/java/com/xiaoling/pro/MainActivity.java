@@ -2821,6 +2821,10 @@ public class MainActivity extends AppCompatActivity {
         rx = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (intent != null && MusicStore.ACTION_AI_PLAYLISTS.equals(intent.getAction())) {
+                    bindAiPlaylistCard();
+                    return;
+                }
                 String name = intent.getStringExtra("name");
                 String singer = intent.getStringExtra("singer");
                 boolean isPlaying = intent.getBooleanExtra("playing", false);
@@ -2864,6 +2868,7 @@ public class MainActivity extends AppCompatActivity {
         };
         IntentFilter rf = new IntentFilter(MusicService.ACTION_STATE);
         rf.addAction(MusicService.ACTION_SMART_PAUSE);
+        rf.addAction(MusicStore.ACTION_AI_PLAYLISTS);
         ContextCompat.registerReceiver(this, rx, rf, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 

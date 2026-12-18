@@ -39,9 +39,9 @@ import java.util.concurrent.Executors;
 public final class AiSpeaker {
 
     private static final String BAIDU_ENDPOINT = "https://fanyi.baidu.com/gettts?lan=zh&spd=%d&text=%s&source=web";
-    // 晓伊更年轻灵动、带自然笑意，适合桌宠；晓晓更温柔沉稳，作为同等级备选
-    private static final String[] EDGE_VOICES = {"zh-CN-XiaoyiNeural", "zh-CN-XiaoxiaoNeural"};
-    private static final long EDGE_COOLDOWN_MS = 25_000L;
+    // 晓晓更自然温柔，作为默认主声线；晓伊更年轻灵动，作为备选
+    private static final String[] EDGE_VOICES = {"zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"};
+    private static final long EDGE_COOLDOWN_MS = 12_000L;
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -65,8 +65,9 @@ public final class AiSpeaker {
     private MediaPlayer player;
     private File playingFile;
     private volatile int generation = 0;
-    private volatile String voiceName = "晓伊·神经女声";
+    private volatile String voiceName = "晓晓·神经女声";
     private volatile long edgeDownUntil = 0L;
+    private volatile VoiceProfile profile;
     private boolean destroyed = false;
 
     /** 供桌宠悬浮字幕同步滚动 / 说完再收起。 */
@@ -137,6 +138,7 @@ public final class AiSpeaker {
 
     public AiSpeaker(Context ctx) {
         app = ctx.getApplicationContext();
+        profile = VoiceProfile.get(app);
         cacheDir = new File(app.getCacheDir(), "xl_voice");
         try {
             if (!cacheDir.exists()) cacheDir.mkdirs();
@@ -195,6 +197,7 @@ public final class AiSpeaker {
     /** 朗读一段文字（会先打断上一段）。 */
     public void speak(String text) {
         if (destroyed) return;
+        profile = VoiceProfile.get(app);
         final String out = clean(text);
         if (out.isEmpty()) return;
         // 打断旧朗读但不把旧文本的结束回调误报成新文本结束
@@ -235,9 +238,11 @@ public final class AiSpeaker {
         }
     }
 
-    private void playChunk(final int myGen, final List<String> chunks, final int idx, final Style st) {
+    private void playChunk(final int myGen, final List<String> chunks, final int idx, final Style ignoredStyle) {
         if (myGen != generation || destroyed) return;
         if (idx >= chunks.size()) return;
+        // 每句单独判情绪：陈述句平稳、开心句更亮更快、疑问句句尾上扬、难过句更轻更慢
+        final Style st = styleOf(chunks.get(idx));
         File pre = null;
         boolean stillFetching = false;
         synchronized (prefetchLock) {
@@ -360,10 +365,11 @@ public final class AiSpeaker {
             fetching.add(nextIdx);
         }
         final String chunk = chunks.get(nextIdx);
+        final Style nst = styleOf(chunk);
         pool.execute(() -> {
             File f = null;
             try {
-                if (myGen == generation && !destroyed) f = fetchVoice(chunk, st, myGen);
+                if (myGen == generation && !destroyed) f = fetchVoice(chunk, nst, myGen);
             } catch (Throwable ignored) {
             } finally {
                 synchronized (prefetchLock) {
@@ -376,44 +382,43 @@ public final class AiSpeaker {
         });
     }
 
-    /** 依次尝试两套 Edge 神经女声（晓伊 → 晓晓，各带一次重试）→ 百度度小美兜底。 */
+    /** 依次尝试最匹配的 Edge 神经声线（快速失败优先，不把首字延迟拖到几十秒）→ 百度度小美兜底。 */
     private File fetchVoice(String chunk, Style st, int myGen) {
         long now = System.currentTimeMillis();
+        String[] voices = voiceChain();
         if (now >= edgeDownUntil) {
-            for (String voice : EDGE_VOICES) {
+            for (String voice : voices) {
                 if (myGen != generation || destroyed) return null;
                 File edgeCache = edgeCacheFile(chunk, st, voice);
                 if (edgeCache != null && edgeCache.exists() && edgeCache.length() > 1200) {
-                    voiceName = voice.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
+                    voiceName = voiceLabel(voice);
                     return edgeCache;
                 }
             }
-            for (int attempt = 0; attempt < 2; attempt++) {
-                for (String voice : EDGE_VOICES) {
-                    if (myGen != generation || destroyed) return null;
-                    File tmp = new File(cacheDir, "tmp_edge_" + System.nanoTime() + ".mp3");
-                    // 手机网络偶发慢包：失败立即重连一次，绝不让用户直接掉进机器音
-                    boolean ok = EdgeTts.synthesize(chunk, voice, null, st.edgeRate, st.pitchHz, tmp);
-                    if (ok && tmp.exists() && tmp.length() > 1200) {
-                        edgeDownUntil = 0L;
-                        voiceName = voice.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
-                        File edgeCache = edgeCacheFile(chunk, st, voice);
-                        if (edgeCache != null) {
-                            try {
-                                if (edgeCache.exists()) edgeCache.delete();
-                                if (tmp.renameTo(edgeCache)) return edgeCache;
-                            } catch (Exception ignored) {
-                            }
+            long t0 = SystemClock.elapsedRealtime();
+            for (int vi = 0; vi < voices.length; vi++) {
+                String voice = voices[vi];
+                if (myGen != generation || destroyed) return null;
+                File tmp = new File(cacheDir, "tmp_edge_" + System.nanoTime() + ".mp3");
+                boolean ok = EdgeTts.synthesize(chunk, voice, null, st.edgeRate, st.pitchHz, st.volumePct, tmp);
+                if (ok && tmp.exists() && tmp.length() > 1200) {
+                    edgeDownUntil = 0L;
+                    voiceName = voiceLabel(voice);
+                    File edgeCache = edgeCacheFile(chunk, st, voice);
+                    if (edgeCache != null) {
+                        try {
+                            if (edgeCache.exists()) edgeCache.delete();
+                            if (tmp.renameTo(edgeCache)) return edgeCache;
+                        } catch (Exception ignored) {
                         }
-                        return tmp;
                     }
-                    try { tmp.delete(); } catch (Exception ignored) {}
+                    return tmp;
                 }
-                if (attempt == 0) {
-                    try { Thread.sleep(260); } catch (Exception ignored) {}
-                }
+                try { tmp.delete(); } catch (Exception ignored) {}
+                // 主声线若已耗时超过 2.5 秒，直接走快速兜底，不再叠加第二轮等待
+                if (SystemClock.elapsedRealtime() - t0 > 2500L) break;
             }
-            // 仅短暂降级 25 秒，网络恢复后立刻回到自然神经女声
+            // 仅短暂降级 12 秒，网络恢复后立刻回到自然神经声线
             edgeDownUntil = System.currentTimeMillis() + EDGE_COOLDOWN_MS;
         }
         if (myGen != generation || destroyed) return null;
@@ -423,9 +428,31 @@ public final class AiSpeaker {
         return fetchBaiduToFile(chunk, st.spd, bdCache);
     }
 
+    /** 当前生效的声线顺序：导入样本学到的音色 → 晓晓 → 晓伊（去重）。 */
+    private String[] voiceChain() {
+        VoiceProfile p = profile;
+        if (p == null || !p.enabled || p.voice == null || p.voice.trim().isEmpty()) return EDGE_VOICES;
+        String v = p.voice.trim();
+        List<String> out = new ArrayList<>();
+        out.add(v);
+        for (String x : EDGE_VOICES) if (!x.equals(v)) out.add(x);
+        return out.toArray(new String[0]);
+    }
+
+    private String voiceLabel(String voice) {
+        VoiceProfile p = profile;
+        if (p != null && p.enabled && voice != null && voice.equals(p.voice)) {
+            return "导入音色·" + (p.label == null || p.label.isEmpty() ? "自定义" : p.label);
+        }
+        if (voice != null && voice.contains("Xiaoyi")) return "晓伊·神经女声";
+        if (voice != null && voice.contains("Yunxi")) return "云希·神经男声";
+        if (voice != null && voice.contains("Yunyang")) return "云扬·神经男声";
+        return "晓晓·神经女声";
+    }
+
     private File edgeCacheFile(String chunk, Style st, String voice) {
         try {
-            String key = "edge_v2_" + voice + "_" + st.edgeRate + "_" + st.pitchHz + "_"
+            String key = "edge_v4_" + voice + "_" + st.edgeRate + "_" + st.pitchHz + "_" + st.volumePct + "_"
                     + chunk.hashCode() + "_" + chunk.length();
             return new File(cacheDir, key + ".mp3");
         } catch (Exception e) {
@@ -449,8 +476,8 @@ public final class AiSpeaker {
         try {
             String url = String.format(Locale.US, BAIDU_ENDPOINT, spd, URLEncoder.encode(chunk, "UTF-8"));
             c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(3000);
-            c.setReadTimeout(6000);
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(4000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36");
             c.setRequestProperty("Accept", "audio/mpeg,audio/*;q=0.9,*/*;q=0.5");
@@ -514,9 +541,18 @@ public final class AiSpeaker {
             playingFile = file;
             String fn = file.getName();
             if (fn.startsWith("edge_")) {
-                voiceName = fn.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
-            } else if (fn.startsWith("bd_")) {
-                voiceName = "在线女声·度小美";
+                VoiceProfile p = profile;
+                if (p != null && p.enabled && p.voice != null && fn.contains(p.voice)) {
+                    voiceName = "导入音色·" + (p.label == null || p.label.isEmpty() ? "自定义" : p.label);
+                } else if (fn.contains("Xiaoyi")) {
+                    voiceName = "晓伊·神经女声";
+                } else if (fn.contains("Yunxi")) {
+                    voiceName = "云希·神经男声";
+                } else if (fn.contains("Yunyang")) {
+                    voiceName = "云扬·神经男声";
+                } else {
+                    voiceName = "晓晓·神经女声";
+                }
             } else {
                 voiceName = "在线女声·度小美";
             }
@@ -626,7 +662,7 @@ public final class AiSpeaker {
         String out = text == null ? "" : text.trim();
         if (out.isEmpty()) return "";
         // 去掉协议动作块、Markdown、链接、表情符号
-        out = out.replaceAll("\\[(?:PLAY|PLAYLIST|PAUSE|RESUME|NEXT|PREV|FAVORITE|OPEN_PLAYER|OPEN|REMEMBER|PLAY_QUERY|LYRIC|ISLAND|VOLUME|PIP|FULLSCREEN|SEEK|LOOP|MODE)[^\\]]*\\]", "");
+        out = out.replaceAll("\\[(?:PLAY|PLAYLIST|PAUSE|RESUME|NEXT|PREV|FAVORITE|OPEN_PLAYER|OPEN|REMEMBER|PLAY_QUERY|LYRIC|ISLAND|VOLUME|PIP|FULLSCREEN|SEEK|LOOP|MODE|SEARCH|PLAY_INDEX|RECOGNIZE|SOURCE|LYRIC_POS)[^\\]]*\\]", "");
         out = out.replaceAll("https?://\\S+", "");
         out = out.replace("**", "").replace("__", "").replace("`", "")
                 .replace("#", "").replace("*", "");
@@ -679,32 +715,43 @@ public final class AiSpeaker {
 
     private static final class Style {
         int spd;       // 百度回退源语速档位
-        int edgeRate;  // Edge 晓晓 SSML 语速百分比
-        int pitchHz;   // Edge 晓晓 SSML 音高 Hz
+        int edgeRate;  // Edge SSML 语速百分比
+        int pitchHz;   // Edge SSML 音高 Hz
+        int volumePct; // Edge SSML 音量起伏百分比
 
-        Style(int spd, int edgeRate, int pitchHz) {
+        Style(int spd, int edgeRate, int pitchHz, int volumePct) {
             this.spd = spd;
             this.edgeRate = edgeRate;
             this.pitchHz = pitchHz;
+            this.volumePct = volumePct;
         }
     }
 
-    private static Style styleOf(String text) {
+    private Style styleOf(String text) {
         String t = text == null ? "" : text;
-        // 温柔/难过语境：放慢一点、音高更柔
+        Style raw;
+        // 温柔/难过语境：放慢一点、音高更柔、音量更收
         if (t.matches("(?s).*(难过|伤心|抱歉|对不起|心疼|别哭|晚安|累了|辛苦|抱抱|想你|舍不得).*")) {
-            return new Style(3, -4, -2);
-        }
-        // 开心/兴奋语境：语速微快、音高更亮
-        if (t.matches("(?s).*(哈哈|开心|太棒|好耶|恭喜|厉害|喜欢|爱死|耶[！!]|真棒|太好了).*")
+            raw = new Style(3, -6, -4, -6);
+        } else if (t.matches("(?s).*(哈哈|开心|太棒|好耶|恭喜|厉害|喜欢|爱死|耶[！!]|真棒|太好了).*")
                 || t.indexOf('！') >= 0 || t.indexOf('!') >= 0) {
-            return new Style(5, 7, 8);
+            // 开心/兴奋语境：语速更轻快、音高更亮、音量抬起
+            raw = new Style(5, 9, 12, 8);
+        } else if (t.indexOf('？') >= 0 || t.indexOf('?') >= 0) {
+            // 疑问句：句尾轻扬
+            raw = new Style(4, 4, 7, 2);
+        } else {
+            raw = new Style(4, 2, 0, 0);
         }
-        // 疑问句：句尾轻扬
-        if (t.indexOf('？') >= 0 || t.indexOf('?') >= 0) {
-            return new Style(4, 3, 5);
+        // 导入了参考音频：按样本的能量起伏幅度放大/收紧情绪动态，并叠上样本音高/语速偏移
+        VoiceProfile p = profile;
+        if (p != null && p.enabled) {
+            float e = Math.max(0.70f, Math.min(1.70f, p.energy));
+            raw.edgeRate = Math.max(-35, Math.min(45, Math.round(raw.edgeRate * e) + p.ratePct));
+            raw.pitchHz = Math.max(-90, Math.min(90, Math.round(raw.pitchHz * e) + p.pitchHz));
+            raw.volumePct = Math.max(-18, Math.min(18, Math.round(raw.volumePct * e) + p.volumePct));
         }
-        return new Style(4, 2, 0);
+        return raw;
     }
 
     // ==================== 本机女声兜底（保留原有择优逻辑） ====================

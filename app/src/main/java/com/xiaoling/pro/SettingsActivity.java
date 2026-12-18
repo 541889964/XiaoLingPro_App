@@ -9,13 +9,14 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
-
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class SettingsActivity extends AppCompatActivity {
 
     private static final int REQ_OVERLAY = 201;
     private ActivityResultLauncher<Boolean> pickVideo;
+    private ActivityResultLauncher<String> pickVoiceSample;
     private BackdropVideo backdrop;
 
     @Override
@@ -30,6 +31,24 @@ public class SettingsActivity extends AppCompatActivity {
             getSharedPreferences("player_prefs", MODE_PRIVATE).edit()
                     .putString("folia_video", uri.toString()).apply();
             Toast.makeText(this, "视频底色已更新，去播放页切换 Folia 查看", Toast.LENGTH_LONG).show();
+        });
+
+        pickVoiceSample = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+            if (uri == null) return;
+            final TextView btn = findViewById(R.id.btnVoiceSample);
+            if (btn != null) btn.setText("朗读音色 · 正在分析导入的音频…");
+            VoiceProfile.importSample(this, uri, new VoiceProfile.Callback() {
+                @Override public void onDone(VoiceProfile p, String summary) {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshVoiceSampleLabel();
+                    Toast.makeText(SettingsActivity.this, summary + "，现在对她说句话就能听到", Toast.LENGTH_LONG).show();
+                }
+                @Override public void onError(String message) {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshVoiceSampleLabel();
+                    Toast.makeText(SettingsActivity.this, "导入失败：" + message, Toast.LENGTH_LONG).show();
+                }
+            });
         });
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
@@ -54,6 +73,27 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnFoliaVideo).setOnClickListener(v -> pickVideo.launch(true));
+        final TextView btnVoice = findViewById(R.id.btnVoiceSample);
+        if (btnVoice != null) {
+            refreshVoiceSampleLabel();
+            btnVoice.setOnClickListener(v -> Sheet.show(this, "朗读音色",
+                    new String[]{"music", "reload", "refresh"},
+                    new String[]{"导入音频（变成音频里的声音，带情感起伏）", "恢复默认神经女声", "当前：" + VoiceProfile.describe(this)},
+                    which -> {
+                        if (which == 0) {
+                            pickVoiceSample.launch("audio/*");
+                        } else if (which == 1) {
+                            VoiceProfile.reset(this);
+                            refreshVoiceSampleLabel();
+                            Toast.makeText(this, "已恢复默认晓晓神经女声", Toast.LENGTH_SHORT).show();
+                        }
+                    }));
+            btnVoice.setOnLongClickListener(v -> {
+                pickVoiceSample.launch("audio/*");
+                return true;
+            });
+        }
+
 
         Switch swShake = findViewById(R.id.swShake);
         swShake.setChecked(getSharedPreferences("app_prefs", MODE_PRIVATE)
@@ -346,5 +386,11 @@ public class SettingsActivity extends AppCompatActivity {
             sw.setChecked(ok);
             if (ok) startService(new Intent(this, LyricService.class));
         }
+    }
+
+    private void refreshVoiceSampleLabel() {
+        TextView btn = findViewById(R.id.btnVoiceSample);
+        if (btn == null) return;
+        btn.setText("朗读音色 · " + VoiceProfile.describe(this) + "（点按导入）");
     }
 }

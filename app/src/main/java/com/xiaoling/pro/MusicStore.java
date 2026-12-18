@@ -1,6 +1,7 @@
 package com.xiaoling.pro;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 
 import org.json.JSONArray;
@@ -16,6 +17,8 @@ import java.util.List;
 public class MusicStore {
 
     private static final String PREF = "xlp_store";
+    /** AI 歌单新增/删除时发出，首页监听后立即重绘，无需大退重进。 */
+    public static final String ACTION_AI_PLAYLISTS = "com.xiaoling.pro.AI_PLAYLISTS_CHANGED";
     private static final String SEP = "\u0001";
 
     private static SharedPreferences sp(Context c) {
@@ -193,6 +196,15 @@ public class MusicStore {
         public List<String[]> songs = new ArrayList<>();
     }
 
+    private static void notifyPlaylistsChanged(Context c) {
+        try {
+            Intent i = new Intent(ACTION_AI_PLAYLISTS);
+            i.setPackage(c.getPackageName());
+            c.sendBroadcast(i);
+        } catch (Exception ignored) {
+        }
+    }
+
     private static List<Playlist> readPlaylists(Context c) {
         List<Playlist> out = new ArrayList<>();
         try {
@@ -275,6 +287,7 @@ public class MusicStore {
         all.add(0, p);
         while (all.size() > 16) all.remove(all.size() - 1);
         writePlaylists(c, all);
+        notifyPlaylistsChanged(c);
         return p;
     }
 
@@ -287,7 +300,10 @@ public class MusicStore {
                 changed = true;
             }
         }
-        if (changed) writePlaylists(c, all);
+        if (changed) {
+            writePlaylists(c, all);
+            notifyPlaylistsChanged(c);
+        }
         return changed;
     }
 

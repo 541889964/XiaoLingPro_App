@@ -79,9 +79,9 @@ public final class EdgeTts {
     private static final int CS64_ADJUSTMENT1 = 0x0B1A0000;
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
 
@@ -326,14 +326,22 @@ public final class EdgeTts {
      */
     public static boolean synthesize(String text, String voice, String style,
                                      int ratePercent, int pitchHz, File outFile) {
+        return synthesize(text, voice, style, ratePercent, pitchHz, 0, outFile);
+    }
+
+    /** 带音量起伏的版本：volumePercent 如 +8/-6，用于情绪轻响变化。 */
+    public static boolean synthesize(String text, String voice, String style,
+                                     int ratePercent, int pitchHz, int volumePercent, File outFile) {
         if (text == null || text.trim().isEmpty() || outFile == null) return false;
         String v = voice == null || voice.trim().isEmpty() ? "zh-CN-XiaoxiaoNeural" : voice.trim();
         String clean = text.replaceAll("[\\x00-\\x08\\x0b-\\x1f]", " ").trim();
         final String finalText = clean;
         String rate = (ratePercent >= 0 ? "+" : "") + ratePercent + "%";
         String pitch = (pitchHz >= 0 ? "+" : "") + pitchHz + "Hz";
+        int vol = Math.max(-24, Math.min(24, volumePercent));
+        String volume = (vol >= 0 ? "+" : "") + vol + "%";
         String esc = escapeXml(finalText);
-        String body = "<prosody pitch='" + pitch + "' rate='" + rate + "' volume='+0%'>" + esc + "</prosody>";
+        String body = "<prosody pitch='" + pitch + "' rate='" + rate + "' volume='" + volume + "'>" + esc + "</prosody>";
         // Edge 免费端点不接受 mstts:express-as 情感标签（会报 SSML is invalid），
         // 自然度交给晓晓神经声线本身，再用轻微的语速/音高做情绪变化。
         String ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
@@ -473,7 +481,7 @@ public final class EdgeTts {
         boolean ok = false;
         try {
             ws = CLIENT.newWebSocket(req, listener);
-            boolean finished = done.await(17, TimeUnit.SECONDS);
+            boolean finished = done.await(6500, TimeUnit.MILLISECONDS);
             if (finished && turnEnded.get() && !failed.get() && audioBytes[0] > 512 && tmp.exists()) {
                 if (outFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
