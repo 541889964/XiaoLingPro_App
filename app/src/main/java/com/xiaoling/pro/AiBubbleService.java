@@ -5,10 +5,12 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
@@ -56,6 +58,7 @@ public class AiBubbleService extends Service {
 
     private static final String PREFS = "ai_bubble_pos";
     private static volatile boolean running = false;
+    private static volatile AiBubbleService sInstance = null;
 
     private WindowManager wm;
     private AiPetView pet;
@@ -106,6 +109,12 @@ public class AiBubbleService extends Service {
     private Runnable typingRunnable;
     private TextView streamingBubble;
     private AiTask currentTask;
+    private BroadcastReceiver shotReceiver;
+    private boolean shotFlowActive = false;
+    private String shotPrompt = "";
+    private boolean shotHidPet = false;
+    private boolean shotHidCaption = false;
+    private boolean shotHidPanel = false;
 
     // 语音识别
     private LocalAsr localAsr;
@@ -148,6 +157,25 @@ public class AiBubbleService extends Service {
         return running;
     }
 
+    /** AI 页截屏时也把桌宠/字幕/悬浮面板藏起来，不让它们出现在截给 AI 的画面里 */
+    public static void hideOverlaysForShot() {
+        final AiBubbleService s = sInstance;
+        if (s != null) {
+            s.ui.post(() -> {
+                if (!s.destroyed) s.hideShotOverlays();
+            });
+        }
+    }
+
+    public static void restoreOverlaysAfterShot() {
+        final AiBubbleService s = sInstance;
+        if (s != null) {
+            s.ui.post(() -> {
+                if (!s.destroyed) s.restoreShotOverlays();
+            });
+        }
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -180,6 +208,8 @@ public class AiBubbleService extends Service {
             stopSelf();
             return;
         }
+        sInstance = this;
+        registerShotReceiver();
         speaker = new AiSpeaker(this);
         speaker.setListener(new AiSpeaker.Listener() {
             @Override public void onSpeakStart(String text, String voice) {
@@ -1232,6 +1262,11 @@ public class AiBubbleService extends Service {
             handleExplicitLinkRequest(t);
             return;
         }
+        // 截图问小灵：说“截图 / 看看我现在屏幕”时，先截当前屏幕再发给 AI 看图
+        if (ScreenShot.isRequest(t)) {
+            handleScreenshotRequest(t);
+            return;
+        }
         if (listening) cancelListening();
         pauseMusicForVoice();
         if (speaker != null) speaker.stop();
@@ -1381,10 +1416,219 @@ public class AiBubbleService extends Service {
                 });
     }
 
+    // ==================== 截图问小灵 ====================
+
+    private void registerShotReceiver() {
+        if (shotReceiver != null) return;
+        shotReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || destroyed) return;
+                String src = intent.getStringExtra(ScreenShot.EXTRA_SOURCE);
+                if (src != null && !ScreenShot.SOURCE_BUBBLE.equals(src)) return;
+                if (ScreenShot.ACTION_SHOT_READY.equals(intent.getAction())) {
+                    onShotReady(intent.getStringExtra(ScreenShot.EXTRA_PATH), intent.getStringExtra(ScreenShot.EXTRA_PROMPT));
+                } else if (ScreenShot.ACTION_SHOT_FAILED.equals(intent.getAction())) {
+                    onShotFailed(intent.getStringExtra(ScreenShot.EXTRA_ERROR));
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(ScreenShot.ACTION_SHOT_READY);
+        f.addAction(ScreenShot.ACTION_SHOT_FAILED);
+        ScreenCaptureActivity.registerShotReceiver(this, shotReceiver, f);
+    }
+
+    /** 截屏前先藏起自己的桌宠/字幕/悬浮面板，免得被拍进要发给 AI 的截图里。 */
+    private void hideShotOverlays() {
+        try {
+            if (panelOpen && panelRoot != null) {
+                panelRoot.setVisibility(View.INVISIBLE);
+                shotHidPanel = true;
+            }
+            if (pet != null && pet.getVisibility() == View.VISIBLE) {
+                pet.setVisibility(View.INVISIBLE);
+                shotHidPet = true;
+            }
+            if (captionView != null && captionAttached) {
+                captionView.setVisibility(View.INVISIBLE);
+                shotHidCaption = true;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void restoreShotOverlays() {
+        try {
+            if (shotHidPanel) {
+                if (panelRoot != null) panelRoot.setVisibility(View.VISIBLE);
+                shotHidPanel = false;
+            }
+            if (shotHidCaption) {
+                if (captionView != null && captionAttached) captionView.setVisibility(View.VISIBLE);
+                shotHidCaption = false;
+            }
+            if (shotHidPet) {
+                if (pet != null) pet.setVisibility(panelOpen ? View.INVISIBLE : View.VISIBLE);
+                shotHidPet = false;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void handleScreenshotRequest(String t) {
+        if (listening) cancelListening();
+        pauseMusicForVoice();
+        if (speaker != null) speaker.stop();
+        streamVoicePrefix = "";
+        pendingVoiceRest = "";
+        voicePlayerActive = false;
+        setPetSpeaking(false);
+        AiChatStore.append(this, "user", t);
+        if (panelOpen) {
+            addBubble(true, t);
+            TextView placeholder = addBubble(false, "📷 正在截取当前屏幕，系统弹窗点「允许 / 开始录制」就行…");
+            streamingBubble = placeholder;
+            scrollBottom(true);
+        } else {
+            streamingBubble = null;
+            showCaption("📷 正在截取当前屏幕，系统弹窗点「允许 / 开始录制」就行…", 0);
+        }
+        shotPrompt = t;
+        shotFlowActive = true;
+        busy = true;
+        updateMicUi();
+        updateStatusIdle();
+        setPetThinking(true);
+        hideShotOverlays();
+        ScreenShot.launch(this, t, ScreenShot.SOURCE_BUBBLE);
+    }
+
+    private void onShotReady(String path, String prompt) {
+        if (!shotFlowActive) return;
+        restoreShotOverlays();
+        if (path == null || path.trim().isEmpty()) {
+            onShotFailed("截图文件没有生成，请再试一次");
+            return;
+        }
+        shotFlowActive = false;
+        final String ask = (prompt == null || prompt.trim().isEmpty()) ? shotPrompt : prompt.trim();
+        if (streamingBubble != null && panelOpen) streamingBubble.setText("🖼 已截好，正在看懂屏幕内容…");
+        else if (!panelOpen && !destroyed) showCaption("🖼 已截好，小灵正在看懂屏幕…", 0);
+        scrollBottom(true);
+        String convId = AiChatStore.current(this).convId;
+        String protocol = AiAgent.buildProtocol(this);
+        String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
+        boolean networking = AiSettings.on(this, AiSettings.WEB);
+        currentTask = AiAgent.startWithImage(this, ask, path, protocol, convId, recent, networking,
+                new AiAgent.Listener() {
+                    @Override
+                    public void onStatus(String status) {
+                        if (streamingBubble != null && panelOpen) {
+                            streamingBubble.setText(status == null ? "正在看图…" : status);
+                            scrollBottom(true);
+                        } else if (!panelOpen && !destroyed) {
+                            showCaption("🖼 " + (status == null ? "正在看图…" : status), 0);
+                        }
+                    }
+
+                    @Override
+                    public void onDelta(String textSoFar) {
+                        if (streamingBubble != null && panelOpen) {
+                            streamingBubble.setText(textSoFar);
+                            scrollBottom(true);
+                        } else if (!panelOpen && !destroyed && textSoFar != null) {
+                            showCaption(textSoFar.trim(), 0);
+                        }
+                    }
+
+                    @Override
+                    public void onDone(String reply, String newConvId) {
+                        if (currentTask == null) return;
+                        stopTyping();
+                        if (newConvId != null && !newConvId.isEmpty()) {
+                            AiChatStore.setConvId(AiBubbleService.this, newConvId);
+                        }
+                        String out = reply == null ? "" : reply.trim();
+                        if (out.isEmpty()) out = "我看过截图啦。";
+                        AiChatStore.append(AiBubbleService.this, "assistant", out);
+                        if (streamingBubble != null && panelOpen) streamingBubble.setText(out);
+                        streamingBubble = null;
+                        busy = false;
+                        currentTask = null;
+                        setPetThinking(false);
+                        updateMicUi();
+                        updateStatusIdle();
+                        scrollBottom(true);
+                        AiAgent.clearSilentReply();
+                        String spoken = AiSpeaker.displayText(out);
+                        if (spoken.isEmpty()) {
+                            setPetSpeaking(false);
+                            if (!panelOpen && !destroyed) showCaption("🐳 已经看完啦～", 1700);
+                        } else if (speaker != null) {
+                            pauseMusicForVoice();
+                            setPetSpeaking(true);
+                            streamVoicePrefix = "";
+                            pendingVoiceRest = "";
+                            voicePlayerActive = true;
+                            speaker.speak(out);
+                        } else {
+                            setPetSpeaking(false);
+                            if (!panelOpen && !destroyed) showCaption("🐳 " + previewText(spoken, 300), 6000);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String msg) {
+                        if (currentTask == null) return;
+                        AiAgent.clearSilentReply();
+                        streamVoicePrefix = "";
+                        pendingVoiceRest = "";
+                        voicePlayerActive = false;
+                        if (speaker != null) speaker.stop();
+                        stopTyping();
+                        if (streamingBubble != null && panelOpen) streamingBubble.setText("⚠ " + msg);
+                        streamingBubble = null;
+                        busy = false;
+                        currentTask = null;
+                        setPetThinking(false);
+                        setPetSpeaking(false);
+                        updateMicUi();
+                        updateStatusIdle();
+                        scrollBottom(true);
+                        if (!panelOpen && !destroyed) {
+                            showCaption("⚠ " + (msg == null || msg.isEmpty() ? "小灵开小差了，再说一次试试" : msg), 6500);
+                        }
+                    }
+                });
+    }
+
+    private void onShotFailed(String error) {
+        if (!shotFlowActive) return;
+        shotFlowActive = false;
+        restoreShotOverlays();
+        String msg = error == null || error.trim().isEmpty() ? "截屏没有成功，请再试一次" : error.trim();
+        AiChatStore.append(this, "assistant", "⚠ " + msg);
+        if (streamingBubble != null && panelOpen) {
+            streamingBubble.setText("⚠ " + msg);
+        }
+        streamingBubble = null;
+        busy = false;
+        currentTask = null;
+        setPetThinking(false);
+        setPetSpeaking(false);
+        updateMicUi();
+        updateStatusIdle();
+        scrollBottom(true);
+        if (!panelOpen && !destroyed) showCaption("⚠ " + msg, 6500);
+    }
+
     private void cancelGeneration() {
         AiAgent.clearSilentReply();
         if (currentTask != null) currentTask.cancel();
         currentTask = null;
+        if (shotFlowActive) restoreShotOverlays();
+        shotFlowActive = false;
         if (speaker != null) speaker.stop();
         streamVoicePrefix = "";
         pendingVoiceRest = "";
@@ -1901,8 +2145,17 @@ public class AiBubbleService extends Service {
 
     @Override
     public void onDestroy() {
+        if (sInstance == this) sInstance = null;
         running = false;
         destroyed = true;
+        shotFlowActive = false;
+        if (shotReceiver != null) {
+            try {
+                unregisterReceiver(shotReceiver);
+            } catch (Throwable ignored) {
+            }
+            shotReceiver = null;
+        }
         unregisterClipListener();
         cleanupClipProbe();
         hideCaption();

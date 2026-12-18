@@ -1,10 +1,12 @@
 package com.xiaoling.pro;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -76,6 +78,7 @@ public class AiHubActivity extends AppCompatActivity {
     private boolean voiceTurn = false;
     private boolean pendingStartVoice = false;
     private ImageView micBtn;
+    private ImageView shotBtn;
     private TextView tvVoiceLive;
     private Runnable micPulse;
     private boolean micPulseUp = false;
@@ -88,6 +91,10 @@ public class AiHubActivity extends AppCompatActivity {
     private Runnable typingRunnable;
     private boolean typing = false;
     private int typingTick = 0;
+    private BroadcastReceiver shotReceiver;
+    private boolean shotFlowActive = false;
+    private TextView shotBubble;
+    private String shotPrompt = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -105,6 +112,28 @@ public class AiHubActivity extends AppCompatActivity {
         speaker = new AiSpeaker(this);
         localAsr = LocalAsr.get(this);
         localAsr.prepare();
+        registerShotReceiver();
+    }
+
+    private void registerShotReceiver() {
+        if (shotReceiver != null) return;
+        shotReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || isFinishing() || isDestroyed()) return;
+                String src = intent.getStringExtra(ScreenShot.EXTRA_SOURCE);
+                if (src != null && !ScreenShot.SOURCE_HUB.equals(src)) return;
+                if (ScreenShot.ACTION_SHOT_READY.equals(intent.getAction())) {
+                    onShotReady(intent.getStringExtra(ScreenShot.EXTRA_PATH), intent.getStringExtra(ScreenShot.EXTRA_PROMPT));
+                } else if (ScreenShot.ACTION_SHOT_FAILED.equals(intent.getAction())) {
+                    onShotFailed(intent.getStringExtra(ScreenShot.EXTRA_ERROR));
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(ScreenShot.ACTION_SHOT_READY);
+        f.addAction(ScreenShot.ACTION_SHOT_FAILED);
+        ScreenCaptureActivity.registerShotReceiver(this, shotReceiver, f);
     }
 
     private void edgeToEdge() {
@@ -146,6 +175,7 @@ public class AiHubActivity extends AppCompatActivity {
         headerOrb = findViewById(R.id.headerOrb);
         heroOrb = findViewById(R.id.heroOrb);
         micBtn = findViewById(R.id.ivMic);
+        shotBtn = findViewById(R.id.ivShot);
         tvVoiceLive = findViewById(R.id.tvVoiceLive);
     }
 
@@ -164,6 +194,7 @@ public class AiHubActivity extends AppCompatActivity {
         glassIcon(findViewById(R.id.ivHistory), "list", 0xFFF2F8FF, 19);
         glassIcon(findViewById(R.id.ivSettings), "settings", 0xFFF2F8FF, 19);
         Icons.set(micBtn, "mic", 0xFF9FE8FF);
+        if (shotBtn != null) Icons.set(shotBtn, "camera", 0xFF9FE8FF);
         styleMicIdle();
         btnSend.setElevation(dp(4));
 
@@ -233,6 +264,18 @@ public class AiHubActivity extends AppCompatActivity {
             if (busy) cancelGeneration();
             else sendInput();
         });
+        if (shotBtn != null) {
+            shotBtn.setOnClickListener(v -> {
+                Haptics.tap(this);
+                if (busy) {
+                    toast("小灵还在忙，先等这一轮说完或点 ■ 停止");
+                    return;
+                }
+                String typed = etInput.getText().toString().trim();
+                if (typed.isEmpty()) typed = "看看我现在的屏幕里是什么";
+                beginScreenshotFlow(typed);
+            });
+        }
         etInput.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
@@ -283,6 +326,7 @@ public class AiHubActivity extends AppCompatActivity {
     private void styleMicIdle() {
         if (micBtn == null) return;
         Icons.set(micBtn, "mic", 0xFF9FE8FF);
+        if (shotBtn != null) Icons.set(shotBtn, "camera", 0xFF9FE8FF);
         micBtn.setBackground(micBg(0x1C22D3EE, 0x4D5EEBFF));
         micBtn.setAlpha(1f);
     }
@@ -480,6 +524,12 @@ public class AiHubActivity extends AppCompatActivity {
         if (t.isEmpty()) return;
         Haptics.tap(this);
 
+        // 截图问小灵：说“截图 / 看看我现在屏幕”时，先截当前屏幕再发给 AI 看图回答
+        if (ScreenShot.isRequest(t)) {
+            beginScreenshotFlow(t);
+            return;
+        }
+
         // 抖音解析：明确说“解析抖音链接”时只提取并保存背景音乐，不交给 AI 去识曲/找歌
         if (DouyinBgmSaver.isParseRequest(t)) {
             String link = DouyinParser.firstLink(t);
@@ -611,9 +661,132 @@ public class AiHubActivity extends AppCompatActivity {
                 });
     }
 
+    // ==================== 截图问小灵 ====================
+
+    private void beginScreenshotFlow(String t) {
+        if (busy) {
+            toast("小灵还在回复，先点 ■ 停止或稍等一下");
+            return;
+        }
+        String prompt = t == null ? "" : t.trim();
+        if (prompt.isEmpty()) prompt = "看看我现在的屏幕里是什么";
+        etInput.setText("");
+        welcomePanel.setVisibility(View.GONE);
+        if (welcomeScroll != null) welcomeScroll.setVisibility(View.GONE);
+        chatScroll.setVisibility(View.VISIBLE);
+        if (listening) cancelListening();
+        if (speaker != null) speaker.stop();
+        AiChatStore.append(this, "user", prompt);
+        addBubble("user", prompt);
+        final TextView placeholder = addBubble("assistant", "📷 正在截取当前屏幕，系统弹窗点「允许 / 开始录制」就行…");
+        shotBubble = placeholder;
+        typingBubble = placeholder;
+        shotPrompt = prompt;
+        shotFlowActive = true;
+        busy = true;
+        voiceTurn = false;
+        updateSendButton();
+        scrollBottom(true);
+        AiBubbleService.hideOverlaysForShot();
+        ScreenShot.launch(this, prompt, ScreenShot.SOURCE_HUB);
+    }
+
+    private void onShotReady(String path, String prompt) {
+        if (!shotFlowActive) return;
+        if (path == null || path.trim().isEmpty()) {
+            onShotFailed("截图文件没有生成，请再试一次");
+            return;
+        }
+        AiBubbleService.restoreOverlaysAfterShot();
+        shotFlowActive = false;
+        final String ask = (prompt == null || prompt.trim().isEmpty()) ? shotPrompt : prompt.trim();
+        if (shotBubble != null) shotBubble.setText("🖼 已截好，正在看清楚屏幕内容…");
+        scrollBottom(true);
+        String convId = AiChatStore.current(this).convId;
+        String protocol = AiAgent.buildProtocol(this);
+        String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
+        boolean networking = AiSettings.on(this, AiSettings.WEB);
+        currentTask = AiAgent.startWithImage(this, ask, path, protocol, convId, recent, networking,
+                new AiAgent.Listener() {
+                    @Override
+                    public void onStatus(String status) {
+                        if (shotBubble == null) return;
+                        if (typing) stopTyping();
+                        shotBubble.setText(status == null ? "正在看图…" : status);
+                        scrollBottom(true);
+                    }
+
+                    @Override
+                    public void onDelta(String textSoFar) {
+                        if (shotBubble == null) return;
+                        if (typing) stopTyping();
+                        shotBubble.setText(textSoFar);
+                        scrollBottom(true);
+                    }
+
+                    @Override
+                    public void onDone(String reply, String newConvId) {
+                        if (currentTask == null) return;
+                        stopTyping();
+                        if (newConvId != null && !newConvId.isEmpty()) {
+                            AiChatStore.setConvId(AiHubActivity.this, newConvId);
+                        }
+                        String out = reply == null ? "" : reply.trim();
+                        if (out.isEmpty()) out = "我看过截图啦。";
+                        AiChatStore.append(AiHubActivity.this, "assistant", out);
+                        if (shotBubble != null) shotBubble.setText(out);
+                        shotBubble = null;
+                        typingBubble = null;
+                        currentTask = null;
+                        busy = false;
+                        updateSendButton();
+                        scrollBottom(true);
+                        boolean shouldSpeak = voiceTurn || AiSettings.on(AiHubActivity.this, AiSettings.SPEAK);
+                        voiceTurn = false;
+                        if (shouldSpeak) speak(out);
+                    }
+
+                    @Override
+                    public void onError(String msg) {
+                        if (currentTask == null) return;
+                        stopTyping();
+                        if (shotBubble != null) shotBubble.setText("⚠ " + msg);
+                        shotBubble = null;
+                        typingBubble = null;
+                        currentTask = null;
+                        busy = false;
+                        voiceTurn = false;
+                        updateSendButton();
+                        scrollBottom(true);
+                    }
+                });
+    }
+
+    private void onShotFailed(String error) {
+        if (!shotFlowActive && shotBubble == null) return;
+        AiBubbleService.restoreOverlaysAfterShot();
+        shotFlowActive = false;
+        String msg = error == null || error.trim().isEmpty() ? "截屏没有成功，请再试一次" : error.trim();
+        if (shotBubble != null) {
+            shotBubble.setText("⚠ " + msg);
+            AiChatStore.append(this, "assistant", "⚠ " + msg);
+        } else {
+            toast(msg);
+        }
+        shotBubble = null;
+        typingBubble = null;
+        busy = false;
+        voiceTurn = false;
+        updateSendButton();
+        scrollBottom(true);
+    }
+
     private void cancelGeneration() {
         if (currentTask != null) currentTask.cancel();
         currentTask = null;
+        if (shotFlowActive) AiBubbleService.restoreOverlaysAfterShot();
+        shotFlowActive = false;
+        shotBubble = null;
         if (speaker != null) speaker.stop();
         voiceTurn = false;
         busy = false;
@@ -790,6 +963,7 @@ public class AiHubActivity extends AppCompatActivity {
                 {"下一首", "下一首"},
                 {"生成歌单", "给我生成一个适合现在听的歌单，5首左右，直接播放"},
                 {"听歌报告", "根据我的最近听歌记录，说说我的听歌口味，并推荐3首歌"},
+                {"截图问小灵", "看看我现在的屏幕里是什么"},
                 {"下载管理", "open:downloads"},
                 {"AI 记忆", "open:memory"}
         };
@@ -1815,6 +1989,13 @@ public class AiHubActivity extends AppCompatActivity {
             speaker = null;
         }
         dismissSheet();
+        if (shotReceiver != null) {
+            try {
+                unregisterReceiver(shotReceiver);
+            } catch (Throwable ignored) {
+            }
+            shotReceiver = null;
+        }
         super.onDestroy();
     }
 }

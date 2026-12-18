@@ -297,6 +297,13 @@
                     android:contentDescription="语音输入"
                     android:padding="10dp" />
 
+                <ImageView
+                    android:id="@+id/ivShot"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:contentDescription="截屏给 AI 看"
+                    android:padding="10dp" />
+
                 <EditText
                     android:id="@+id/etInput"
                     android:layout_width="0dp"

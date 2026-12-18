@@ -6,6 +6,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.nio.file.Files;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -15,7 +17,9 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
+import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -44,6 +48,7 @@ public final class AiClient {
     }
 
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -63,13 +68,45 @@ public final class AiClient {
      */
     public static Result ask(Context ctx, String token, String convId, String userText,
                              boolean networking, Delta onDelta, AiTask task) {
+        return askInternal(ctx, token, convId, userText, null, networking, onDelta, task);
+    }
+
+    /**
+     * 带一张本地截图的流式对话：先把截图上传到清言聊天图片接口，再以图片 part 发给 AI 看图回答。
+     * 必须在工作线程调用。
+     */
+    public static Result askWithImage(Context ctx, String token, String convId, String userText,
+                                      String imagePath, boolean networking, Delta onDelta, AiTask task) {
+        Result out = new Result();
+        if (task != null && task.isCanceled()) {
+            out.canceled = true;
+            return out;
+        }
+        JSONObject imageItem;
+        try {
+            imageItem = uploadImage(token, imagePath, task);
+        } catch (Exception e) {
+            if (task != null && task.isCanceled()) {
+                out.canceled = true;
+                return out;
+            }
+            out.status = 0;
+            String m = e.getMessage();
+            out.error = "截图上传失败" + (m == null || m.isEmpty() ? "" : "：" + m);
+            return out;
+        }
+        return askInternal(ctx, token, convId, userText, imageItem, networking, onDelta, task);
+    }
+
+    private static Result askInternal(Context ctx, String token, String convId, String userText,
+                                      JSONObject imageItem, boolean networking, Delta onDelta, AiTask task) {
         Result out = new Result();
         if (task != null && task.isCanceled()) {
             out.canceled = true;
             return out;
         }
         try {
-            Request req = buildRequest(token, convId, userText, networking);
+            Request req = buildRequest(token, convId, userText, networking, imageItem);
             Call call = HTTP.newCall(req);
             if (task != null) task.attach(call);
             Response resp = call.execute();
@@ -182,10 +219,11 @@ public final class AiClient {
     }
 
     private static Request buildRequest(String token, String convId, String userText,
-                                        boolean networking) throws Exception {
+                                        boolean networking, JSONObject imageItem) throws Exception {
         JSONObject body = new JSONObject();
         body.put("assistant_id", RemoteConfig.aiAssistantId());
         body.put("conversation_id", convId == null ? "" : convId);
+        body.put("project_id", "");
         body.put("chat_type", "user_chat");
 
         JSONArray msgs = new JSONArray();
@@ -196,6 +234,15 @@ public final class AiClient {
         co.put("type", "text");
         co.put("text", userText == null ? "" : userText);
         content.put(co);
+        if (imageItem != null) {
+            // 与网页端逐字对齐的图片块：type=image + image:[{file_name,file_id,image_url,file_size,order}]
+            JSONArray arr = new JSONArray();
+            arr.put(imageItem);
+            JSONObject imgPart = new JSONObject();
+            imgPart.put("type", "image");
+            imgPart.put("image", arr);
+            content.put(imgPart);
+        }
         m.put("content", content);
         msgs.put(m);
         body.put("messages", msgs);
@@ -210,7 +257,7 @@ public final class AiClient {
 
         JSONObject meta = new JSONObject();
         meta.put("is_test", false);
-        meta.put("input_question_type", "xxxx");
+        meta.put("input_question_type", imageItem != null ? "image_upload" : "xxxx");
         meta.put("channel", "");
         meta.put("chat_mode", "");
         // 桌宠语音对话优先首字速度：关掉深度思考，换更快的轻量模型，避免等十几秒才出声
@@ -221,18 +268,93 @@ public final class AiClient {
         body.put("meta_data", meta);
 
         String api = RemoteConfig.aiApi();
+        Request.Builder rb = new Request.Builder()
+                .url(api)
+                .post(RequestBody.create(body.toString(), JSON));
+        applySignedHeaders(rb, token);
+        rb.header("Content-Type", "application/json; charset=utf-8")
+                .header("Accept", "text/event-stream");
+        return rb.build();
+    }
+
+    /** 上传本地截图到清言聊天图片接口，返回消息 image part 需要的字段。 */
+    private static JSONObject uploadImage(String token, String imagePath, AiTask task) throws Exception {
+        if (imagePath == null || imagePath.trim().isEmpty()) throw new Exception("截图文件不存在");
+        File file = new File(imagePath);
+        if (!file.exists() || !file.isFile() || file.length() == 0) throw new Exception("截图文件为空");
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        String fileName = file.getName();
+        if (fileName == null || fileName.isEmpty()) fileName = "screenshot.jpg";
+        MultipartBody.Builder mb = new MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("from", "chat")
+                .addFormDataPart("assistant_id", RemoteConfig.aiAssistantId())
+                .addFormDataPart("file", fileName, RequestBody.create(bytes, JPEG));
+        Request.Builder rb = new Request.Builder()
+                .url(uploadUrl())
+                .post(mb.build());
+        applySignedHeaders(rb, token);
+        rb.header("Accept", "application/json")
+                .header("Referer", "https://chatglm.cn/")
+                .header("Origin", "https://chatglm.cn")
+                .header("X-App-Fr", "default");
+        Call call = HTTP.newCall(rb.build());
+        if (task != null) task.attach(call);
+        Response resp = call.execute();
+        try {
+            int code = resp.code();
+            ResponseBody body = resp.body();
+            String text = body == null ? "" : body.string();
+            if (code != 200) {
+                String snippet = text.length() > 180 ? text.substring(0, 180) : text;
+                throw new Exception("HTTP " + code + (snippet.isEmpty() ? "" : "：" + snippet));
+            }
+            JSONObject root = new JSONObject(text);
+            JSONObject result = root.optJSONObject("result");
+            if (result == null || result.optString("file_url", "").isEmpty()) {
+                String msg = root.optString("message", "上传接口没有返回图片地址");
+                throw new Exception(msg);
+            }
+            JSONObject item = new JSONObject();
+            item.put("file_name", result.optString("file_name", fileName));
+            item.put("file_id", result.optString("file_id", ""));
+            item.put("image_url", result.optString("file_url", ""));
+            item.put("file_size", result.optLong("file_size", bytes.length));
+            item.put("order", 0);
+            return item;
+        } finally {
+            try {
+                resp.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String uploadUrl() {
+        try {
+            HttpUrl u = HttpUrl.parse(RemoteConfig.aiApi());
+            if (u != null) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(u.scheme()).append("://").append(u.host());
+                boolean https = "https".equalsIgnoreCase(u.scheme());
+                if ((https && u.port() != 443) || (!https && u.port() != 80)) {
+                    sb.append(':').append(u.port());
+                }
+                sb.append("/chatglm/productivity-api/file/chat_upload");
+                return sb.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        return "https://chatglm.cn/chatglm/productivity-api/file/chat_upload";
+    }
+
+    private static void applySignedHeaders(Request.Builder rb, String token) {
         String secret = RemoteConfig.aiSecret();
         String dev = deviceId(token);
         String ts = perturbedTimestamp();
         String nonce = UUID.randomUUID().toString();
         String sign = md5(ts + "-" + nonce + "-" + secret);
-
-        Request.Builder rb = new Request.Builder()
-                .url(api)
-                .post(RequestBody.create(body.toString(), JSON))
-                .header("Content-Type", "application/json; charset=utf-8")
-                .header("Accept", "text/event-stream")
-                .header("Authorization", "Bearer " + token)
+        rb.header("Authorization", "Bearer " + token)
                 .header("User-Agent", "okhttp/4.12.0 DeviceId/" + dev)
                 .header("X-Device-Id", dev)
                 .header("X-App-Platform", "android")
@@ -241,7 +363,6 @@ public final class AiClient {
                 .header("X-Nonce", nonce)
                 .header("X-Sign", sign)
                 .header("X-Request-Id", nonce.replace("-", ""));
-        return rb.build();
     }
 
     private static String deviceId(String token) {

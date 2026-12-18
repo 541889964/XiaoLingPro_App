@@ -49,6 +49,139 @@ public final class AiAgent {
         return task;
     }
 
+    /**
+     * 截图问小灵：把刚截下来的屏幕截图发给 AI 看图，再照常解析动作、执行并收尾。
+     * 必须在回调里处理线程切换（内部已切主线程）。
+     */
+    public static AiTask startWithImage(final Context ctx, final String userText, final String imagePath,
+                                        final String protocol, final String convId, final String recent,
+                                        final boolean networking, final Listener listener) {
+        final AiTask task = new AiTask();
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> runWithImage(app, userText, imagePath, protocol, convId, recent, networking, listener, task),
+                "ai-agent-shot").start();
+        return task;
+    }
+
+    private static void runWithImage(Context ctx, String userText, String imagePath, String protocol,
+                                     String convId, String recent, boolean networking, Listener listener, AiTask task) {
+        if (task.isCanceled()) return;
+        try {
+            String token = AiAuth.activeToken(ctx);
+            if (token.isEmpty()) {
+                emitDone(listener, task,
+                        "我现在还没连上 AI 大脑。点右上角「设置」或顶部状态，可以输入访问密码解锁共享 token，也可以粘贴自己的 token。",
+                        convId);
+                return;
+            }
+            long expire = RemoteConfig.aiExpire();
+            if (expire > 0 && System.currentTimeMillis() > expire && !AiAuth.usingCustom(ctx)) {
+                AiAuth.invalidate(ctx);
+                RemoteConfig.refreshNow(ctx);
+                sleep(900);
+                token = AiAuth.activeToken(ctx);
+                if (token.isEmpty()) {
+                    emitDone(listener, task, "共享 token 已过期，请点右上角更换或解锁新的 token。", convId);
+                    return;
+                }
+            }
+
+            String ask = userText == null ? "" : userText.trim();
+            if (ask.isEmpty() || isPureShotAsk(ask)) {
+                ask = "看看我现在手机屏幕里是什么，把关键内容告诉我";
+            }
+            StringBuilder payload = new StringBuilder();
+            if (protocol != null && !protocol.isEmpty()) payload.append(protocol).append("\n");
+            if (recent != null && !recent.isEmpty()) {
+                payload.append("\n【最近对话（供衔接，不要复述）】\n").append(recent);
+            }
+            payload.append("\n【这一次用户发来了刚刚截取的当前手机屏幕截图，已附在消息里；请先看清截图内容，再结合用户请求回答或执行操作；看不清就直接说看不清，不要编造。】");
+            payload.append("\n---\n用户请求：").append(ask);
+
+            emitStatus(listener, task, "正在看图…");
+            AiClient.Result r = askWithImageWithRetry(ctx, token, convId, payload.toString(), imagePath,
+                    networking, listener, task);
+            if (task.isCanceled()) return;
+            if (!r.ok()) {
+                emitError(listener, task, friendlyError(r));
+                return;
+            }
+
+            String full = r.text == null ? "" : r.text;
+            String cid = r.convId == null ? "" : r.convId;
+            int rounds = 0;
+            while (rounds < MAX_ROUNDS && !task.isCanceled()) {
+                List<Action> acts = parseActions(full);
+                if (acts.isEmpty()) break;
+                emitStatus(listener, task, "正在执行…");
+                String result = executeActions(ctx, acts, task, listener);
+                if (task.isCanceled()) return;
+                rounds++;
+
+                String follow = "动作执行结果：" + result
+                        + "\n请根据执行结果用自然中文回复用户（一两句就够），不要输出任何动作块。";
+                String t2 = AiAuth.activeToken(ctx);
+                if (t2.isEmpty()) t2 = token;
+                AiClient.Result r2 = askWithRetry(ctx, t2, cid, follow, networking,
+                        listener, task, true);
+                if (task.isCanceled()) return;
+                if (!r2.ok()) {
+                    String prefix = cleanDisplay(full);
+                    String fallback = prefix.isEmpty() ? result : prefix + "\n" + result;
+                    emitDone(listener, task, fallback, cid);
+                    return;
+                }
+                full = r2.text == null ? "" : r2.text;
+                if (r2.convId != null && !r2.convId.isEmpty()) cid = r2.convId;
+            }
+
+            if (task.isCanceled()) return;
+            String visible = cleanDisplay(full);
+            if (visible.isEmpty()) visible = "我看过截图啦。";
+            emitDone(listener, task, visible, cid);
+        } catch (Throwable t) {
+            if (!task.isCanceled()) emitError(listener, task, "出了点问题：" + t.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean isPureShotAsk(String t) {
+        String s = t == null ? "" : t.replace(" ", "");
+        s = s.replace("一下", "").replace("帮我", "").replace("请你", "").replace("小灵", "")
+                .replace("看看", "").replace("看", "").replace("截图", "").replace("截屏", "")
+                .replace("当前", "").replace("屏幕", "").replace("界面", "").replace("页面", "")
+                .replace("这个", "").replace("我的", "").replace("手机", "").replace("现在的", "");
+        StringBuilder rest = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetterOrDigit(c) || (c >= 0x4E00 && c <= 0x9FFF)) rest.append(c);
+        }
+        return rest.length() == 0;
+    }
+
+    private static AiClient.Result askWithImageWithRetry(Context ctx, String token, String convId,
+                                                         String text, String imagePath, boolean networking,
+                                                         Listener listener, AiTask task) {
+        AiClient.Result r = AiClient.askWithImage(ctx, token, convId, text, imagePath, networking,
+                partial -> {
+                    String clean = cleanDisplay(partial);
+                    if (!clean.isEmpty()) emitDelta(listener, task, clean);
+                }, task);
+        if (r.status == 401 && !AiAuth.usingCustom(ctx) && !task.isCanceled()) {
+            AiAuth.invalidate(ctx);
+            RemoteConfig.refreshNow(ctx);
+            sleep(900);
+            String t = AiAuth.activeToken(ctx);
+            if (!t.isEmpty()) {
+                r = AiClient.askWithImage(ctx, t, convId, text, imagePath, networking,
+                        partial -> {
+                            String clean = cleanDisplay(partial);
+                            if (!clean.isEmpty()) emitDelta(listener, task, clean);
+                        }, task);
+            }
+        }
+        return r;
+    }
+
     private static void run(Context ctx, String userText, String protocol, String convId,
                             String recent, boolean networking, Listener listener, AiTask task) {
         if (task.isCanceled()) return;
