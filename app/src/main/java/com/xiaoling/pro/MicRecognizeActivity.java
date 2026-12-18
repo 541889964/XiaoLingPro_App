@@ -53,6 +53,7 @@ import java.util.List;
 public class MicRecognizeActivity extends Activity {
 
     public static final String EXTRA_MODE = "mode";
+    public static final String EXTRA_AUTO_START = "auto_start";
     private static final int MODE_LISTEN = MicRecognize.MODE_LISTEN;
     private static final int MODE_HUM = MicRecognize.MODE_HUM;
     private static final int REQ_AUDIO = 9001;
@@ -99,6 +100,13 @@ public class MicRecognizeActivity extends Activity {
         if (mode != MODE_HUM) mode = MODE_LISTEN;
         buildUi();
         setMode(mode, false);
+        // AI 语音说“听歌识曲/哼歌识曲”时直接开始录音，不用再点一次中间按钮
+        if (getIntent().getBooleanExtra(EXTRA_AUTO_START, false)) {
+            disc.postDelayed(() -> {
+                if (destroyed || isFinishing()) return;
+                if (!recording && !analyzing) toggleRecord();
+            }, 480);
+        }
     }
 
     @Override

@@ -344,6 +344,32 @@ public class LyricService extends Service {
         }
     }
 
+    /** 按最新偏好重排歌词窗：AI / 设置改了左中右对齐或上下位置后立即生效。 */
+    private void applyPositionFromPrefs() {
+        if (lyricPanel == null || lyricParams == null || sp == null) return;
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            int w = lyricPanel.getWidth() > 0 ? lyricPanel.getWidth() : (int) (sw * 0.85f);
+            int h = lyricPanel.getHeight() > 0 ? lyricPanel.getHeight() : Icons.dp(this, 80);
+            int margin = Icons.dp(this, 10);
+            int align = sp.getInt("align", -1);
+            int xPct = sp.getInt("x_pct", -1);
+            int yPct = sp.getInt("y_pct", -1);
+            if (align == 1) lyricParams.x = Math.max(margin, (sw - w) / 2);
+            else if (align == 2) lyricParams.x = Math.max(margin, sw - w - margin);
+            else if (align == 0) lyricParams.x = margin;
+            else if (xPct >= 0) lyricParams.x = (int) (sw * xPct / 100f);
+            else lyricParams.x = sp.getInt("x", Icons.dp(this, 12));
+            if (yPct >= 0) lyricParams.y = (int) (sh * yPct / 100f);
+            else lyricParams.y = sp.getInt("y", (int) (sh * 0.62f));
+            lyricParams.x = Math.max(0, Math.min(lyricParams.x, Math.max(0, sw - w)));
+            lyricParams.y = Math.max(0, Math.min(lyricParams.y, Math.max(0, sh - h - Icons.dp(this, 24))));
+            safeUpdateLyric();
+        } catch (Exception ignored) {
+        }
+    }
+
     private void revealLyricActions() {
         if (lyricActions == null || locked) return;
         ui.removeCallbacks(hideActionsRunnable);
@@ -965,6 +991,7 @@ public class LyricService extends Service {
                 lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
                 lyricCard.setBgAlpha(sp.getInt("bg_alpha", 168));
             }
+            if (lyricPanel != null) lyricPanel.post(this::applyPositionFromPrefs);
             applyMode();
             boolean anyWindow = (lyricPanel != null && lyricPanel.getVisibility() == View.VISIBLE)
                     || (island != null && island.getVisibility() == View.VISIBLE);

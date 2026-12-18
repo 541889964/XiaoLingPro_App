@@ -560,6 +560,19 @@ public class MusicService extends Service {
                     }
                 }
                 break;
+            case "RESUME":
+                if (player != null && !player.isPlaying()) {
+                    cancelGateHold();
+                    if (gate != null) gate.markUserPlay();
+                    requestFocus();
+                    if (player.getPlaybackState() == Player.STATE_ENDED) {
+                        stopAfterTrack = false;
+                        player.seekTo(0);
+                        rearmHandoff();
+                    }
+                    player.play();
+                }
+                break;
             case "NEXT":
                 next();
                 break;

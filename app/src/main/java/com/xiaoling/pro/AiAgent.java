@@ -204,6 +204,21 @@ public final class AiAgent {
         });
     }
 
+    private static volatile long silentReplyUntil = 0L;
+
+    /** 听歌/哼歌识曲已自动打开并开始录音：下一段回复不要朗读，免得小灵的声音被麦克风录进去。 */
+    public static boolean consumeSilentReply() {
+        if (silentReplyUntil > android.os.SystemClock.uptimeMillis()) {
+            silentReplyUntil = 0L;
+            return true;
+        }
+        return false;
+    }
+
+    public static void clearSilentReply() {
+        silentReplyUntil = 0L;
+    }
+
     // ==================== 提示词与上下文 ====================
 
     public static String buildProtocol(Context ctx) {
@@ -217,6 +232,9 @@ public final class AiAgent {
                 .append("你能控制播放、歌单、搜索、歌词、灵动岛、软件内音量、进度、倍速、循环模式、定时停止、音质、清理记录、打开各个页面，也能记住偏好。\n")
                 .append("规则：需要操作时按顺序输出一个或多个动作块，不要编造已完成；系统执行后会给你「动作执行结果」，你再根据结果用自然中文回复，绝不再输出动作块。\n")
                 .append("一次可以组合多个动作实现复杂要求，例如“适合夜跑的歌单并打开歌词、音量 60”就同时输出 PLAYLIST、LYRIC、VOLUME 三个块。\n")
+                .append("重要：小灵 Pro 现已升级，下面列出的动作全部真实可用；即使历史对话里你曾说过某功能做不到、要用户自己去设置，那都过期了，一律以本协议为准，直接输出对应动作，绝不要再推脱说做不到或让用户自己操作。\n")
+                .append("严禁反问和让用户做选择：用户说「听歌识曲」就直接用 [RECOGNIZE]auto[/RECOGNIZE]，不要问「听歌识曲还是哼歌识曲」「当前页面还是你来」「内部还是外部」；只有用户明确说哼唱/吹口哨才用 hum，明确说链接/口令才用 link。其他指令也一样：意图明确就直接执行，资源不足就自动选最合理的方案（例如音源默认酷我、歌词默认居中、均衡器/音质默认高品质），不要停下来问用户；只有确实缺少无法推断的关键对象（比如让播放一首歌却没说歌名）才用一句简短的话问。\n")
+                .append("不要提安卓版本高低，不要说「系统不支持/不能读取屏幕里的声音/做不到」：系统会先读小灵内部的播放信息，读不到就自动切到麦克风听歌识曲，你只管输出 [RECOGNIZE]auto[/RECOGNIZE] 或对应动作，直接给结果。\n")
                 .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n\n")
                 .append("【动作协议】\n")
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
@@ -229,15 +247,18 @@ public final class AiAgent {
                 .append("[LOOP]sequence[/LOOP] 顺序播放，[LOOP]single[/LOOP] 单曲循环，[LOOP]shuffle[/LOOP] 随机播放\n")
                 .append("[SLEEP]30[/SLEEP] 30 分钟后停止；[SLEEP]after[/SLEEP] 当前这首放完停止；[SLEEP]off[/SLEEP] 取消定时停止\n")
                 .append("[QUALITY]standard[/QUALITY] 普通 48k，[QUALITY]high[/QUALITY] 高品质 128k，[QUALITY]lossless[/QUALITY] 无损 320k\n")
+                .append("[RECOGNIZE]auto[/RECOGNIZE] 用户只说「听歌识曲/帮我识曲/这是什么歌」时默认用它：系统会先检查当前界面内部正在播放的内容直接识别，没有内部音源就自动打开麦克风听歌识曲；[RECOGNIZE]now[/RECOGNIZE] 只读取当前界面内部播放内容来识曲（不开麦克风、不采集外部声音）；[RECOGNIZE]listen[/RECOGNIZE] 直接用麦克风听环境音乐；[RECOGNIZE]hum[/RECOGNIZE] 哼歌识曲；[RECOGNIZE]link[/RECOGNIZE] 链接识曲页\n")
                 .append("[OPEN]home[/OPEN] 首页、[OPEN]search:关键词[/OPEN] 打开首页并搜索、[OPEN]settings[/OPEN] 设置、[OPEN]ai[/OPEN] AI 对话、[OPEN]player[/OPEN] 播放器、[OPEN]downloads[/OPEN] 下载管理、[OPEN]recognize[/OPEN] 听歌识曲、[OPEN]hum[/OPEN] 哼歌识曲、[OPEN]link[/OPEN] 链接识曲页、[OPEN]localmusic[/OPEN] 本地音乐、[OPEN]recommend[/OPEN] 每日推荐、[OPEN]movies[/OPEN] 影视、[OPEN]tv[/OPEN] 电视、[OPEN]news[/OPEN] 资讯、[OPEN]video_parse[/OPEN] 视频解析、[OPEN]appstore[/OPEN] 应用商店、[OPEN]account[/OPEN] 账号、[OPEN]metronome[/OPEN] 节拍器\n")
                 .append("[LYRIC]on[/LYRIC] 开启桌面悬浮歌词；[LYRIC]off[/LYRIC] 关闭悬浮歌词\n")
                 .append("[LYRIC_STYLE]capsule[/LYRIC_STYLE] 胶囊双行、[LYRIC_STYLE]line[/LYRIC_STYLE] 极简单行、[LYRIC_STYLE]card[/LYRIC_STYLE] 卡片；也可写 next 切换下一个\n")
                 .append("[LYRIC_SIZE]small[/LYRIC_SIZE] / medium / large / next 调整悬浮歌词字号\n")
                 .append("[LYRIC_LOCK]on[/LYRIC_LOCK] 锁定歌词、[LYRIC_LOCK]off[/LYRIC_LOCK] 解锁\n")
+                .append("[LYRIC_POS]left[/LYRIC_POS] 歌词移到左边、[LYRIC_POS]center[/LYRIC_POS] 居中、[LYRIC_POS]right[/LYRIC_POS] 右边、[LYRIC_POS]top[/LYRIC_POS] 顶部、[LYRIC_POS]middle[/LYRIC_POS] 屏幕中间、[LYRIC_POS]bottom[/LYRIC_POS] 底部、[LYRIC_POS]default[/LYRIC_POS] 恢复默认位置；用户说「我要拖动/移动悬浮歌词/悬浮窗拖不动」时先输出 [LYRIC_LOCK]off[/LYRIC_LOCK] 解锁，再按需要 LYRIC_POS，告诉他直接按住悬浮歌词卡片就能拖动\n")
                 .append("[ISLAND]on[/ISLAND] 开启/唤回灵动岛；[ISLAND]off[/ISLAND] 隐藏灵动岛\n")
                 .append("[ISLAND_LYRIC]on[/ISLAND_LYRIC] 歌词改在灵动岛显示；[ISLAND_LYRIC]off[/ISLAND_LYRIC] 回到桌面歌词窗\n")
                 .append("[VOLUME]50[/VOLUME] 软件内歌曲音量 0~100（支持 up/down/mute；只改小灵自己的播放音量，不动系统音量）\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
+                .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
                 .append("抖音链接：只有用户明确说「解析链接 / 解析这个抖音 / 解析剪贴板」时系统才会去读剪贴板并解析；普通对话中提到链接、剪贴板或历史链接，绝不要擅自解析、也不要输出解析动作。用户没给链接且明确要解析时，提醒他先复制链接或把链接发给你。\n")
                 .append("回复简洁自然、像朋友聊天，不用 Markdown 符号（不要星号、井号、代码块）；普通聊天不要输出动作块。\n");
@@ -369,6 +390,9 @@ public final class AiAgent {
     private static final Pattern P_LYRIC_STYLE = Pattern.compile("\\[LYRIC_STYLE\\]([\\s\\S]*?)\\[/LYRIC_STYLE\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_LYRIC_SIZE = Pattern.compile("\\[LYRIC_SIZE\\]([\\s\\S]*?)\\[/LYRIC_SIZE\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_LYRIC_LOCK = Pattern.compile("\\[LYRIC_LOCK\\]([\\s\\S]*?)\\[/LYRIC_LOCK\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LYRIC_POS = Pattern.compile("\\[LYRIC_POS\\]([\\s\\S]*?)\\[/LYRIC_POS\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_RECOGNIZE = Pattern.compile("\\[RECOGNIZE\\]([\\s\\S]*?)\\[/RECOGNIZE\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SOURCE = Pattern.compile("\\[SOURCE\\]([\\s\\S]*?)\\[/SOURCE\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_ISLAND_LYRIC = Pattern.compile("\\[ISLAND_LYRIC\\]([\\s\\S]*?)\\[/ISLAND_LYRIC\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_PLAY = Pattern.compile("\\[PLAYLIST_PLAY\\]([\\s\\S]*?)\\[/PLAYLIST_PLAY\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_DEL = Pattern.compile("\\[PLAYLIST_DEL\\]([\\s\\S]*?)\\[/PLAYLIST_DEL\\]", Pattern.CASE_INSENSITIVE);
@@ -420,6 +444,9 @@ public final class AiAgent {
         addMatches(out, P_LYRIC_STYLE, full, "LYRIC_STYLE");
         addMatches(out, P_LYRIC_SIZE, full, "LYRIC_SIZE");
         addMatches(out, P_LYRIC_LOCK, full, "LYRIC_LOCK");
+        addMatches(out, P_LYRIC_POS, full, "LYRIC_POS");
+        addMatches(out, P_RECOGNIZE, full, "RECOGNIZE");
+        addMatches(out, P_SOURCE, full, "SOURCE");
         addMatches(out, P_ISLAND_LYRIC, full, "ISLAND_LYRIC");
         addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
         addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
@@ -458,7 +485,7 @@ public final class AiAgent {
         t = P_VOLUME.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
         for (Pattern p : new Pattern[]{P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
-                P_LYRIC_SIZE, P_LYRIC_LOCK, P_ISLAND_LYRIC, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
+                P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_ISLAND_LYRIC, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
             t = p.matcher(t).replaceAll("");
         }
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
@@ -468,12 +495,15 @@ public final class AiAgent {
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_STYLE");
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_SIZE");
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_LOCK");
+        if (cutNew < 0) cutNew = t.indexOf("[LYRIC_POS");
         if (cutNew < 0) cutNew = t.indexOf("[ISLAND_LYRIC");
         if (cutNew < 0) cutNew = t.indexOf("[SPEED");
         if (cutNew < 0) cutNew = t.indexOf("[LOOP");
         if (cutNew < 0) cutNew = t.indexOf("[SLEEP");
         if (cutNew < 0) cutNew = t.indexOf("[QUALITY");
         if (cutNew < 0) cutNew = t.indexOf("[CLEAR");
+        if (cutNew < 0) cutNew = t.indexOf("[RECOGNIZE");
+        if (cutNew < 0) cutNew = t.indexOf("[SOURCE");
         if (cutNew >= 0) t = t.substring(0, cutNew);
         t = t.replace("**", "").replace("__", "");
         t = t.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
@@ -518,7 +548,7 @@ public final class AiAgent {
                     r = "已暂停播放";
                     break;
                 case "RESUME":
-                    serviceAction(ctx, "TOGGLE");
+                    serviceAction(ctx, "RESUME");
                     r = "已继续播放";
                     break;
                 case "NEXT":
@@ -572,6 +602,9 @@ public final class AiAgent {
                 case "LYRIC_LOCK":
                     r = executeLyricLock(ctx, a.arg);
                     break;
+                case "LYRIC_POS":
+                    r = executeLyricPos(ctx, a.arg);
+                    break;
                 case "ISLAND_LYRIC":
                     r = executeIslandLyric(ctx, a.arg);
                     break;
@@ -583,6 +616,12 @@ public final class AiAgent {
                     break;
                 case "CLEAR":
                     r = executeClear(ctx, a.arg);
+                    break;
+                case "RECOGNIZE":
+                    r = executeRecognize(ctx, a.arg);
+                    break;
+                case "SOURCE":
+                    r = executeSource(ctx, a.arg);
                     break;
                 case "REMEMBER":
                     AiChatStore.addMemory(ctx, a.arg);
@@ -1017,6 +1056,59 @@ public final class AiAgent {
         return lock ? "悬浮歌词已锁定，点按会穿透" : "悬浮歌词已解锁，可以拖动";
     }
 
+    private static String executeLyricPos(Context ctx, String arg) {
+        String k = cleanArg(arg).toLowerCase(Locale.ROOT);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
+        if (k.contains("拖动") || k.contains("拖") || k.contains("解锁") || k.contains("unlock") || k.contains("drag")) {
+            if (LyricService.isLocked(ctx)) LyricService.toggleLock(ctx);
+            return "悬浮歌词已解锁，直接按住歌词卡片就能拖动；也可以让我把它移到左边、居中、右边、顶部或底部";
+        }
+        boolean reset = k.contains("default") || k.contains("home") || k.contains("重置") || k.contains("默认") || k.contains("恢复");
+        boolean left = k.contains("left") || k.contains("左");
+        boolean right = k.contains("right") || k.contains("右");
+        boolean center = k.contains("center") || k.contains("居中") || k.contains("中间") || k.contains("正中");
+        boolean top = k.contains("top") || k.contains("顶部") || k.contains("上方") || k.contains("最上") || k.contains("上边") || k.contains("左上") || k.contains("右上");
+        boolean bottom = k.contains("bottom") || k.contains("底部") || k.contains("下方") || k.contains("最下") || k.contains("下边") || k.contains("左下") || k.contains("右下");
+        boolean mid = k.contains("middle") || k.contains("中间") || k.contains("正中") || k.contains("中央");
+        if (!(reset || left || right || center || top || bottom || mid)) {
+            return "要把悬浮歌词移到哪里？可以说左边、居中、右边、顶部、屏幕中间、底部，或者恢复默认";
+        }
+        if (!LyricService.isEnabled(ctx) && !LyricService.canOverlay(ctx)) {
+            return "还没有悬浮窗权限，请先到系统设置里给小灵 Pro 打开「显示在其他应用上层」";
+        }
+        android.content.SharedPreferences.Editor ed = sp.edit();
+        if (reset) {
+            ed.remove("align").remove("x_pct").remove("y_pct").remove("x").remove("y");
+            ed.putBoolean("enabled", true).putBoolean("closed", false);
+            ed.apply();
+        } else {
+            int align = sp.getInt("align", -1);
+            int yPct = sp.getInt("y_pct", -1);
+            boolean horizontal = left || right || center;
+            boolean vertical = top || bottom || mid;
+            if (left) align = 0;
+            if (center) align = 1;
+            if (right) align = 2;
+            if (horizontal) ed.putInt("align", align);
+            if (top) yPct = 17;
+            else if (bottom) yPct = 77;
+            else if (mid) yPct = 50;
+            if (vertical) ed.putInt("y_pct", yPct);
+            ed.putBoolean("enabled", true).putBoolean("closed", false);
+            ed.apply();
+        }
+        try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
+        if (reset) return "悬浮歌词已恢复默认位置";
+        StringBuilder where = new StringBuilder();
+        if (left) where.append("左边");
+        else if (center) where.append("横向居中");
+        else if (right) where.append("右边");
+        if (top) { if (where.length() > 0) where.append("、"); where.append("顶部"); }
+        else if (bottom) { if (where.length() > 0) where.append("、"); where.append("底部"); }
+        else if (mid) { if (where.length() > 0) where.append("、"); where.append("屏幕中间"); }
+        return "悬浮歌词已移到" + (where.length() == 0 ? "新位置" : where.toString());
+    }
+
     private static String executeIslandLyric(Context ctx, String arg) {
         boolean on = wantsOn(arg);
         android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
@@ -1024,6 +1116,69 @@ public final class AiAgent {
         if (on && !LyricService.canOverlay(ctx)) return "还没有悬浮窗权限，先去设置里允许显示在其他应用上层";
         try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
         return on ? "歌词已改为在灵动岛里逐字显示，桌面歌词窗自动收起" : "歌词已回到桌面悬浮歌词窗";
+    }
+
+    private static String executeRecognize(Context ctx, String arg) {
+        String k = cleanArg(arg).toLowerCase(Locale.ROOT);
+        boolean link = k.contains("link") || k.contains("链接") || k.contains("口令") || k.contains("url") || k.contains("抖音");
+        if (link) {
+            try {
+                Intent i = new Intent(ctx, LinkRecognizeActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+                return "已打开链接识曲页，把抖音分享口令粘贴进去就能识别背景音乐并播放";
+            } catch (Exception e) {
+                return "打开链接识曲页失败";
+            }
+        }
+        boolean hum = k.contains("hum") || k.contains("哼") || k.contains("唱") || k.contains("吹口哨") || k.contains("口哨");
+        if (hum) return openMicRecognize(ctx, true);
+        // 先查小灵当前界面内部正在播放的歌曲：直接读播放器内部信息，不开麦克风、不采集外部声音
+        try {
+            String[] snap = MusicService.snapshot(ctx);
+            String nm = snap != null && snap.length > 0 && snap[0] != null ? snap[0].trim() : "";
+            if (!nm.isEmpty() && MusicService.alive) {
+                String singer = snap.length > 1 && snap[1] != null ? snap[1].trim() : "";
+                boolean playing = snap.length > 2 && "1".equals(snap[2]);
+                StringBuilder sb = new StringBuilder("已直接识别当前界面内部正在播放的内容：《")
+                        .append(nm).append("》");
+                if (!singer.isEmpty()) sb.append(" - ").append(singer);
+                sb.append(playing ? "（播放中）" : "（当前歌曲，已暂停）");
+                sb.append("。这次只读取了小灵播放器内部播放信息，没有开麦克风、没有采集外部声音");
+                return sb.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        // 没有内部播放源就自动改用麦克风听歌识曲，不向用户抛“做不到/版本不支持”之类的话
+        return openMicRecognize(ctx, false);
+    }
+
+    private static String openMicRecognize(Context ctx, boolean hum) {
+        try {
+            Intent i = new Intent(ctx, MicRecognizeActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            i.putExtra(MicRecognizeActivity.EXTRA_MODE, hum ? MicRecognize.MODE_HUM : MicRecognize.MODE_LISTEN);
+            i.putExtra(MicRecognizeActivity.EXTRA_AUTO_START, true);
+            ctx.startActivity(i);
+            // 录音开始后不要朗读本轮回复，避免小灵自己的声音被麦克风录进去
+            silentReplyUntil = android.os.SystemClock.uptimeMillis() + 25_000L;
+            return hum ? "已直接打开哼歌识曲并开始录音，对着手机哼唱或吹口哨 5~15 秒就会自动识别"
+                    : "当前小灵界面没有内部播放源，已自动打开听歌识曲并开始用麦克风聆听环境音乐，录 15 秒后自动识别";
+        } catch (Exception e) {
+            return "打开识曲页面失败";
+        }
+    }
+
+    private static String executeSource(Context ctx, String arg) {
+        String k = cleanArg(arg).toLowerCase(Locale.ROOT);
+        String target = null;
+        if (k.contains("酷狗") || k.contains("kugo") || k.contains("kugou")) target = MusicSource.KUGO;
+        else if (k.contains("网易") || k.contains("netease") || k.contains("cloud")) target = MusicSource.NETEASE;
+        else if (k.contains("qq") || k.contains("扣扣")) target = MusicSource.QQ;
+        else if (k.contains("酷我") || k.contains("kuwo") || k.contains("默认") || k.contains("default")) target = MusicSource.KUWO;
+        if (target == null) return "要换到哪个音源？支持酷我、酷狗、QQ音乐、网易云";
+        MusicSource.setPref(ctx, target);
+        return "音乐音源已切换为「" + target + "」，接下来搜歌和播放优先用它";
     }
 
     private static String executeClear(Context ctx, String arg) {
@@ -1037,6 +1192,16 @@ public final class AiAgent {
             return "已清空搜索历史";
         }
         return "要清空最近播放还是搜索历史？";
+    }
+
+    private static List<String[]> onlineSearch(Context ctx, String kw) {
+        try {
+            String src = MusicSource.pref(ctx);
+            if (MusicSource.KUWO.equals(src)) return MusicApi.search(kw);
+            return MusicSource.search(src, kw);
+        } catch (Throwable t) {
+            try { return MusicApi.search(kw); } catch (Throwable ignored) { return new ArrayList<>(); }
+        }
     }
 
     private static List<String[]> search(Context ctx, String kw, AiTask task) {
@@ -1056,14 +1221,14 @@ public final class AiAgent {
             }
             if (!out.isEmpty()) return out;
 
-            List<String[]> online = MusicApi.search(kw);
+            List<String[]> online = onlineSearch(ctx, kw);
             if (online == null || online.isEmpty()) {
                 // “歌手 - 歌名”搜不到时退一步只搜歌名/歌手
                 String alt = kw;
                 int dash = kw.indexOf('-');
                 if (dash > 0) alt = kw.substring(0, dash).trim();
                 else if (kw.contains(" ")) alt = kw.trim().split("\\s+")[0];
-                if (!alt.equals(kw) && !alt.isEmpty()) online = MusicApi.search(alt);
+                if (!alt.equals(kw) && !alt.isEmpty()) online = onlineSearch(ctx, alt);
             }
             if (online != null) {
                 for (String[] s : online) {

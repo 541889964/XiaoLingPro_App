@@ -1222,9 +1222,13 @@ public class AiBubbleService extends Service {
                         updateMicUi();
                         updateStatusIdle();
                         scrollBottom(true);
-                        // 桌宠就是语音助手：回复用神经女声全文读出来，字幕跟随语速逐字滚动，读完才收
+                        // 听歌/哼歌识曲已自动开录：本轮不朗读，避免麦克风把小灵的声音录进去
+                        boolean silentTurn = AiAgent.consumeSilentReply();
                         String spoken = AiSpeaker.displayText(out);
-                        if (spoken.isEmpty()) {
+                        if (silentTurn) {
+                            setPetSpeaking(false);
+                            hideCaption();
+                        } else if (spoken.isEmpty()) {
                             if (!panelOpen && !destroyed) showCaption("🐳 已经帮你办好啦～", 1700);
                             setPetSpeaking(false);
                         } else if (speaker != null) {
@@ -1239,6 +1243,7 @@ public class AiBubbleService extends Service {
 
                     @Override
                     public void onError(String msg) {
+                        AiAgent.clearSilentReply();
                         if (currentTask == null) return;
                         stopTyping();
                         if (streamingBubble != null) streamingBubble.setText("⚠ " + msg);
@@ -1258,6 +1263,7 @@ public class AiBubbleService extends Service {
     }
 
     private void cancelGeneration() {
+        AiAgent.clearSilentReply();
         if (currentTask != null) currentTask.cancel();
         currentTask = null;
         if (speaker != null) speaker.stop();
