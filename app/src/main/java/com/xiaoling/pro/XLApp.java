@@ -13,10 +13,13 @@ public class XLApp extends Application {
 
     /** App 是否在前台，悬浮歌词靠这个自己隐身 */
     public static final String ACTION_UI = "com.xiaoling.pro.UI_VISIBLE";
+    /** 供桌宠等后台服务快速判断小灵界面是否在前台：不在前台就停掉桌宠待机动画，避免打游戏时后台占 CPU */
+    public static volatile boolean uiForeground = false;
 
     private int started = 0;
 
     private void notifyUi(boolean foreground) {
+        uiForeground = foreground;
         try {
             Intent i = new Intent(ACTION_UI);
             i.setPackage(getPackageName());

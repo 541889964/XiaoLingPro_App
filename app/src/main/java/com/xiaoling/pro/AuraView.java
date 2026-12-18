@@ -24,6 +24,15 @@ public class AuraView extends View {
     private long base = SystemClock.uptimeMillis();
     private Shader shader;
     private int shaderW = 0, shaderH = 0, shaderColor = 0;
+    private boolean framePosted = false;
+    private boolean windowVisible = true;
+    private final Runnable frameTick = new Runnable() {
+        @Override
+        public void run() {
+            framePosted = false;
+            if (canAnimate()) invalidate();
+        }
+    };
 
     public AuraView(Context c) {
         this(c, null);
@@ -46,6 +55,47 @@ public class AuraView extends View {
         if (playing == on) return;
         playing = on;
         invalidate();
+    }
+
+    private boolean canAnimate() {
+        return windowVisible && isAttachedToWindow() && isShown();
+    }
+
+    private void wakeFrame() {
+        if (!canAnimate()) return;
+        if (!framePosted) invalidate();
+    }
+
+    private void stopFrame() {
+        framePosted = false;
+        removeCallbacks(frameTick);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        framePosted = false;
+        windowVisible = true;
+        wakeFrame();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopFrame();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        windowVisible = visibility == VISIBLE;
+        if (windowVisible) wakeFrame(); else stopFrame();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (isShown()) wakeFrame(); else stopFrame();
     }
 
     @Override
@@ -76,7 +126,10 @@ public class AuraView extends View {
         p.setAlpha(255);
         p.setShader(null);
 
-        // 慢，但一直动：静止的界面看起来像卡住了
-        postInvalidateDelayed(playing ? 33 : 140);
+        // 慢速呼吸不需要 30fps：播放时 20fps、暂停 6fps，后台/不可见直接停帧
+        if (!framePosted && canAnimate()) {
+            framePosted = true;
+            postDelayed(frameTick, playing ? 50L : 160L);
+        }
     }
 }

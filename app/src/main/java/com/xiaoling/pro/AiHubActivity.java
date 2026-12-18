@@ -69,6 +69,7 @@ public class AiHubActivity extends AppCompatActivity {
     private FrameLayout btnSend;
     private TextView tvSend, tvStatus, tvStatusDot;
     private AiPetView headerOrb, heroOrb;
+    private AiAuroraView aurora;
 
     private AiSpeaker speaker;
     private LocalAsr localAsr;
@@ -174,6 +175,7 @@ public class AiHubActivity extends AppCompatActivity {
         offlineTip = (TextView) findViewById(R.id.offlineTip);
         headerOrb = findViewById(R.id.headerOrb);
         heroOrb = findViewById(R.id.heroOrb);
+        aurora = findViewById(R.id.aurora);
         micBtn = findViewById(R.id.ivMic);
         shotBtn = findViewById(R.id.ivShot);
         tvVoiceLive = findViewById(R.id.tvVoiceLive);
@@ -409,6 +411,7 @@ public class AiHubActivity extends AppCompatActivity {
         }
         boolean empty = cur.messages.isEmpty();
         welcomePanel.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (heroOrb != null) heroOrb.setAnimated(empty);
         if (welcomeScroll != null) welcomeScroll.setVisibility(empty ? View.VISIBLE : View.GONE);
         chatScroll.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (!empty) scrollBottom(false);
@@ -1961,6 +1964,11 @@ public class AiHubActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        // 退到后台就停掉欢迎页桌宠动画，切去玩游戏时不在后台喂帧
+        if (heroOrb != null) heroOrb.setAnimated(false);
+        if (aurora != null) aurora.setPaused(true);
+        // 生成中的“正在思考…”三点动画也停掉，避免切到游戏后还在后台每 360ms 改 UI
+        stopTyping();
         if (listening) cancelListening();
         if (speaker != null) speaker.stop();
     }
@@ -1968,6 +1976,14 @@ public class AiHubActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (aurora != null) aurora.setPaused(false);
+        if (heroOrb != null) {
+            heroOrb.setAnimated(welcomePanel != null && welcomePanel.getVisibility() == View.VISIBLE);
+        }
+        if (busy && typingBubble != null && !typing
+                && typingBubble.getText() != null && typingBubble.getText().toString().startsWith("正在思考")) {
+            startTyping();
+        }
         updateStatus();
         // 默认自动开启桌宠和语音：缺少权限时只做一次自动引导，不会再把开关偷偷关掉
         PetBootstrap.onForeground(this);

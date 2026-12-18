@@ -45,6 +45,26 @@ public class AiPetView extends View {
     private final RectF oval = new RectF();
 
     private boolean animated = true;
+    /** 是否允许待机呼吸/摇摆等常驻动画：切到游戏等别的 App 时会关掉，桌宠保持静态，进程几乎不占 CPU。 */
+    private boolean idleAllowed = true;
+    private boolean framePosted = false;
+    /** 交互动画保持 60fps 顺滑；待机呼吸/摇摆 30fps 足够，原先后台 60fps 不停重绘是大头，切去别的 App 直接 0fps。 */
+    private static final int ACTIVE_FPS = 60;
+    private static final int IDLE_FPS = 30;
+    private final Runnable frameTick = new Runnable() {
+        @Override
+        public void run() {
+            framePosted = false;
+            if (isShown()) invalidate();
+        }
+    };
+    private RadialGradient shadowGrad;
+    private float shadowGradR = -1f;
+    private RadialGradient amberGlowGrad;
+    private float amberGlowR = -1f;
+    private RadialGradient blueGlowGrad;
+    private float blueGlowR = -1f;
+    private int blueGlowCol = 0;
     private boolean listening = false;
     private boolean thinking = false;
     private boolean speaking = false;
@@ -175,7 +195,85 @@ public class AiPetView extends View {
     public void setAnimated(boolean a) {
         if (animated != a) {
             animated = a;
+            if (a) {
+                wakeAnimation();
+            } else {
+                framePosted = false;
+                removeCallbacks(frameTick);
+                invalidate();
+            }
+        }
+    }
+
+    /** 由桌宠服务根据“小灵是否在前台 / 屏幕是否点亮 / 是否省电模式”控制待机动画开关。 */
+    public void setIdleAnimationAllowed(boolean allow) {
+        if (idleAllowed == allow) return;
+        idleAllowed = allow;
+        if (allow) {
+            wakeAnimation();
+        } else {
+            // 切去游戏/锁屏时如果刚好在播待机小动作，直接收尾成静态，不在后台继续烧帧
+            if (!listening && !thinking && !speaking && !dragging) {
+                landT = 10f; happyT = 10f; dizzyT = 0f; hopT = 10f; wiggleT = 10f;
+                spinT = 10f; waveT = 10f; heartT = 10f; stretchT = 10f; peekT = 10f;
+                singT = 10f; sleepyT = 0f; blinkHold = 0f;
+                parts.clear();
+                framePosted = false;
+                removeCallbacks(frameTick);
+            }
             invalidate();
+        }
+    }
+
+    public boolean isIdleAnimationAllowed() {
+        return idleAllowed;
+    }
+
+    private void wakeAnimation() {
+        if (!isShown()) return;
+        lastFrame = 0L;
+        if (!framePosted) invalidate();
+    }
+
+    private void scheduleNextFrame(int fps) {
+        if (framePosted || !isShown()) return;
+        framePosted = true;
+        long delay = Math.max(16L, 1000L / Math.max(1, fps));
+        postDelayed(frameTick, delay);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        lastFrame = 0L;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        framePosted = false;
+        removeCallbacks(frameTick);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) {
+            wakeAnimation();
+        } else {
+            framePosted = false;
+            removeCallbacks(frameTick);
+        }
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (isShown()) {
+            wakeAnimation();
+        } else {
+            framePosted = false;
+            removeCallbacks(frameTick);
         }
     }
 
@@ -383,9 +481,10 @@ public class AiPetView extends View {
         if (w <= 0 || h <= 0) return;
 
         long now = SystemClock.uptimeMillis();
-        float dt = lastFrame == 0L ? 0.016f : Math.max(0.001f, Math.min(0.05f, (now - lastFrame) / 1000f));
+        float dt = lastFrame == 0L ? 0.016f : Math.max(0.001f, Math.min(0.10f, (now - lastFrame) / 1000f));
         lastFrame = now;
         phase += dt;
+        boolean idleMotion = animated && idleAllowed;
 
         float size = Math.min(w, h);
         float density = getResources().getDisplayMetrics().density;
@@ -418,7 +517,7 @@ public class AiPetView extends View {
         if (sleepyT > 0f) sleepyT = Math.max(0f, sleepyT - dt);
         if (blinkHold > 0f) {
             blinkHold -= dt;
-        } else if (animated && !dragging && !listening && !thinking && !speaking) {
+        } else if (idleMotion && !dragging && !listening && !thinking && !speaking) {
             blinkTimer -= dt;
             if (blinkTimer <= 0f) {
                 blinkTimer = 2.6f + rnd.nextFloat() * 2.8f;
@@ -427,7 +526,7 @@ public class AiPetView extends View {
         }
 
         // 待机时偶尔自己做个小动作：蹦一下、歪头、冒音符/爱心
-        if (animated && !dragging && !listening && !thinking && !speaking && landT > 1f) {
+        if (idleMotion && !dragging && !listening && !thinking && !speaking && landT > 1f) {
             idleTimer -= dt;
             if (idleTimer <= 0f) {
                 idleTimer = 2.8f + rnd.nextFloat() * 2.8f;
@@ -469,9 +568,9 @@ public class AiPetView extends View {
 
         // 基础待机曲线
         float t = (now - born) / 1000f;
-        float bob = animated ? (float) Math.sin(t * 1.9f) * size * 0.020f : 0f;
-        float sway = animated ? (float) Math.sin(t * 1.25f) * 2.1f : 0f;
-        float breathe = animated ? 1f + (float) Math.sin(t * 1.9f + 0.6f) * 0.013f : 1f;
+        float bob = idleMotion ? (float) Math.sin(t * 1.9f) * size * 0.020f : 0f;
+        float sway = idleMotion ? (float) Math.sin(t * 1.25f) * 2.1f : 0f;
+        float breathe = idleMotion ? 1f + (float) Math.sin(t * 1.9f + 0.6f) * 0.013f : 1f;
         float liftY = 0f;
         float scaleX = breathe;
         float scaleY = breathe;
@@ -615,16 +714,38 @@ public class AiPetView extends View {
                 ringPaint.setColor(withAlpha(0xFFFFD36E, (int) ((1f - p) * (155f + voiceLevel * 70f))));
                 c.drawCircle(cx, cy - size * 0.015f, r, ringPaint);
             }
-            glowPaint.setShader(new RadialGradient(cx, cy - size * 0.02f, size * 0.44f,
-                    new int[]{withAlpha(0xFFFFC45C, (int) (80 + voiceLevel * 70f)), 0x00000000},
-                    null, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy - size * 0.02f, size * 0.44f, glowPaint);
+            float gr = Math.max(1f, size * 0.44f);
+            if (amberGlowGrad == null || Math.abs(amberGlowR - gr) > Math.max(0.5f, gr * 0.02f)) {
+                amberGlowR = gr;
+                amberGlowGrad = new RadialGradient(0, 0, gr,
+                        new int[]{withAlpha(0xFFFFC45C, 150), 0x00000000},
+                        null, Shader.TileMode.CLAMP);
+            }
+            glowPaint.setShader(amberGlowGrad);
+            glowPaint.setAlpha((int) (255f * Math.min(1f, (80f + voiceLevel * 70f) / 150f)));
+            c.save();
+            c.translate(cx, cy - size * 0.02f);
+            c.drawCircle(0, 0, gr, glowPaint);
+            c.restore();
             glowPaint.setShader(null);
+            glowPaint.setAlpha(255);
         } else if (dragging || speaking) {
             int col = dragging ? 0xFF9BD8FF : 0xFF9BC8FF;
-            glowPaint.setShader(new RadialGradient(cx, cy, size * 0.42f,
-                    new int[]{withAlpha(col, 46), 0x00000000}, null, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy, size * 0.42f, glowPaint);
+            float gr = Math.max(1f, size * 0.42f);
+            if (blueGlowGrad == null || blueGlowCol != col
+                    || Math.abs(blueGlowR - gr) > Math.max(0.5f, gr * 0.02f)) {
+                blueGlowR = gr;
+                blueGlowCol = col;
+                blueGlowGrad = new RadialGradient(0, 0, gr,
+                        new int[]{withAlpha(col, 46), 0x00000000},
+                        null, Shader.TileMode.CLAMP);
+            }
+            glowPaint.setShader(blueGlowGrad);
+            glowPaint.setAlpha(255);
+            c.save();
+            c.translate(cx, cy);
+            c.drawCircle(0, 0, gr, glowPaint);
+            c.restore();
             glowPaint.setShader(null);
         }
 
@@ -634,12 +755,22 @@ public class AiPetView extends View {
         float shadowY = cy + size * 0.402f;
         float shadowX = cx - velX * 0.006f * (dragging ? 1f : 0.2f);
         shadowX = clamp(shadowX, cx - size * 0.08f, cx + size * 0.08f);
-        shadow.set(shadowX - shadowW, shadowY - size * 0.048f, shadowX + shadowW, shadowY + size * 0.048f);
-        glowPaint.setShader(new RadialGradient(shadowX, shadowY, shadowW,
-                new int[]{withAlpha(0x000000, (int) (92 * (1f - liftRatio * 0.5f))), 0x00000000},
-                null, Shader.TileMode.CLAMP));
-        c.drawOval(shadow, glowPaint);
+        float sr = Math.max(1f, shadowW);
+        if (shadowGrad == null || Math.abs(shadowGradR - sr) > Math.max(0.5f, sr * 0.02f)) {
+            shadowGradR = sr;
+            shadowGrad = new RadialGradient(0, 0, sr,
+                    new int[]{withAlpha(0x000000, 92), 0x00000000},
+                    null, Shader.TileMode.CLAMP);
+        }
+        float shadowHalfH = size * 0.048f;
+        glowPaint.setShader(shadowGrad);
+        glowPaint.setAlpha((int) (255f * (1f - liftRatio * 0.5f)));
+        c.save();
+        c.translate(shadowX, shadowY);
+        c.drawOval(-sr, -shadowHalfH, sr, shadowHalfH, glowPaint);
+        c.restore();
         glowPaint.setShader(null);
+        glowPaint.setAlpha(255);
 
         // 拖动时的速度残影线
         if (dragging && speed > 380f) {
@@ -774,13 +905,16 @@ public class AiPetView extends View {
         // 粒子（灰尘、星星、爱心、音符、汗珠、闪光）
         drawParticles(c, dt, size);
 
-        // 是否需要下一帧
-        boolean busyAnim = animated || listening || thinking || speaking || dragging
+        // 是否需要下一帧：交互/动作期间 40fps，待机 20fps；切到后台（玩游戏）时待机关联的绘制完全停止
+        boolean fxActive = listening || thinking || speaking || dragging
                 || press > 0.01f || pressTarget > 0.01f
-                || landT < 0.85f || happyT < 0.7f || dizzyT > 0.01f || hopT < 0.58f || wiggleT < 0.75f
-                || spinT < 0.86f || waveT < 0.98f || heartT < 1.03f || stretchT < 0.98f || peekT < 1.02f
-                || singT < 1.38f || sleepyT > 0.02f || !parts.isEmpty();
-        if (busyAnim) postInvalidateOnAnimation();
+                || landT < 0.85f || happyT < 0.7f || dizzyT > 0.01f || hopT < 0.58f
+                || wiggleT < 0.75f || spinT < 0.86f || waveT < 0.98f || heartT < 1.03f
+                || stretchT < 0.98f || peekT < 1.02f || singT < 1.38f || sleepyT > 0.02f
+                || !parts.isEmpty();
+        boolean idleActive = idleMotion && !dragging && !listening && !thinking && !speaking;
+        if (fxActive) scheduleNextFrame(ACTIVE_FPS);
+        else if (idleActive) scheduleNextFrame(IDLE_FPS);
     }
 
     private void drawParticles(Canvas c, float dt, float size) {

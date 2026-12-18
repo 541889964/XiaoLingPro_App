@@ -44,8 +44,10 @@ public final class AiAgent {
                                final Listener listener) {
         final AiTask task = new AiTask();
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> run(app, userText, protocol, convId, recent, networking, listener, task),
-                "ai-agent").start();
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            run(app, userText, protocol, convId, recent, networking, listener, task);
+        }, "ai-agent").start();
         return task;
     }
 
@@ -58,8 +60,10 @@ public final class AiAgent {
                                         final boolean networking, final Listener listener) {
         final AiTask task = new AiTask();
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> runWithImage(app, userText, imagePath, protocol, convId, recent, networking, listener, task),
-                "ai-agent-shot").start();
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            runWithImage(app, userText, imagePath, protocol, convId, recent, networking, listener, task);
+        }, "ai-agent-shot").start();
         return task;
     }
 

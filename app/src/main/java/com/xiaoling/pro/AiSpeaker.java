@@ -47,6 +47,7 @@ public final class AiSpeaker {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "xl-voice");
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         t.setDaemon(true);
         return t;
     });

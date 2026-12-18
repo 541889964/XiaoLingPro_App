@@ -115,6 +115,11 @@ public class AiBubbleService extends Service {
     private boolean shotHidPet = false;
     private boolean shotHidCaption = false;
     private boolean shotHidPanel = false;
+    // 省电/性能：屏幕是否点亮、是否省电模式、前后台监听
+    private boolean screenInteractive = true;
+    private boolean powerSaveMode = false;
+    private BroadcastReceiver petPowerReceiver;
+    private BroadcastReceiver petUiReceiver;
 
     // 语音识别
     private LocalAsr localAsr;
@@ -210,6 +215,7 @@ public class AiBubbleService extends Service {
         }
         sInstance = this;
         registerShotReceiver();
+        initPetPowerState();
         speaker = new AiSpeaker(this);
         speaker.setListener(new AiSpeaker.Listener() {
             @Override public void onSpeakStart(String text, String voice) {
@@ -275,6 +281,96 @@ public class AiBubbleService extends Service {
         });
         addPet();
         prewarmRecognizer();
+    }
+
+    // ==================== 省电 / 后台 CPU 控制 ====================
+
+    private void initPetPowerState() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                screenInteractive = pm.isInteractive();
+                powerSaveMode = pm.isPowerSaveMode();
+            }
+        } catch (Throwable ignored) {
+        }
+        registerPetPowerReceivers();
+        applyPetPowerMode();
+    }
+
+    private void registerPetPowerReceivers() {
+        unregisterPetPowerReceivers();
+        try {
+            petUiReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    applyPetPowerMode();
+                }
+            };
+            IntentFilter uiF = new IntentFilter(XLApp.ACTION_UI);
+            ScreenCaptureActivity.registerShotReceiver(this, petUiReceiver, uiF);
+        } catch (Throwable ignored) {
+            petUiReceiver = null;
+        }
+        try {
+            petPowerReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String act = intent.getAction();
+                    if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                        screenInteractive = true;
+                    } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                        screenInteractive = false;
+                    } else if (Intent.ACTION_POWER_SAVE_MODE_CHANGED.equals(act)) {
+                        try {
+                            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                            if (pm != null) powerSaveMode = pm.isPowerSaveMode();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    applyPetPowerMode();
+                }
+            };
+            IntentFilter pf = new IntentFilter();
+            pf.addAction(Intent.ACTION_SCREEN_ON);
+            pf.addAction(Intent.ACTION_SCREEN_OFF);
+            pf.addAction(Intent.ACTION_POWER_SAVE_MODE_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(petPowerReceiver, pf, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(petPowerReceiver, pf);
+        } catch (Throwable ignored) {
+            petPowerReceiver = null;
+        }
+    }
+
+    private void unregisterPetPowerReceivers() {
+        if (petUiReceiver != null) {
+            try {
+                unregisterReceiver(petUiReceiver);
+            } catch (Throwable ignored) {
+            }
+            petUiReceiver = null;
+        }
+        if (petPowerReceiver != null) {
+            try {
+                unregisterReceiver(petPowerReceiver);
+            } catch (Throwable ignored) {
+            }
+            petPowerReceiver = null;
+        }
+    }
+
+    /**
+     * 只有“屏幕亮着 + 没开省电模式 + 小灵界面在前台或悬浮聊天面板打开”时才播放桌宠待机呼吸。
+     * 切到游戏/别的 App 后待机动画完全停帧；听写、朗读、拖动等用户主动交互期间仍正常动。
+     */
+    private void applyPetPowerMode() {
+        boolean allowIdle = screenInteractive && !powerSaveMode && (XLApp.uiForeground || panelOpen);
+        try {
+            if (pet != null) pet.setIdleAnimationAllowed(allowIdle);
+            if (avatar != null) avatar.setIdleAnimationAllowed(allowIdle);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 提前把内置离线语音模型准备好，第一次点桌宠就能直接说，不依赖系统语音服务。 */
@@ -441,6 +537,7 @@ public class AiBubbleService extends Service {
             running = false;
             stopSelf();
         }
+        applyPetPowerMode();
     }
 
     /** 松手后带惯性滑到最近的屏幕边缘，再让桌宠落地 Q 弹 / 转圈圈。 */
@@ -965,6 +1062,7 @@ public class AiBubbleService extends Service {
             updateMicUi();
             updateStatusIdle();
             panelOpen = true;
+            applyPetPowerMode();
             pet.setVisibility(View.INVISIBLE);
             pet.setScaleX(1f);
             pet.setScaleY(1f);
@@ -979,6 +1077,7 @@ public class AiBubbleService extends Service {
                 pet.setVisibility(View.VISIBLE);
                 clearPanelRefs();
                 panelRoot = null;
+                applyPetPowerMode();
                 toast("悬浮窗打开失败");
                 return;
             }
@@ -1040,7 +1139,9 @@ public class AiBubbleService extends Service {
         panelRoot = null;
         closingPanel = closing;
         panelOpen = false;
+        if (avatar != null) avatar.setAnimated(false);
         clearPanelRefs();
+        applyPetPowerMode();
         if (closing.getParent() == null && wm != null) {
             try {
                 wm.removeView(closing);
@@ -2149,6 +2250,7 @@ public class AiBubbleService extends Service {
         running = false;
         destroyed = true;
         shotFlowActive = false;
+        unregisterPetPowerReceivers();
         if (shotReceiver != null) {
             try {
                 unregisterReceiver(shotReceiver);

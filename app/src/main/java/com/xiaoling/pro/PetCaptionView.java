@@ -38,6 +38,7 @@ public final class PetCaptionView extends View {
     private int total = 0;
     private float scroll = 0f;
     private float scrollTarget = 0f;
+    private int bgW = -1, bgH = -1;
 
     public PetCaptionView(Context ctx) {
         super(ctx);
@@ -71,7 +72,8 @@ public final class PetCaptionView extends View {
 
     public void setCaption(String full, int spokenChars, int totalChars) {
         String t = full == null ? "" : full.trim();
-        if (!t.equals(text)) {
+        boolean changed = !t.equals(text);
+        if (changed) {
             text = t;
             layoutWidth = -1;
             scroll = 0f;
@@ -79,7 +81,8 @@ public final class PetCaptionView extends View {
         }
         spoken = Math.max(0, spokenChars);
         total = Math.max(0, totalChars);
-        requestLayout();
+        // 同一段文字只更新朗读进度时不用重新 measure/layout，减少朗读期间每几十毫秒一次的布局和对象分配
+        if (changed) requestLayout();
         invalidate();
     }
 
@@ -136,11 +139,14 @@ public final class PetCaptionView extends View {
         if (w <= 0 || h <= 0) return;
         float radius = Math.min(corner, h * 0.45f);
         rect.set(1f, 1f, w - 1f, h - 1f);
-        bg.setShader(new LinearGradient(0f, 0f, w, h,
-                new int[]{0xF21C2B48, 0xF010182C, 0xF20A1020},
-                new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+        if (bgW != w || bgH != h) {
+            bgW = w;
+            bgH = h;
+            bg.setShader(new LinearGradient(0f, 0f, w, h,
+                    new int[]{0xF21C2B48, 0xF010182C, 0xF20A1020},
+                    new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+        }
         c.drawRoundRect(rect, radius, radius, bg);
-        bg.setShader(null);
         c.drawRoundRect(rect, radius, radius, edge);
         ensureLayout(w);
         if (layout == null) return;

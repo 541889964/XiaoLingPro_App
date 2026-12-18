@@ -31,7 +31,20 @@ public class AiAuroraView extends View {
     private RadialGradient gCyan, gBlue, gViolet, gIndigo;
     private float w, h;
     private final float[] bubbles = new float[36];
-    private long last = 0;
+    private final Path wavePath0 = new Path();
+    private final Path wavePath1 = new Path();
+    // 极光是很慢的环境动效，15fps 足够顺滑；后台/不可见时彻底停帧，避免在游戏后面持续烧 CPU
+    private static final long FRAME_MS = 66L;
+    private boolean framePosted = false;
+    private boolean windowVisible = true;
+    private boolean paused = false;
+    private final Runnable frameTick = new Runnable() {
+        @Override
+        public void run() {
+            framePosted = false;
+            if (canAnimate()) invalidate();
+        }
+    };
 
     public AiAuroraView(Context c) {
         super(c);
@@ -80,6 +93,60 @@ public class AiAuroraView extends View {
         }
     }
 
+    private boolean canAnimate() {
+        return !paused && windowVisible && isAttachedToWindow() && isShown();
+    }
+
+    /** Activity onStop/onStart 直接控制，确保退后台（尤其切去游戏）时极光背景一帧都不画。 */
+    public void setPaused(boolean p) {
+        if (paused == p) return;
+        paused = p;
+        if (paused) stopFrame(); else wakeFrame();
+    }
+
+    private void wakeFrame() {
+        if (!canAnimate()) return;
+        if (!framePosted) invalidate();
+    }
+
+    private void stopFrame() {
+        framePosted = false;
+        removeCallbacks(frameTick);
+    }
+
+    private void scheduleNextFrame() {
+        if (framePosted || !canAnimate()) return;
+        framePosted = true;
+        postDelayed(frameTick, FRAME_MS);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        framePosted = false;
+        windowVisible = true;
+        wakeFrame();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopFrame();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        windowVisible = visibility == VISIBLE;
+        if (windowVisible) wakeFrame(); else stopFrame();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (isShown()) wakeFrame(); else stopFrame();
+    }
+
     private static float pseudo(int i) {
         double v = Math.sin(i * 12.9898 + i * i * 0.173) * 43758.5453;
         v = v - Math.floor(v);
@@ -120,7 +187,8 @@ public class AiAuroraView extends View {
             float baseY = h * (0.52f + k * 0.13f);
             float amp = 11f * density * (1f - k * 0.25f);
             float speed = (k == 0 ? 0.35f : -0.24f);
-            Path p = new Path();
+            Path p = k == 0 ? wavePath0 : wavePath1;
+            p.reset();
             int steps = 48;
             for (int i = 0; i <= steps; i++) {
                 float fx = i / (float) steps;
@@ -150,13 +218,7 @@ public class AiAuroraView extends View {
         vignettePaint.setShader(vignette);
         canvas.drawRect(0, 0, w, h, vignettePaint);
 
-        long wait = 33 - (now - last);
-        if (wait <= 0) {
-            last = now;
-            postInvalidateOnAnimation();
-        } else {
-            postInvalidateDelayed(wait);
-        }
+        scheduleNextFrame();
     }
 
     private void drawBlob(Canvas c, RadialGradient g, float x, float y, float r) {
