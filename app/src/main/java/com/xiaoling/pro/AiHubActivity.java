@@ -178,10 +178,11 @@ public class AiHubActivity extends AppCompatActivity {
         haloBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         haloBg.setGradientRadius(dp(64));
         halo.setBackground(haloBg);
-        halo.animate().scaleX(1.06f).scaleY(1.06f)
-                .setDuration(1900)
-                .setRepeatCount(android.view.animation.Animation.INFINITE)
-                .setRepeatMode(android.view.animation.Animation.REVERSE)
+        halo.setScaleX(0.96f);
+        halo.setScaleY(0.96f);
+        halo.animate().scaleX(1.04f).scaleY(1.04f)
+                .setDuration(1400)
+                .setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator())
                 .start();
 
         headerOrb.setAnimated(false);
@@ -582,8 +583,9 @@ public class AiHubActivity extends AppCompatActivity {
     }
 
     private void updateSendButton() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR);
+        GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
+        g.setOrientation(GradientDrawable.Orientation.TL_BR);
         if (busy) {
             g.setColors(new int[]{0xFF4A5D7C, 0xFF2B3B55});
             g.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);

@@ -19,9 +19,6 @@ import org.json.JSONObject;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.SecureRandom;
-import java.security.spec.MGF1ParameterSpec;
-import java.security.spec.OAEPParameterSpec;
-import java.security.spec.PSource;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.UUID;
@@ -33,6 +30,9 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.MGF1ParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -346,7 +346,7 @@ public final class LocalAsr {
                     if ((frameNo++ & 1) == 0) {
                         post(() -> listener.onLevel(level));
                     }
-                    if (rms > 0.022f) {
+                    if (rms > 0.017f) {
                         heardVoice = true;
                         lastVoice = now;
                     }
@@ -583,7 +583,9 @@ public final class LocalAsr {
                     emitPartial(text);
                 }
                 if (finalResult) {
-                    finishOnce(text.isEmpty() ? partial : text, null);
+                    String out = text.isEmpty() ? partial : text;
+                    String norm = normalizeText(out);
+                    finishOnce(norm.isEmpty() ? out : norm, null);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "parse response failed: " + raw.substring(0, Math.min(80, raw.length())));
