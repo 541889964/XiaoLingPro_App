@@ -1,9 +1,11 @@
 package com.xiaoling.pro;
 
+import android.Manifest;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -47,11 +49,14 @@ import java.util.Locale;
  * 全新小灵 AI 页面：
  * · 立体光球 + 流动极光 + 液态玻璃卡片/气泡；
  * · 流式回复（逐字出现）、可中途停止、会话记录、长期偏好记忆；
- * · 真能用：本地快捷放歌/控制、云端对话、动作块执行、歌单播放、打开下载/识曲。
+ * · 真能用：云端对话、动作块执行、歌单播放、打开下载/识曲。
  */
 public class AiHubActivity extends AppCompatActivity {
 
     private static final int REQ_VOICE = 9101;
+    private static final int REQ_MIC_PERM = 9102;
+    public static final String EXTRA_ASK_MIC = "ask_mic";
+    private boolean closeAfterMicGrant = false;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -62,7 +67,7 @@ public class AiHubActivity extends AppCompatActivity {
     private EditText etInput;
     private FrameLayout btnSend;
     private TextView tvSend, tvStatus, tvStatusDot;
-    private AiOrbView headerOrb, heroOrb;
+    private AiPetView headerOrb, heroOrb;
 
     private TextToSpeech tts;
     private AlertDialog sheetDialog;
@@ -86,6 +91,7 @@ public class AiHubActivity extends AppCompatActivity {
         buildQuickChips();
         renderMessages();
         updateStatus();
+        ui.post(this::askMicIfRequested);
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS && tts != null) {
                 try {
@@ -241,11 +247,11 @@ public class AiHubActivity extends AppCompatActivity {
         row.setLayoutParams(rlp);
 
         if (!user) {
-            AiOrbView orb = new AiOrbView(this);
+            AiPetView orb = new AiPetView(this);
             orb.setAnimated(false);
-            int s = dp(26);
+            int s = dp(28);
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(s, s);
-            olp.rightMargin = dp(8);
+            olp.rightMargin = dp(7);
             olp.bottomMargin = dp(2);
             row.addView(orb, olp);
         }
@@ -444,7 +450,7 @@ public class AiHubActivity extends AppCompatActivity {
     private void buildSuggestions() {
         suggestBox.removeAllViews();
         String[][] items = {
-                {"music", "放首歌", "说个歌名，本地优先播放", "fill", "#9A8CFF"},
+                {"music", "放首歌", "说个歌名，让小灵帮你放", "fill", "#9A8CFF"},
                 {"list", "生成歌单", "一句话挑 5 首直接播", "playlist", "#7AD9FF"},
                 {"spark", "听歌报告", "看看你最近的听歌口味", "report", "#FFB387"},
                 {"star", "今日推荐", "按口味和天气挑 30 首", "daily", "#FFD37A"}
@@ -640,7 +646,7 @@ public class AiHubActivity extends AppCompatActivity {
         } else {
             offlineTip.setVisibility(View.VISIBLE);
             String d = st.detail == null || st.detail.isEmpty() ? "" : st.detail + " · ";
-            offlineTip.setText("未连接 AI 大脑 · 本地指令仍可用 · 点这里" + d + "连接 token");
+            offlineTip.setText("未连接 AI 大脑 · 点这里" + d + "连接 token");
         }
     }
 
@@ -911,7 +917,7 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.CONTEXT));
         box.addView(settingSwitchRow("朗读回复", "小灵回复后自动用系统语音读出来",
                 AiSettings.SPEAK));
-        box.addView(settingSwitchRow("全息悬浮球", "在所有应用上层显示小灵光球，点一下回到对话",
+        box.addView(settingSwitchRow("可爱悬浮桌宠", "在所有应用上层显示小灵鲸鱼桌宠，点一下直接悬浮聊天，长按直接说话",
                 AiSettings.BUBBLE));
 
         View div = new View(this);
@@ -937,7 +943,7 @@ public class AiHubActivity extends AppCompatActivity {
                 }));
 
         TextView foot = new TextView(this);
-        foot.setText("本机快捷指令（暂停 / 继续 / 切歌 / 放歌 / 打开下载与识曲）不联网也能用；普通对话由云端模型生成。");
+        foot.setText("所有对话和操作统一交给云端 AI 理解后执行，需要先连接 token。");
         foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         foot.setTextColor(0x66FFFFFF);
         foot.setLineSpacing(dp(3), 1f);
@@ -1335,7 +1341,28 @@ public class AiHubActivity extends AppCompatActivity {
 
     // ==================== 语音 / 朗读 / 生命周期 ====================
 
+    private void askMicIfRequested() {
+        Intent it = getIntent();
+        if (it == null || !it.getBooleanExtra(EXTRA_ASK_MIC, false)) return;
+        closeAfterMicGrant = true;
+        it.removeExtra(EXTRA_ASK_MIC);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERM);
+        } else {
+            finish();
+        }
+    }
+
     private void startVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            closeAfterMicGrant = false;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERM);
+            return;
+        }
+        startVoiceIntent();
+    }
+
+    private void startVoiceIntent() {
         try {
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -1344,6 +1371,35 @@ public class AiHubActivity extends AppCompatActivity {
             startActivityForResult(i, REQ_VOICE);
         } catch (Exception e) {
             toast("本机没有可用的语音识别服务");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_MIC_PERM) return;
+        boolean granted = grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            closeAfterMicGrant = false;
+            toast("没有麦克风权限，无法语音输入");
+            return;
+        }
+        if (closeAfterMicGrant) {
+            closeAfterMicGrant = false;
+            toast("麦克风已授权，回到桌宠长按就能直接说话");
+            finish();
+            return;
+        }
+        startVoiceIntent();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_ASK_MIC, false)) {
+            ui.post(this::askMicIfRequested);
         }
     }
 

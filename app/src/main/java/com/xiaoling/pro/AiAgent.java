@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
 
 /**
  * 小灵 AI 的“主脑”：
- * 1. 本地快捷指令（暂停/继续/切歌/收藏/放歌/打开功能）不联网、没 token 也能用；
- * 2. 需要大模型时走流式对话，解析动作块并在本机执行，再把结果回填给模型收尾；
+ * 1. 所有对话和操作统一交给云端 AI 理解，不再走本地快捷指令；
+ * 2. 走流式对话，解析动作块并在本机执行，再把结果回填给模型收尾；
  * 3. 长期偏好、本机听歌上下文只在用户允许时注入，不写进任何日志。
  */
 public final class AiAgent {
@@ -53,20 +53,11 @@ public final class AiAgent {
                             String recent, boolean networking, Listener listener, AiTask task) {
         if (task.isCanceled()) return;
         try {
-            // 1) 本地快捷指令优先：快、省流量，没有 token 也能用
-            String local = localAnswer(ctx, userText, task, listener);
-            if (task.isCanceled()) return;
-            if (local != null) {
-                emitDone(listener, task, local, convId);
-                return;
-            }
-
-            // 2) 云端模型
+            // 所有请求统一交给云端 AI 大脑
             String token = AiAuth.activeToken(ctx);
             if (token.isEmpty()) {
                 emitDone(listener, task,
-                        "我现在还没连上 AI 大脑。点右上角「设置」或顶部状态，可以输入访问密码解锁共享 token，也可以粘贴自己的 token。\n"
-                                + "本地快捷指令现在就能用：暂停 / 继续 / 下一首 / 收藏 / 放一首歌名 / 打开下载管理。",
+                        "我现在还没连上 AI 大脑。点右上角「设置」或顶部状态，可以输入访问密码解锁共享 token，也可以粘贴自己的 token。",
                         convId);
                 return;
             }
@@ -290,96 +281,6 @@ public final class AiAgent {
             sb.append("user".equals(m.role) ? "用户：" : "小灵：").append(m.text).append('\n');
         }
         return sb.toString();
-    }
-
-    // ==================== 本地快捷指令 ====================
-
-    /** 命中本地快捷指令返回结果文本；否则返回 null 交给云端模型 */
-    private static String localAnswer(Context ctx, String raw, AiTask task, Listener l) {
-        if (raw == null) return null;
-        String q = raw.trim();
-        if (q.isEmpty()) return null;
-        String compact = q.replaceAll("[，。！？!?~～、\\s]+", "");
-        String lower = compact.toLowerCase(Locale.ROOT);
-
-        if (compact.length() > 44) return null;
-
-        // 收藏 / 当前歌曲
-        if (lower.equals("收藏") || lower.equals("收藏这首") || lower.equals("收藏当前")
-                || lower.equals("喜欢这首") || lower.equals("我喜欢这首")) {
-            return favoriteCurrent(ctx);
-        }
-        if (lower.contains("在放什么") || lower.contains("现在放的是") || lower.contains("当前是什么歌")
-                || lower.equals("当前歌曲") || lower.equals("正在播放什么")) {
-            String[] sn = MusicService.snapshot(ctx);
-            if (sn[0] == null || sn[0].isEmpty()) return "现在没有正在播放的歌曲，说「放一首 歌名」就行。";
-            return ("1".equals(sn[2]) ? "正在播放《" : "当前暂停在《") + sn[0] + "》"
-                    + (sn[1].isEmpty() ? "" : " - " + sn[1]) + "。";
-        }
-
-        // 打开功能
-        if (lower.contains("打开下载") || lower.contains("下载管理") || lower.equals("下载列表")) {
-            openActivity(ctx, DownloadsActivity.class);
-            return "已打开下载管理。";
-        }
-        if (lower.equals("打开识曲") || lower.equals("听歌识曲") || lower.equals("哼歌识曲")
-                || lower.equals("打开听歌识曲")) {
-            openActivity(ctx, MicRecognizeActivity.class);
-            return "已打开识曲，把手机靠近音乐就行。";
-        }
-        if (lower.contains("链接识曲")) {
-            openActivity(ctx, LinkRecognizeActivity.class);
-            return "已打开链接识曲，粘贴抖音分享链接就能识别背景音乐。";
-        }
-        if (lower.equals("打开播放器") || lower.equals("播放器")) {
-            openActivity(ctx, MusicPlayerActivity.class);
-            return "已打开播放器。";
-        }
-
-        // 播放控制
-        if (lower.equals("暂停") || lower.equals("暂停播放") || lower.equals("停一下") || lower.equals("别放啦")
-                || lower.equals("pause") || lower.equals("停下")) {
-            serviceAction(ctx, "PAUSE");
-            return "已暂停播放。";
-        }
-        if (lower.equals("下一首") || lower.equals("切歌") || lower.equals("换一首") || lower.equals("next")) {
-            serviceAction(ctx, "NEXT");
-            return "已切到下一首。";
-        }
-        if (lower.equals("上一首") || lower.equals("回到上一首") || lower.equals("prev")) {
-            serviceAction(ctx, "PREV");
-            return "已回到上一首。";
-        }
-        if (lower.equals("继续") || lower.equals("继续播放") || lower.equals("恢复播放")
-                || lower.equals("接着放") || lower.equals("resume")) {
-            String[] sn = MusicService.snapshot(ctx);
-            if (sn[0] == null || sn[0].isEmpty()) return "现在没有暂停的歌，说「放一首 歌名」我来放。";
-            serviceAction(ctx, "TOGGLE");
-            return "已继续播放。";
-        }
-        if (lower.contains("暂停") && lower.contains("继续") || lower.equals("切换播放")
-                || lower.equals("播放暂停") || lower.equals("播放或暂停")) {
-            serviceAction(ctx, "TOGGLE");
-            String[] sn = MusicService.snapshot(ctx);
-            return (sn[0] == null || sn[0].isEmpty()) ? "已切换播放状态。"
-                    : "已切换播放状态，当前：" + sn[0] + "。";
-        }
-
-        // 放一首 xxx（不依赖 token）
-        Matcher m = Pattern.compile(
-                "^(?:帮我|给我|请)?\\s*(?:播放|放|放一首|放首|来一首|来首|听|我想听|播)\\s*"
-                        + "(?:一下|一首|首|一首歌|首歌)?\\s*[《“]?([^》”\\n]{1,30}?)[》”]?[。！!~]*$")
-                .matcher(q);
-        if (m.matches()) {
-            String song = m.group(1).trim();
-            if (!song.isEmpty() && !song.equals("器") && !song.equals("音乐") && !song.equals("歌")
-                    && !song.equals("歌曲") && !song.equals("首歌") && !song.equals("播放器")
-                    && !song.contains("歌单") && !song.contains("推荐")) {
-                emitStatus(l, task, "正在搜索《" + song + "》…");
-                return executePlay(ctx, song, task, l);
-            }
-        }
-        return null;
     }
 
     private static String favoriteCurrent(Context ctx) {

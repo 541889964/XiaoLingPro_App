@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.xiaoling.pro.AiFloatRootView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floatRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <View
+        android:id="@+id/floatScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#7302060F" />
+
+    <LinearLayout
+        android:id="@+id/floatPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="10dp"
+        android:layout_marginTop="24dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="10dp"
+        android:background="#0B1220"
+        android:clipChildren="false"
+        android:orientation="vertical">
+
+        <!-- 顶栏：桌宠头像 + 名称状态 + 展开 / 关闭 -->
+        <LinearLayout
+            android:id="@+id/floatHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="8dp">
+
+            <com.xiaoling.pro.AiPetView
+                android:id="@+id/floatPetAvatar"
+                android:layout_width="46dp"
+                android:layout_height="46dp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvFloatTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="小灵"
+                    android:textColor="#FFFDFBFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvFloatStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:includeFontPadding="false"
+                    android:singleLine="true"
+                    android:text="AI 助手 · 可以直接聊"
+                    android:textColor="#A8BBDD"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <ImageView
+                android:id="@+id/btnFloatExpand"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:contentDescription="展开完整页面"
+                android:padding="8dp"
+                android:scaleType="fitCenter" />
+
+            <ImageView
+                android:id="@+id/btnFloatClose"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="4dp"
+                android:contentDescription="收起悬浮聊天"
+                android:padding="8dp"
+                android:scaleType="fitCenter" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginStart="14dp"
+            android:layout_marginEnd="14dp"
+            android:background="#14FFFFFF" />
+
+        <!-- 消息区 -->
+        <ScrollView
+            android:id="@+id/floatScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/floatMsgList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="12dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp" />
+        </ScrollView>
+
+        <TextView
+            android:id="@+id/tvFloatVoice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="2dp"
+            android:includeFontPadding="false"
+            android:text="正在听你说…"
+            android:textColor="#FFD0B6"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- 输入区：麦克风 + 输入框 + 发送 / 停止 -->
+        <LinearLayout
+            android:id="@+id/floatComposer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="9dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="9dp"
+            android:layout_marginBottom="9dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="5dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="5dp">
+
+            <ImageView
+                android:id="@+id/floatMic"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="语音输入"
+                android:padding="9dp"
+                android:scaleType="fitCenter" />
+
+            <EditText
+                android:id="@+id/floatInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="和小灵说点什么…"
+                android:includeFontPadding="false"
+                android:inputType="textMultiLine|textCapSentences"
+                android:maxLines="4"
+                android:minHeight="40dp"
+                android:paddingStart="7dp"
+                android:paddingTop="9dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="9dp"
+                android:textColor="#FFF7F3FF"
+                android:textColorHint="#7AFFFFFF"
+                android:textSize="14sp" />
+
+            <FrameLayout
+                android:id="@+id/floatSend"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/floatSendIcon"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="↑"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</com.xiaoling.pro.AiFloatRootView>

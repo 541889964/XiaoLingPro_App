@@ -16,7 +16,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- 顶部：返回 / 光球头像 / 标题状态 / 历史 / 设置 -->
+        <!-- 顶部：返回 / 桌宠头像 / 标题状态 / 历史 / 设置 -->
         <LinearLayout
             android:id="@+id/aiHeader"
             android:layout_width="match_parent"
@@ -34,7 +34,7 @@
                 android:padding="10dp"
                 android:scaleType="fitCenter" />
 
-            <com.xiaoling.pro.AiOrbView
+            <com.xiaoling.pro.AiPetView
                 android:id="@+id/headerOrb"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
@@ -122,7 +122,7 @@
             android:paddingTop="9dp"
             android:paddingEnd="13dp"
             android:paddingBottom="9dp"
-            android:text="还没连接 AI 大脑 · 本地指令已可用，点这里连接或解锁 token"
+            android:text="还没连接 AI 大脑 · 点这里连接或解锁 token"
             android:textColor="#FFE6CC"
             android:textSize="11.5sp"
             android:visibility="gone" />
@@ -143,7 +143,7 @@
                 android:paddingStart="22dp"
                 android:paddingEnd="22dp">
 
-                <com.xiaoling.pro.AiOrbView
+                <com.xiaoling.pro.AiPetView
                     android:id="@+id/heroOrb"
                     android:layout_width="126dp"
                     android:layout_height="126dp" />
