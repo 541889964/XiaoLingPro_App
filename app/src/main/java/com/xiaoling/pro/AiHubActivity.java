@@ -447,6 +447,21 @@ public class AiHubActivity extends AppCompatActivity {
 
     // ==================== 发送 / 流式 / 停止 ====================
 
+    private String readClipboardForParse() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return "";
+            ClipData cd = cm.getPrimaryClip();
+            if (cd == null || cd.getItemCount() == 0) return "";
+            CharSequence cs = cd.getItemAt(0).coerceToText(this);
+            String raw = cs == null ? "" : cs.toString();
+            if (raw.contains("douyin.com") || raw.contains("iesdouyin.com")) return raw;
+            return "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void sendInput() {
         String t = etInput.getText().toString().trim();
         if (t.isEmpty()) {
@@ -464,6 +479,62 @@ public class AiHubActivity extends AppCompatActivity {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty()) return;
         Haptics.tap(this);
+
+        // 抖音解析：明确说“解析抖音链接”时只提取并保存背景音乐，不交给 AI 去识曲/找歌
+        if (DouyinBgmSaver.isParseRequest(t)) {
+            String link = DouyinParser.firstLink(t);
+            if (link == null || link.isEmpty()) link = readClipboardForParse();
+            etInput.setText("");
+            welcomePanel.setVisibility(View.GONE);
+            if (welcomeScroll != null) welcomeScroll.setVisibility(View.GONE);
+            chatScroll.setVisibility(View.VISIBLE);
+            AiChatStore.append(this, "user", t);
+            addBubble("user", t);
+            final TextView linkBubble = addBubble("assistant", "");
+            scrollBottom(true);
+            if (link == null || link.isEmpty()) {
+                String tip = "剪贴板里没有找到抖音链接，先复制抖音分享链接再叫我解析";
+                linkBubble.setText(tip);
+                AiChatStore.append(this, "assistant", tip);
+                scrollBottom(true);
+                return;
+            }
+            if (listening) cancelListening();
+            if (speaker != null) speaker.stop();
+            busy = true;
+            updateSendButton();
+            final boolean speakResult = voiceTurn || AiSettings.on(this, AiSettings.SPEAK);
+            voiceTurn = false;
+            DouyinBgmSaver.save(this, t + "\n" + link, new DouyinBgmSaver.Callback() {
+                @Override public void onStage(String stage) {
+                    if (isFinishing() || isDestroyed()) return;
+                    linkBubble.setText("🐳 " + (stage == null ? "" : stage));
+                    scrollBottom(true);
+                }
+                @Override public void onDone(String title, String path) {
+                    if (isFinishing() || isDestroyed()) return;
+                    String where = path == null || path.trim().isEmpty() ? "在软件下载管理里就能找到" : "位置：" + path;
+                    String line = "🐳 背景音乐已保存：《" + title + "》\n" + where;
+                    linkBubble.setText(line);
+                    AiChatStore.append(AiHubActivity.this, "assistant", line);
+                    busy = false;
+                    updateSendButton();
+                    scrollBottom(true);
+                    toast("背景音乐已保存");
+                    if (speakResult) speak("背景音乐《" + title + "》已经保存好了");
+                }
+                @Override public void onError(String msg) {
+                    if (isFinishing() || isDestroyed()) return;
+                    String line = "⚠ " + (msg == null || msg.isEmpty() ? "没找到背景音乐" : msg);
+                    linkBubble.setText(line);
+                    AiChatStore.append(AiHubActivity.this, "assistant", line);
+                    busy = false;
+                    updateSendButton();
+                    scrollBottom(true);
+                }
+            });
+            return;
+        }
 
         String convId = AiChatStore.current(this).convId;
         String protocol = AiAgent.buildProtocol(this);

@@ -1479,42 +1479,115 @@ public class AiBubbleService extends Service {
         if (busy) cancelGeneration();
         if (speaker != null) speaker.stop();
         if (panelOpen && msgList != null) {
-            addBubble(true, "帮我播放这个抖音链接的背景音乐");
-            linkBubble = addBubble(false, "正在读取抖音链接，解析并识别背景音乐…");
+            addBubble(true, "解析抖音链接，只保存背景音乐");
+            linkBubble = addBubble(false, "正在解析抖音链接，提取背景音乐文件…");
             scrollBottom(true);
         } else {
             linkBubble = null;
-            showCaption("🐳 正在读取抖音链接，识别背景音乐…", 0);
+            showCaption("🐳 正在解析抖音链接，提取背景音乐…", 0);
         }
         if (pet != null) pet.setThinking(true);
         if (avatar != null) avatar.setThinking(true);
         updateMicUi();
         updateStatusIdle();
-        try {
-            SongRecognize.recognize(this, rawText, new SongRecognize.Listener() {
-                @Override
-                public void onStage(final String stageText) {
-                    ui.post(() -> {
-                        if (destroyed) return;
-                        String stage = stageText == null || stageText.isEmpty()
-                                ? "正在解析抖音链接…" : stageText;
-                        if (panelOpen && linkBubble != null) {
-                            linkBubble.setText("🐳 " + stage);
-                            scrollBottom(true);
-                        } else if (!panelOpen) {
-                            showCaption("🐳 " + stage, 0);
+        final String raw = rawText.trim();
+        new Thread(() -> {
+            DouyinParser.Result found = null;
+            String err = "";
+            try {
+                String share = DouyinParser.firstLink(raw);
+                if (share == null || share.isEmpty()) share = raw;
+                found = DouyinParser.parse(raw);
+                if (found == null || found.musicUrl == null || found.musicUrl.isEmpty()) {
+                    String id = "";
+                    try { id = DouyinParser.extractId(raw); } catch (Exception ignored) {}
+                    DouyinParser.Result m = DouyinParser.findMusic(share, id);
+                    if (m != null && m.musicUrl != null && !m.musicUrl.isEmpty()) {
+                        if (found == null) found = m;
+                        else {
+                            found.musicUrl = m.musicUrl;
+                            if (found.musicTitle == null || found.musicTitle.isEmpty()) {
+                                found.musicTitle = m.musicTitle;
+                            }
                         }
-                    });
+                    }
                 }
-
-                @Override
-                public void onDone(final SongRecognize.Outcome out) {
-                    ui.post(() -> finishDouyinLink(out));
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "网络或解析服务异常" : e.getMessage();
+            }
+            final DouyinParser.Result r = found;
+            final String lastErr = err;
+            ui.post(() -> {
+                if (destroyed) return;
+                if (r == null || r.musicUrl == null || r.musicUrl.trim().isEmpty()) {
+                    failDouyinLink(lastErr.isEmpty()
+                            ? "没找到这条抖音的背景音乐（原创原声或图集可能不提供独立配乐）"
+                            : lastErr);
+                    return;
                 }
+                downloadDouyinBgm(r);
             });
-        } catch (Exception e) {
-            failDouyinLink("解析抖音链接失败：" + safeMsg(e.getMessage()));
+        }, "xl-douyin-bgm").start();
+    }
+
+    /** 只保存抖音背景音乐音频到下载目录，不再识曲、也不去曲库找歌或自动播放。 */
+    private void downloadDouyinBgm(final DouyinParser.Result r) {
+        if (destroyed) return;
+        String url = r.musicUrl == null ? "" : r.musicUrl.trim();
+        if (url.isEmpty()) {
+            failDouyinLink("没找到背景音乐直链");
+            return;
         }
+        String title = safeText(r.musicTitle, "抖音背景音乐");
+        boolean m4a = url.contains(".m4a") || url.contains(".aac");
+        String file = safeBgmName(title) + (m4a ? ".m4a" : ".mp3");
+        String stage = "已提取到背景音乐《" + title + "》，正在保存到本地…";
+        if (linkBubble != null) {
+            linkBubble.setText("🐳 " + stage);
+            scrollBottom(true);
+        } else if (!panelOpen) {
+            showCaption("🐳 " + stage, 0);
+        }
+        DownloadUtil.download(this, url, file, m4a ? "audio/mp4" : "audio/mpeg",
+                new DownloadUtil.Callback() {
+                    @Override public void onDone(String path) {
+                        ui.post(() -> finishDouyinBgmSaved(title, path));
+                    }
+
+                    @Override public void onError(String msg) {
+                        ui.post(() -> failDouyinLink("保存背景音乐失败：" + safeMsg(msg)));
+                    }
+                });
+    }
+
+    private void finishDouyinBgmSaved(String title, String path) {
+        if (destroyed) return;
+        linkBusy = false;
+        if (pet != null) {
+            pet.setThinking(false);
+            pet.reactHeart();
+        }
+        if (avatar != null) avatar.setThinking(false);
+        String where = path == null ? "" : path.trim();
+        String line = "🐳 背景音乐已保存：《" + title + "》"
+                + (where.isEmpty() ? "，在软件的下载管理里就能找到" : "\n位置：" + where);
+        if (linkBubble != null) {
+            linkBubble.setText(line);
+            scrollBottom(true);
+        } else if (!panelOpen) {
+            showCaption(line, 10000);
+        }
+        toast("背景音乐已保存");
+        updateMicUi();
+        updateStatusIdle();
+    }
+
+    private static String safeBgmName(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        s = s.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_");
+        s = s.replaceAll("\\s+", " ").trim();
+        if (s.length() > 60) s = s.substring(0, 60).trim();
+        return s.isEmpty() ? "抖音背景音乐" : s;
     }
 
     private void finishDouyinLink(SongRecognize.Outcome out) {
