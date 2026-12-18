@@ -90,7 +90,7 @@ public class LyricCard extends View {
         density = getResources().getDisplayMetrics().density;
         textPx = sp(17f);
         maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.76f);
-        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         small.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeJoin(Paint.Join.ROUND);
@@ -445,7 +445,10 @@ public class LyricCard extends View {
     private float headerH() { return style == STYLE_CARD ? dp(32) : 0f; }
     private float barH() { return style == STYLE_MINIMAL ? 0f : dp(11); }
 
-    private boolean hasNextRow() { return style != STYLE_MINIMAL && next != null && !next.isEmpty(); }
+    private boolean hasNextRow() {
+        // 胶囊默认只显示当前句，干净利落；只有卡片样式才带下一句预览
+        return style == STYLE_CARD && next != null && !next.isEmpty();
+    }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -551,11 +554,11 @@ public class LyricCard extends View {
         if (style == STYLE_MINIMAL) return;
         card.set(dp(1), dp(1), w - dp(1), h - dp(1));
         float r = Math.min(dp(style == STYLE_CARD ? 24 : 26), (h - dp(2)) * 0.5f);
-        int a = Math.max(88, Math.min(242, bgAlpha));
+        int a = Math.max(82, Math.min(218, Math.round(104 + (bgAlpha - 88) * 0.66f)));
 
-        // 深海玻璃主体
+        // 冰蓝玻璃主体：更透、更亮，避免压在白色页面上像一块死黑砖
         p.setShader(new LinearGradient(0, 0, w, h,
-                new int[]{withA(0x0D1A2E, a), withA(0x070D18, (int) (a * 0.97f)), withA(0x0B1626, a)},
+                new int[]{withA(0x2A4E78, a), withA(0x14283F, (int) (a * 0.94f)), withA(0x1E3D5F, a)},
                 new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
         p.setAlpha(255);
         c.drawRoundRect(card, r, r, p);
@@ -568,7 +571,7 @@ public class LyricCard extends View {
 
         // 封面主色氛围（左上）
         p.setShader(new RadialGradient(w * 0.10f, dp(2), Math.max(w * 0.70f, h * 2.1f),
-                new int[]{withA(accent, (int) (62 * fadeA)), withA(accent, 16), 0x00000000},
+                new int[]{withA(accent, (int) (84 * fadeA)), withA(accent, 22), 0x00000000},
                 new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(card, p);
         p.setShader(null);
@@ -649,7 +652,7 @@ public class LyricCard extends View {
         tp.setShader(null);
         tp.setShadowLayer(0, 0, 0, 0);
         tp.setTextAlign(Paint.Align.LEFT);
-        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tp.setTextSize(dp(11.5f));
         tp.setColor(withA(0xFFFFFF, (int) (238 * fadeA)));
         String title = songTitle.isEmpty() ? "小灵 Pro" : songTitle;
@@ -682,7 +685,7 @@ public class LyricCard extends View {
 
         tp.setTextAlign(Paint.Align.LEFT);
         tp.setTextSize(fs);
-        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tp.setShader(null);
 
         // 整句底字
@@ -761,7 +764,7 @@ public class LyricCard extends View {
             int last = n - 1;
             tp.setShader(null);
             tp.setTextSize(fs);
-            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             tp.setColor(withA(0xFFFFFF, (int) (150 * alpha)));
             c.drawText("…", left + L.x[last] + L.w[last] * 0.5f + dp(1f),
                     top + L.baseline[last], tp);
