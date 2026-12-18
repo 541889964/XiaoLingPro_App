@@ -26,6 +26,7 @@ import android.speech.RecognitionListener;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -85,6 +86,8 @@ public class AiBubbleService extends Service {
     // 剪贴板聚焦探针（读取抖音链接用，不显示任何界面）
     private View clipProbeView;
     private boolean clipProbeDone = true;
+    private View volumeProbe;
+    private boolean volumeKeyDown = false;
     private Runnable clipProbeTimeout;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -281,6 +284,7 @@ public class AiBubbleService extends Service {
             }
         });
         addPet();
+        addVolumeProbe();
         prewarmRecognizer();
     }
 
@@ -916,6 +920,58 @@ public class AiBubbleService extends Service {
     }
 
     // ==================== 轻点桌宠：直接说话（不自动解析剪贴板） ====================
+
+    /**
+     * 全局音量键探针：1dp 透明聚焦层，监听音量上 / 下键，按下切换桌宠显隐（再按一次唤回）。
+     * 说明：悬浮窗没有系统级热键权限，只有这个透明层持有焦点时才能收到音量键；
+     * 切到别的 App 后焦点会被抢走，需要全局长按/音量键快捷操作时应走无障碍服务。
+     */
+    private void addVolumeProbe() {
+        if (wm == null || volumeProbe != null) return;
+        try {
+            View probe = new View(this);
+            probe.setFocusable(true);
+            probe.setFocusableInTouchMode(true);
+            probe.setOnKeyListener((v, keyCode, event) -> {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (event.isRepeat()) return true;
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                        volumeKeyDown = true;
+                        setPetHidden(!petHidden);
+                        Haptics.click(AiBubbleService.this);
+                        return true;
+                    }
+                } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    volumeKeyDown = false;
+                }
+                return false;
+            });
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSPARENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = 0;
+            lp.y = 0;
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+            wm.addView(probe, lp);
+            probe.requestFocus();
+            volumeProbe = probe;
+        } catch (Exception ignored) {
+            volumeProbe = null;
+        }
+    }
+
+    private void removeVolumeProbe() {
+        if (volumeProbe != null && wm != null) {
+            try { wm.removeView(volumeProbe); } catch (Exception ignored) {}
+        }
+        volumeProbe = null;
+    }
 
     private final class ClipProbeView extends View {
         ClipProbeView() {
@@ -2449,6 +2505,7 @@ public class AiBubbleService extends Service {
         }
         unregisterClipListener();
         cleanupClipProbe();
+        removeVolumeProbe();
         hideCaption();
         if (snapAnim != null) {
             snapAnim.cancel();

@@ -425,7 +425,15 @@ public final class AiSpeaker {
     private File synth(String chunk, Style style, int myGen) {
         if (myGen != gen || destroyed) return null;
 
-        // 1) 真实克隆（有密钥才会走）
+        // 1) 公共音色克隆（无需密钥，按内置夏茉参考样本合成；失败自动回退）
+        File hf = HfCloneTts.synthesize(app, chunk);
+        if (hf != null && hf.exists() && hf.length() > 800) {
+            voiceName = "夏茉原声克隆";
+            return hf;
+        }
+        if (myGen != gen || destroyed) return null;
+
+        // 2) 密钥克隆（有密钥才会走）
         if (VoiceCloneTts.hasKey(app)) {
             File f = VoiceCloneTts.synthesize(app, chunk, style.cloneStyle, AiSettings.voiceSpeed(app));
             if (f != null && f.exists() && f.length() > 800) {
@@ -435,7 +443,7 @@ public final class AiSpeaker {
         }
         if (myGen != gen || destroyed) return null;
 
-        // 2) Edge 神经女声
+        // 3) Edge 神经女声
         String voice = profileVoice();
         File edge = new File(cacheDir, "e_" + md5(chunk + "|" + voice + "|" + style.edgeRate + "|" + style.pitchHz + "|" + style.volumePct) + ".mp3");
         if (edge.exists() && edge.length() > 1200) {

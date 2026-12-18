@@ -1434,7 +1434,7 @@ public class AiHubActivity extends AppCompatActivity {
         if (VoiceCloneTts.hasKey(this)) {
             return "已接入克隆服务 · 用你给的夏茉原声逐句复刻（点这里换密钥）";
         }
-        return "未接入 · 点这里粘贴克隆服务密钥，接上后就按夏茉原声说话";
+        return "公共克隆链路已开启 · 按夏茉原声逐句合成，无需密钥；失败自动回退神经女声";
     }
 
     /** 语音克隆密钥：填一次就永久生效，所有朗读都走克隆音色。 */
@@ -1444,8 +1444,8 @@ public class AiHubActivity extends AppCompatActivity {
         box.setPadding(dp(20), dp(8), dp(20), dp(4));
 
         TextView tip = new TextView(this);
-        tip.setText("把小米 MiMo 开放平台的 API Key 粘进来（mimo.mi.com → 控制台 → API Key，语音合成目前限时免费）。"
-                + "填好后小灵就用你上传的夏茉原声复刻音色朗读，情绪、轻重、语速都跟着句子走。");
+        tip.setText("默认走公共克隆链路：内置夏茉参考样本，无需密钥逐句合成；公共演示空间可能休眠或限流，合成失败会自动回退神经女声。"
+                + "这里可粘贴专属克隆服务（MiMo 开放平台）API Key 做备用链路。");
         tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tip.setTextColor(0xB3FFFFFF);
         tip.setLineSpacing(dp(4), 1f);
@@ -1532,8 +1532,8 @@ public class AiHubActivity extends AppCompatActivity {
 
         TextView d = new TextView(this);
         d.setText(AiBubbleService.isPetHidden(this)
-                ? "已隐藏：桌宠不占屏幕、后台停动画；把这个开关关掉就重新出现"
-                : "关闭后桌宠从屏幕隐藏，后台不再播动画；想让它回来，打开这个开关即可");
+                ? "已隐藏：桌宠不占屏幕、后台停动画；音量上/下键再按一下、打开开关或说「显示桌宠」即可唤回"
+                : "关闭后桌宠从屏幕隐藏；唤回方式：音量上/下键、打开这个开关，或对小灵说「显示桌宠」");
         d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         d.setTextColor(0x99FFFFFF);
         d.setLineSpacing(dp(2), 1f);
