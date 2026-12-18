@@ -98,7 +98,7 @@ public final class RemoteConfig {
                 c = (HttpURLConnection) new URL(CONFIG_URL).openConnection();
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "XiaoLingPro/12.26.30");
+                c.setRequestProperty("User-Agent", "XiaoLingPro/12.26.31");
                 c.setRequestProperty("Cache-Control", "no-cache");
                 if (c.getResponseCode() != 200) return;
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
@@ -150,6 +150,16 @@ public final class RemoteConfig {
             }
         }
         return fallback;
+    }
+
+    /** 语音克隆共享密钥（官网 config.json 的 tts.mimo_key）；没配就返回空串 */
+    public static String ttsKey() {
+        JSONObject o = cached;
+        if (o == null) return "";
+        JSONObject t = o.optJSONObject("tts");
+        if (t == null) return "";
+        String k = t.optString("mimo_key", "");
+        return k == null ? "" : k.trim();
     }
 
     // ==================== AI 助手（token 官网托管，定时更新避免失效） ====================

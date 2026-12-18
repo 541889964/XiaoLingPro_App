@@ -158,35 +158,6 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
 
-        android.widget.Switch swIsland = findViewById(R.id.swIsland);
-        swIsland.setChecked(getSharedPreferences("lyric_prefs", MODE_PRIVATE)
-                .getBoolean("island_on", true));
-        swIsland.setOnCheckedChangeListener((b, on) -> {
-            if (on && !LyricService.canOverlay(this)) {
-                Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show();
-                swIsland.setChecked(false);
-                startActivityForResult(
-                        new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:" + getPackageName())), REQ_OVERLAY);
-                return;
-            }
-            LyricService.setIslandEnabled(this, on);
-            Toast.makeText(this, on ? "灵动岛已打开" : "灵动岛已关闭", Toast.LENGTH_SHORT).show();
-        });
-
-        android.widget.Switch swIslandLyric = findViewById(R.id.swIslandLyric);
-        swIslandLyric.setChecked(getSharedPreferences("lyric_prefs", MODE_PRIVATE)
-                .getBoolean("island_lyric", false));
-        swIslandLyric.setOnCheckedChangeListener((b, on) -> {
-            getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
-                    .putBoolean("island_lyric", on).apply();
-            if (LyricService.canOverlay(this)) {
-                startService(new Intent(this, LyricService.class));
-            }
-            Toast.makeText(this, on ? "歌词已移入灵动岛，桌面歌词窗收起" : "歌词回到桌面浮窗",
-                    Toast.LENGTH_SHORT).show();
-        });
-
         // ---- 悬浮歌词位置：上下 / 左右 ----
         final TextView btnPos = findViewById(R.id.btnLyricPos);
         final String[] vLabels = {"靠上（避开状态栏）", "偏上", "中间", "偏下（默认）", "靠下（避让键盘）"};
@@ -302,9 +273,8 @@ public class SettingsActivity extends AppCompatActivity {
         }
         android.content.SharedPreferences lp = getSharedPreferences("lyric_prefs", MODE_PRIVATE);
         boolean lyricOn = lp.getBoolean("enabled", false) && !lp.getBoolean("closed", false);
-        boolean islandOn = lp.getBoolean("island_on", true);
-        if (!lyricOn && !islandOn) {
-            Toast.makeText(this, "样式已保存，开启悬浮歌词或灵动岛后生效", Toast.LENGTH_SHORT).show();
+        if (!lyricOn) {
+            Toast.makeText(this, "样式已保存，开启悬浮歌词后生效", Toast.LENGTH_SHORT).show();
             return;
         }
         stopService(new Intent(this, LyricService.class));

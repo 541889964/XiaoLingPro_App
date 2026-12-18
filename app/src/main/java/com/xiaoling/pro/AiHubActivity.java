@@ -12,6 +12,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -42,6 +43,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -1373,6 +1375,7 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.SPEAK));
         voiceSpeedRow = settingLinkRow("朗读语速", voiceSpeedDesc(), this::cycleVoiceSpeed);
         box.addView(voiceSpeedRow);
+        box.addView(settingLinkRow("原声音色克隆", voiceCloneDesc(), this::showCloneKeyDialog));
         box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
 
@@ -1419,6 +1422,87 @@ public class AiHubActivity extends AppCompatActivity {
                 .create();
         dlg.show();
         sheetDialog = dlg;
+    }
+
+    private String voiceCloneDesc() {
+        if (VoiceCloneTts.hasKey(this)) {
+            return "已接入克隆服务 · 用你给的夏茉原声逐句复刻（点这里换密钥）";
+        }
+        return "未接入 · 点这里粘贴克隆服务密钥，接上后就按夏茉原声说话";
+    }
+
+    /** 语音克隆密钥：填一次就永久生效，所有朗读都走克隆音色。 */
+    private void showCloneKeyDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        TextView tip = new TextView(this);
+        tip.setText("把小米 MiMo 开放平台的 API Key 粘进来（mimo.mi.com → 控制台 → API Key，语音合成目前限时免费）。"
+                + "填好后小灵就用你上传的夏茉原声复刻音色朗读，情绪、轻重、语速都跟着句子走。");
+        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tip.setTextColor(0xB3FFFFFF);
+        tip.setLineSpacing(dp(4), 1f);
+        box.addView(tip);
+
+        EditText input = new EditText(this);
+        input.setHint("粘贴 API Key");
+        input.setTextColor(0xFFFFFFFF);
+        input.setHintTextColor(0x66FFFFFF);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        input.setSingleLine(true);
+        input.setText(VoiceCloneTts.usingOwnKey(this)
+                ? getSharedPreferences("xl_tts", MODE_PRIVATE).getString("mimo_key", "") : "");
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(10);
+        input.setLayoutParams(ilp);
+        box.addView(input);
+
+        AlertDialog dlg = new AlertDialog.Builder(this, R.style.GlassDialog)
+                .setTitle("原声音色克隆")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> {
+                    String k = input.getText() == null ? "" : input.getText().toString().trim();
+                    VoiceCloneTts.setKey(this, k);
+                    toast(k.isEmpty() ? "已清空克隆密钥，回到神经女声" : "已保存，下一句就用克隆音色");
+                    if (speaker != null) speaker.stop();
+                })
+                .setNeutralButton("测试一句", (d, w) -> {
+                    String k = input.getText() == null ? "" : input.getText().toString().trim();
+                    VoiceCloneTts.setKey(this, k);
+                    testCloneVoice();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.show();
+    }
+
+    /** 现场合成一句并播放，直接听克隆像不像，不用等对话。 */
+    private void testCloneVoice() {
+        if (!VoiceCloneTts.hasKey(this)) {
+            toast("先粘贴 API Key");
+            return;
+        }
+        toast("正在用你的原声合成，几秒后出声…");
+        new Thread(() -> {
+            File f = VoiceCloneTts.synthesize(this, "这句话是用你给我的原声说的，听得出来吗？",
+                    "像朋友聊天一样自然，带一点笑意，句尾轻轻收住。", AiSettings.voiceSpeed(this));
+            runOnUiThread(() -> {
+                if (f == null) {
+                    toast("克隆没成功：检查密钥、网络，或额度是否用完");
+                    return;
+                }
+                try {
+                    MediaPlayer mp = new MediaPlayer();
+                    mp.setDataSource(f.getAbsolutePath());
+                    mp.prepare();
+                    mp.start();
+                } catch (Exception e) {
+                    toast("音频播放失败，再试一次");
+                }
+            });
+        }, "clone-test").start();
     }
 
     private String voiceSpeedDesc() {

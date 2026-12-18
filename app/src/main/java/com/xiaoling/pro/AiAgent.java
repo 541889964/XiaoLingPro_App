@@ -373,7 +373,9 @@ public final class AiAgent {
                 .append("。\n");
 
         sb.append("\n【你能真实操控小灵 Pro 的整个软件，先理解用户真实意图再行动】\n")
-                .append("你能控制播放、歌单、搜索、歌词、灵动岛、软件内音量、进度、倍速、循环模式、定时停止、音质、清理记录、打开各个页面，也能记住偏好。\n")
+                .append("你能控制播放、歌单、搜索、歌词、软件内音量、进度、倍速、循环模式、定时停止、音质、清理记录、打开各个页面，也能记住偏好。\n")
+                .append("悬浮聊天窗可以直接用手按住标题栏或头像拖动到任意位置；桌面悬浮歌词可以拖动、锁定、换样式、调字号、换位置。用户问能不能拖动/换样式时，回答能，并直接给动作或告诉他在哪里点，绝不要说做不到。\n")
+                .append("看过截图之后，只要用户让你继续操作（例如照图填写、点击对应位置、告诉你图里是什么再按它做），就把要做的事拆成你能执行的动作块直接执行，不要反问要不要执行。\n")
                 .append("规则：需要操作时按顺序输出一个或多个动作块，不要编造已完成；系统执行后会给你「动作执行结果」，你再根据结果用自然中文回复，绝不再输出动作块。\n")
                 .append("一次可以组合多个动作实现复杂要求，例如“适合夜跑的歌单并打开歌词、音量 60”就同时输出 PLAYLIST、LYRIC、VOLUME 三个块。\n")
                 .append("重要：小灵 Pro 现已升级，下面列出的动作全部真实可用；即使历史对话里你曾说过某功能做不到、要用户自己去设置，那都过期了，一律以本协议为准，直接输出对应动作，绝不要再推脱说做不到或让用户自己操作。\n")
@@ -400,8 +402,6 @@ public final class AiAgent {
                 .append("[LYRIC_SIZE]small[/LYRIC_SIZE] / medium / large / next 调整悬浮歌词字号\n")
                 .append("[LYRIC_LOCK]on[/LYRIC_LOCK] 锁定歌词、[LYRIC_LOCK]off[/LYRIC_LOCK] 解锁\n")
                 .append("[LYRIC_POS]left[/LYRIC_POS] 歌词移到左边、[LYRIC_POS]center[/LYRIC_POS] 居中、[LYRIC_POS]right[/LYRIC_POS] 右边、[LYRIC_POS]top[/LYRIC_POS] 顶部、[LYRIC_POS]middle[/LYRIC_POS] 屏幕中间、[LYRIC_POS]bottom[/LYRIC_POS] 底部、[LYRIC_POS]default[/LYRIC_POS] 恢复默认位置；用户说「我要拖动/移动悬浮歌词/悬浮窗拖不动」时先输出 [LYRIC_LOCK]off[/LYRIC_LOCK] 解锁，再按需要 LYRIC_POS，告诉他直接按住悬浮歌词卡片就能拖动\n")
-                .append("[ISLAND]on[/ISLAND] 开启/唤回灵动岛；[ISLAND]off[/ISLAND] 隐藏灵动岛\n")
-                .append("[ISLAND_LYRIC]on[/ISLAND_LYRIC] 歌词改在灵动岛显示；[ISLAND_LYRIC]off[/ISLAND_LYRIC] 回到桌面歌词窗\n")
                 .append("[VOLUME]50[/VOLUME] 软件内歌曲音量 0~100（支持 up/down/mute；只改小灵自己的播放音量，不动系统音量）\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
@@ -529,8 +529,6 @@ public final class AiAgent {
             "\\[OPEN\\]([\\s\\S]*?)\\[/OPEN\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_LYRIC = Pattern.compile(
             "\\[LYRIC\\]([\\s\\S]*?)\\[/LYRIC\\]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern P_ISLAND = Pattern.compile(
-            "\\[ISLAND\\]([\\s\\S]*?)\\[/ISLAND\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_VOLUME = Pattern.compile(
             "\\[VOLUME\\]([\\s\\S]*?)\\[/VOLUME\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_SIMPLE = Pattern.compile(
@@ -546,7 +544,6 @@ public final class AiAgent {
     private static final Pattern P_LYRIC_POS = Pattern.compile("\\[LYRIC_POS\\]([\\s\\S]*?)\\[/LYRIC_POS\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_RECOGNIZE = Pattern.compile("\\[RECOGNIZE\\]([\\s\\S]*?)\\[/RECOGNIZE\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_SOURCE = Pattern.compile("\\[SOURCE\\]([\\s\\S]*?)\\[/SOURCE\\]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern P_ISLAND_LYRIC = Pattern.compile("\\[ISLAND_LYRIC\\]([\\s\\S]*?)\\[/ISLAND_LYRIC\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_PLAY = Pattern.compile("\\[PLAYLIST_PLAY\\]([\\s\\S]*?)\\[/PLAYLIST_PLAY\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_DEL = Pattern.compile("\\[PLAYLIST_DEL\\]([\\s\\S]*?)\\[/PLAYLIST_DEL\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_CLEAR = Pattern.compile("\\[CLEAR\\]([\\s\\S]*?)\\[/CLEAR\\]", Pattern.CASE_INSENSITIVE);
@@ -589,11 +586,6 @@ public final class AiAgent {
             String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
             out.add(new Action("LYRIC", inner));
         }
-        m = P_ISLAND.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
-            out.add(new Action("ISLAND", inner));
-        }
         m = P_VOLUME.matcher(full);
         while (m.find()) {
             String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
@@ -610,7 +602,6 @@ public final class AiAgent {
         addMatches(out, P_LYRIC_POS, full, "LYRIC_POS");
         addMatches(out, P_RECOGNIZE, full, "RECOGNIZE");
         addMatches(out, P_SOURCE, full, "SOURCE");
-        addMatches(out, P_ISLAND_LYRIC, full, "ISLAND_LYRIC");
         addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
         addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
         addMatches(out, P_CLEAR, full, "CLEAR");
@@ -646,11 +637,10 @@ public final class AiAgent {
         t = P_REMEMBER.matcher(t).replaceAll("");
         t = P_OPEN.matcher(t).replaceAll("");
         t = P_LYRIC.matcher(t).replaceAll("");
-        t = P_ISLAND.matcher(t).replaceAll("");
         t = P_VOLUME.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
         for (Pattern p : new Pattern[]{P_SEARCH, P_PLAY_INDEX, P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
-                P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_ISLAND_LYRIC, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
+                P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
             t = p.matcher(t).replaceAll("");
         }
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
@@ -663,7 +653,6 @@ public final class AiAgent {
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_SIZE");
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_LOCK");
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_POS");
-        if (cutNew < 0) cutNew = t.indexOf("[ISLAND_LYRIC");
         if (cutNew < 0) cutNew = t.indexOf("[SPEED");
         if (cutNew < 0) cutNew = t.indexOf("[LOOP");
         if (cutNew < 0) cutNew = t.indexOf("[SLEEP");
@@ -688,8 +677,6 @@ public final class AiAgent {
         if (cut5 >= 0) t = t.substring(0, cut5);
         int cut6 = t.indexOf("[LYRIC");
         if (cut6 >= 0) t = t.substring(0, cut6);
-        int cut7 = t.indexOf("[ISLAND");
-        if (cut7 >= 0) t = t.substring(0, cut7);
         int cut8 = t.indexOf("[VOLUME");
         if (cut8 >= 0) t = t.substring(0, cut8);
         return t.trim();
@@ -745,9 +732,6 @@ public final class AiAgent {
                 case "LYRIC":
                     r = executeLyric(ctx, a.arg);
                     break;
-                case "ISLAND":
-                    r = executeIsland(ctx, a.arg);
-                    break;
                 case "VOLUME":
                     r = executeVolume(ctx, a.arg);
                     break;
@@ -777,9 +761,6 @@ public final class AiAgent {
                     break;
                 case "LYRIC_POS":
                     r = executeLyricPos(ctx, a.arg);
-                    break;
-                case "ISLAND_LYRIC":
-                    r = executeIslandLyric(ctx, a.arg);
                     break;
                 case "PLAYLIST_PLAY":
                     r = executePlaySavedPlaylist(ctx, a.arg);
@@ -896,7 +877,6 @@ public final class AiAgent {
             return "已打开节拍器";
         }
         if (k.contains("lyric") || k.contains("歌词")) return executeLyric(ctx, "on");
-        if (k.contains("island") || k.contains("灵动岛")) return executeIsland(ctx, "on");
         if (k.contains("home") || k.contains("main") || k.contains("首页") || k.contains("主页")) {
             openActivity(ctx, MainActivity.class);
             return "已回到首页";
@@ -917,15 +897,6 @@ public final class AiAgent {
         }
         LyricService.setLyricsEnabled(ctx, on);
         return on ? "已开启桌面悬浮歌词" : "已关闭桌面悬浮歌词";
-    }
-
-    private static String executeIsland(Context ctx, String arg) {
-        boolean on = wantsOn(arg);
-        if (on && !LyricService.canOverlay(ctx)) {
-            return "还没有悬浮窗权限，请先到系统设置里给小灵 Pro 打开「显示在其他应用上层」";
-        }
-        LyricService.setIslandEnabled(ctx, on);
-        return on ? "已开启灵动岛" : "已隐藏灵动岛";
     }
 
     private static String executeVolume(Context ctx, String arg) {
@@ -1333,15 +1304,6 @@ public final class AiAgent {
         else if (bottom) { if (where.length() > 0) where.append("、"); where.append("底部"); }
         else if (mid) { if (where.length() > 0) where.append("、"); where.append("屏幕中间"); }
         return "悬浮歌词已移到" + (where.length() == 0 ? "新位置" : where.toString());
-    }
-
-    private static String executeIslandLyric(Context ctx, String arg) {
-        boolean on = wantsOn(arg);
-        android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
-        sp.edit().putBoolean("island_lyric", on).putBoolean("island_on", true).apply();
-        if (on && !LyricService.canOverlay(ctx)) return "还没有悬浮窗权限，先去设置里允许显示在其他应用上层";
-        try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
-        return on ? "歌词已改为在灵动岛里逐字显示，桌面歌词窗自动收起" : "歌词已回到桌面悬浮歌词窗";
     }
 
     private static String executeRecognize(Context ctx, String arg) {

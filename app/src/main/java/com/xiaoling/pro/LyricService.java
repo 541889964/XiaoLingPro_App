@@ -9,7 +9,6 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -28,13 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 桌面歌词 + 灵动岛。
- *
- * 两个独立浮窗，各管一件事：
- * · 歌词窗：可拖动的歌词卡片，唱到哪个字哪个字变色
- * · 灵动岛：贴顶居中、不能拖动，只用来控制歌曲（上一首 / 暂停 / 下一首 / 锁定 / 隐藏）
- *
- * 设置里可以打开「岛内显示歌词」：打开后歌词窗收起来，歌词改在岛里逐字显示。
+ * 桌面歌词悬浮窗：可拖动的歌词卡片，唱到哪个字哪个字变色。
  */
 public class LyricService extends Service {
 
@@ -108,28 +101,6 @@ public class LyricService extends Service {
         }
     }
 
-    /** 灵动岛开关（AI 语音 / 设置可调用） */
-    public static void setIslandEnabled(Context c, boolean on) {
-        try {
-            c.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE).edit()
-                    .putBoolean("island_on", on).apply();
-            if (on) {
-                if (!canOverlay(c)) return;
-                c.startService(new Intent(c, LyricService.class));
-            } else if (isEnabled(c) || c.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE).getBoolean("enabled", false)) {
-                c.startService(new Intent(c, LyricService.class));
-            } else {
-                c.startService(new Intent(c, LyricService.class));
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    public static boolean isIslandOn(Context c) {
-        return c.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE)
-                .getBoolean("island_on", true);
-    }
-
     // ---------------- 状态 ----------------
 
     private WindowManager wm;
@@ -151,14 +122,6 @@ public class LyricService extends Service {
         }
     };
     private Runnable openPlayerRunnable;
-    private final Runnable collapseRunnable = new Runnable() {
-        @Override public void run() {
-            if (island != null && island.isExpanded()) island.setExpanded(false);
-        }
-    };
-
-    private IslandBar island;
-    private WindowManager.LayoutParams islandParams;
 
     private BroadcastReceiver receiver;
     private BroadcastReceiver uiReceiver;
@@ -176,16 +139,12 @@ public class LyricService extends Service {
     private String accentUrl = "";
     private String sourceTag = "";
 
-    private boolean islandOn = true;
-    private boolean islandLyric = false;
     private boolean ourAppForeground = false;
 
     private String songName = "";
     private String songSinger = "";
     private boolean playing = false;
 
-    private android.database.ContentObserver volumeWatcher;
-    private AudioManager audio;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -208,16 +167,11 @@ public class LyricService extends Service {
         enabled = sp.getBoolean("enabled", true);
         if (!sp.contains("enabled")) sp.edit().putBoolean("enabled", true).apply();
         locked = sp.getBoolean("lock", false);
-        islandOn = sp.getBoolean("island_on", true);
-        islandLyric = sp.getBoolean("island_lyric", false);
-        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
 
         if (enabled && !sp.getBoolean("closed", false)) buildLyricWindow();
-        if (islandOn) buildIslandWindow();
 
         registerUiReceiver();
         registerMusicReceiver();
-        watchVolumeKeys();
         applyMode();
     }
 
@@ -526,112 +480,10 @@ public class LyricService extends Service {
         if (locked) hideLyricActionsNow();
     }
 
-    // ---------------- 灵动岛 ----------------
-
-    private void buildIslandWindow() {
-        island = new IslandBar(this);
-        island.setAccent(LyricCard.DEFAULT_ACCENT);
-        island.setLyricMode(islandLyric);
-        island.setLocked(locked);
-        island.setListener(new IslandBar.Listener() {
-            @Override
-            public void onPrev() {
-                sendMusic("PREV");
-            }
-
-            @Override
-            public void onToggle() {
-                sendMusic("TOGGLE");
-            }
-
-            @Override
-            public void onNext() {
-                sendMusic("NEXT");
-            }
-
-            @Override
-            public void onLock() {
-                setLocked(!locked);
-                toast(locked ? "歌词已锁定" : "歌词已解锁");
-                applyMode();
-            }
-
-            @Override
-            public void onHide() {
-                islandOn = false;
-                sp.edit().putBoolean("island_on", false).apply();
-                removeIslandWindow();
-                applyMode();
-                toast("灵动岛已隐藏 · 按音量键可唤回，或在设置/小灵里重新打开");
-            }
-
-            @Override
-            public void onOpen() {
-                scheduleCollapse();
-            }
-
-            @Override
-            public void onVolume(int percent) {
-                MusicService.setAppVolume(LyricService.this, percent / 100f);
-                scheduleCollapse();
-            }
-
-            @Override
-            public void onSeek(long posMs) {
-                sendMusic("SEEK", posMs);
-                scheduleCollapse();
-            }
-        });
-        island.setAppVolume(Math.round(MusicService.appVolume(this) * 100f));
-
-        islandParams = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                overlayType(), 0, PixelFormat.TRANSLUCENT);
-        islandParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        islandParams.y = statusBarHeight() + Icons.dp(this, 6);
-        islandParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        try {
-            wm.addView(island, islandParams);
-        } catch (Exception e) {
-            island = null;
-        }
-    }
-
-    private void removeIslandWindow() {
-        ui.removeCallbacks(collapseRunnable);
-        try {
-            if (island != null) wm.removeView(island);
-        } catch (Exception ignored) {
-        }
-        island = null;
-    }
-
-    private void scheduleCollapse() {
-        if (island == null) return;
-        ui.removeCallbacks(collapseRunnable);
-        ui.postDelayed(collapseRunnable, 5600);
-    }
-
-    private int statusBarHeight() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (id > 0) return getResources().getDimensionPixelSize(id);
-        return Icons.dp(this, 24);
-    }
-
-    /** 岛内歌词 与 歌词窗 只留一个；岛关闭/被隐藏时歌词窗自动兜底显示，绝不让两边都消失。 */
     private void applyMode() {
-        boolean islandReady = island != null && islandOn;
-        boolean showLyricWin = lyricPanel != null && (!islandLyric || !islandReady);
-        if (lyricPanel != null) lyricPanel.setVisibility(showLyricWin ? View.VISIBLE : View.GONE);
-        if (island != null) {
-            island.setLyricMode(islandLyric);
-            // 灵动岛开启即常驻（包括本 App 前台），不再因为前后台状态神秘消失
-            island.setVisibility(islandOn ? View.VISIBLE : View.GONE);
-        }
+        if (lyricPanel != null) lyricPanel.setVisibility(View.VISIBLE);
     }
+
 
     // ---------------- 设置动作 ----------------
 
@@ -654,41 +506,6 @@ public class LyricService extends Service {
         sp.edit().putBoolean("lock", v).apply();
         applyLyricFlags();
         refreshLyricButtons();
-        if (island != null) island.setLocked(v);
-    }
-
-    // ---------------- 音量键 ----------------
-
-    /** 音量键改的是系统音量，监听这个值就知道按了；按下时把岛叫出来并显示音量 */
-    private void watchVolumeKeys() {
-        try {
-            volumeWatcher = new android.database.ContentObserver(ui) {
-                @Override
-                public void onChange(boolean selfChange) {
-                    super.onChange(selfChange);
-                    onVolumeChanged();
-                }
-            };
-            getContentResolver().registerContentObserver(
-                    Settings.System.getUriFor("volume_music"), false, volumeWatcher);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void onVolumeChanged() {
-        // 只展示软件内歌曲音量（不跟随/不修改系统音量）
-        int pct = Math.round(MusicService.appVolume(this) * 100f);
-        if (!islandOn) {
-            islandOn = true;
-            sp.edit().putBoolean("island_on", true).apply();
-        }
-        if (island == null) buildIslandWindow();
-        if (island == null) return;
-        island.setLocked(locked);
-        island.setVisibility(View.VISIBLE);
-        island.showVolume(pct);
-        applyMode();
-        scheduleCollapse();
     }
 
     // ---------------- 广播 ----------------
@@ -725,17 +542,6 @@ public class LyricService extends Service {
                 speed = spd <= 0f ? 1f : spd;
                 if (name != null && !name.isEmpty()) songName = name;
                 if (singer != null) songSinger = singer;
-                if (island != null) {
-                    island.setSong(songName, songSinger);
-                    island.setPlaying(playing);
-                    if (intent.hasExtra("appVol")) {
-                        int vp = Math.round(intent.getFloatExtra("appVol", 1f) * 100f);
-                        island.setAppVolume(vp);
-                    }
-                    long ppos = intent.getLongExtra("pos", 0);
-                    long pdur = intent.getLongExtra("dur", 0);
-                    island.setSongProgress(ppos, pdur);
-                }
                 if (lyricCard != null) lyricCard.setSongInfo(songName, songSinger);
                 if (rid != null && !rid.isEmpty() && !rid.equals(currentRid)) {
                     currentRid = rid;
@@ -775,7 +581,6 @@ public class LyricService extends Service {
             lyricCard.setCover(null);
             lyricCard.setOffset(offsetMs);
         }
-        if (island != null) island.setAccent(LyricCard.DEFAULT_ACCENT);
         fetch(rid, name, singer, 0);
     }
 
@@ -832,10 +637,6 @@ public class LyricService extends Service {
                 if (lyricCard != null) {
                     lyricCard.setCover(out);
                     lyricCard.setAccent(tint);
-                }
-                if (island != null) {
-                    island.setCover(out);
-                    island.setAccent(tint);
                 }
             });
         }).start();
@@ -917,10 +718,6 @@ public class LyricService extends Service {
             lyricCard.setWords(start, curWords);
             lyricCard.setTag(tagWithWords());
         }
-        if (island != null) {
-            island.setTiming(start, end, nowMs, isPlaying);
-            island.setLyric(curText, start, curWords);
-        }
     }
 
     private String tagWithWords() {
@@ -975,19 +772,9 @@ public class LyricService extends Service {
         // 设置页改完开关会重新 startService，这里按最新偏好补齐窗口
         if (sp != null) {
             enabled = sp.getBoolean("enabled", true);
-            islandLyric = sp.getBoolean("island_lyric", false);
-            boolean wantIsland = sp.getBoolean("island_on", true);
-            islandOn = wantIsland;
-            if (wantIsland && island == null) buildIslandWindow();
-            if (!wantIsland && island != null) removeIslandWindow();
-            if (island != null) {
-                island.setLocked(locked);
-                island.setLyricMode(islandLyric);
-            }
             boolean wantLyric = enabled && !sp.getBoolean("closed", false);
             if (wantLyric && lyricPanel == null) buildLyricWindow();
             if (!wantLyric && lyricPanel != null) removeLyricWindow();
-            if (island != null) island.setAppVolume(Math.round(MusicService.appVolume(this) * 100f));
             if (lyricCard != null) {
                 lyricCard.setStyle(Math.min(sp.getInt("style", STYLE_CAPSULE), STYLE_CARD));
                 int fsIdx = sp.getInt("fs", 1);
@@ -996,9 +783,7 @@ public class LyricService extends Service {
             }
             if (lyricPanel != null) lyricPanel.post(this::applyPositionFromPrefs);
             applyMode();
-            boolean anyWindow = (lyricPanel != null && lyricPanel.getVisibility() == View.VISIBLE)
-                    || (island != null && island.getVisibility() == View.VISIBLE);
-            if (!anyWindow) {
+            if (lyricPanel == null) {
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -1019,19 +804,13 @@ public class LyricService extends Service {
                 clampLyric();
             });
         }
-        if (island != null) island.requestLayout();
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
         ui.removeCallbacks(hideActionsRunnable);
-        ui.removeCallbacks(collapseRunnable);
         if (openPlayerRunnable != null) ui.removeCallbacks(openPlayerRunnable);
-        try {
-            if (volumeWatcher != null) getContentResolver().unregisterContentObserver(volumeWatcher);
-        } catch (Exception ignored) {
-        }
         try {
             unregisterReceiver(receiver);
         } catch (Exception ignored) {
@@ -1041,6 +820,5 @@ public class LyricService extends Service {
         } catch (Exception ignored) {
         }
         removeLyricWindow();
-        removeIslandWindow();
     }
 }

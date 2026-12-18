@@ -140,7 +140,7 @@ public class AiBubbleService extends Service {
     private String streamVoicePrefix = "";
     private boolean voicePlayerActive = false;
     private String pendingVoiceRest = "";
-    private boolean musicPausedByVoice = false;
+    private static volatile boolean musicPausedByVoice = false;
     private boolean speechCaptionShowing = false;
     private String speechCaptionText = "";
     private boolean clipProbeForParse = false;
@@ -762,10 +762,14 @@ public class AiBubbleService extends Service {
 
     public static void noteMusicUserPause() {
         userPausedMusic = true;
+        // 用户已经亲手暂停：本轮不存在“AI 暂停过、说完要续上”的情况
+        musicPausedByVoice = false;
     }
 
     public static void noteMusicUserResume() {
         userPausedMusic = false;
+        // 用户已经亲手播放/切歌：不要再在朗读结束后替他把音乐动一次
+        musicPausedByVoice = false;
     }
 
     /** 手动点播放/暂停前调用：按当前播放状态判断本轮是暂停还是恢复。 */
@@ -776,20 +780,22 @@ public class AiBubbleService extends Service {
             userPausedMusic = snap != null && snap.length >= 3 && "1".equals(snap[2]);
         } catch (Exception ignored) {
         }
+        musicPausedByVoice = false;
     }
 
     private void resumeMusicIfPaused() {
-        if (!musicPausedByVoice) return;
+        boolean pending = musicPausedByVoice;
         musicPausedByVoice = false;
-        // 用户在 AI 说话期间或之前主动暂停：尊重这个状态，不再自动续播
+        if (!pending) return;
+        // 用户在 AI 说话期间或之前主动暂停/播放：尊重他的操作，绝不再动音乐
         if (userPausedMusic) return;
         try {
             if (!MusicService.alive) return;
             String[] snap = MusicService.snapshot(this);
-            // 只有仍处于暂停才恢复；若用户期间自己切歌/播放，就不去乱动
+            // 只有仍停着才续上，而且用明确的 RESUME，不用 TOGGLE（TOGGLE 在竞态里会把正在播的歌按停）
             if (snap != null && snap.length >= 3 && "0".equals(snap[2])) {
                 Intent i = new Intent(this, MusicService.class);
-                i.setAction("TOGGLE");
+                i.setAction("RESUME");
                 startService(i);
             }
         } catch (Exception ignored) {
@@ -1049,6 +1055,9 @@ public class AiBubbleService extends Service {
                 closePanel();
             });
             root.findViewById(R.id.floatScrim).setOnClickListener(v -> closePanel());
+            // 浮窗可以拖：按住标题栏/头像，把整张卡片拖到顺手的位置，松手停在原地（不会被屏幕边缘吞掉）
+            installPanelDrag(root);
+
             panel.setOnClickListener(v -> {
             });
 
@@ -1132,6 +1141,54 @@ public class AiBubbleService extends Service {
             lp.height = h;
             panel.setLayoutParams(lp);
         }
+    }
+
+    /** 新逻辑：卡片跟随手指平移，限制在可视区内；点按不触发拖动。 */
+    private void installPanelDrag(View root) {
+        final View card = panel;
+        if (card == null) return;
+        final View handle = tvTitle == null ? card : tvTitle;
+        final float[] down = new float[2];
+        final float[] base = new float[2];
+        final boolean[] dragging = new boolean[1];
+        View.OnTouchListener l = (v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down[0] = e.getRawX();
+                    down[1] = e.getRawY();
+                    base[0] = card.getTranslationX();
+                    base[1] = card.getTranslationY();
+                    dragging[0] = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - down[0];
+                    float dy = e.getRawY() - down[1];
+                    if (!dragging[0] && Math.hypot(dx, dy) > dp(6)) {
+                        dragging[0] = true;
+                        card.animate().cancel();
+                    }
+                    if (dragging[0]) {
+                        int maxX = Math.max(0, root.getWidth() - card.getWidth()) / 2;
+                        int maxY = Math.max(0, root.getHeight() - card.getHeight()) / 2;
+                        card.setTranslationX(clampF(base[0] + dx, -maxX, maxX));
+                        card.setTranslationY(clampF(base[1] + dy, -maxY, maxY));
+                    }
+                    return dragging[0];
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging[0] = false;
+                    return false;
+                default:
+                    return false;
+            }
+        };
+        if (handle != null) handle.setOnTouchListener(l);
+        if (avatar != null) avatar.setOnTouchListener(l);
+    }
+
+    private static float clampF(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 
     private void closePanel() {

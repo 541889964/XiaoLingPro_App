@@ -67,9 +67,12 @@ public final class LocalAsr {
 
     private static final int SAMPLE_RATE = 16000;
     private static final int FRAME_BYTES = 640; // 20ms，16k / 16bit / mono
-    private static final long AUTO_SILENCE_MS = 2200;
-    private static final long MAX_SILENCE_MS = 8500;
-    private static final long MAX_TALK_MS = 60000;
+    /** 说完停顿多久算说完：放宽到 6.5 秒，避免「查看屏幕」这种短句被提前掐断 */
+    private static final long AUTO_SILENCE_MS = 6500;
+    /** 完全没听到人声的兜底时长 */
+    private static final long MAX_SILENCE_MS = 20000;
+    /** 单次最长录音：不设硬性输入时间限制，只在 5 分钟后强制收尾防跑飞 */
+    private static final long MAX_TALK_MS = 300000;
     private static final long FINAL_WAIT_MS = 12000;
 
     public interface Listener {
@@ -351,9 +354,13 @@ public final class LocalAsr {
                     }
                     queue.offer(frame);
                     if (autoSilence) {
+                        // 只说了几个字就停顿，说明还没说完：继续等，不抢跑
                         if (heardVoice && now - lastVoice >= AUTO_SILENCE_MS) {
-                            requestStop();
-                            break;
+                            String said = lastPartial == null ? "" : lastPartial.trim();
+                            if (said.length() >= 6 || now - lastVoice >= AUTO_SILENCE_MS * 2) {
+                                requestStop();
+                                break;
+                            }
                         }
                         if (!heardVoice && now - started >= MAX_SILENCE_MS) {
                             localError = "没听到声音，检查一下麦克风";
