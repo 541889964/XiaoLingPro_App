@@ -56,6 +56,7 @@ public class LinkRecognizeActivity extends Activity {
     private SongRecognize.Outcome current;
     private boolean running = false;
     private boolean autoTried = false;
+    private boolean clipChecked = false;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -221,6 +222,15 @@ public class LinkRecognizeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 52));
         blp.topMargin = Icons.dp(this, 14);
         root.addView(btnStart, blp);
+
+        TextView btnSaveBgm = chip("只保存背景音乐（不找歌、不播放）", false);
+        btnSaveBgm.setTextSize(12.5f);
+        btnSaveBgm.setPadding(Icons.dp(this, 14), 0, Icons.dp(this, 14), 0);
+        btnSaveBgm.setOnClickListener(v -> saveBgmOnly());
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 42));
+        sblp.topMargin = Icons.dp(this, 9);
+        root.addView(btnSaveBgm, sblp);
 
         // ── 状态卡 ──
         LinearLayout sc = new LinearLayout(this);
@@ -396,20 +406,71 @@ public class LinkRecognizeActivity extends Activity {
 
         setContentView(scroll);
 
-        // 自动读取剪贴板：如果是抖音口令，直接填上并开始
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || clipChecked || isFinishing()) return;
+        clipChecked = true;
+        // Android 10+ 只有页面真正拿到焦点后才能读剪贴板，放在这里才不会读到空
         String clip = readClipboard();
-        if (clip != null && !clip.trim().isEmpty()) {
-            String url = SongRecognize.firstUrl(clip);
-            if (!url.isEmpty()) input.setText(clip);
-            String lower = clip.toLowerCase();
-            if (!url.isEmpty() && (lower.contains("douyin") || clip.contains("抖音"))) {
-                input.postDelayed(() -> {
-                    if (isFinishing() || isDestroyed() || autoTried) return;
-                    autoTried = true;
-                    startRecognize();
-                }, 420);
+        if (clip == null || clip.trim().isEmpty()) return;
+        String url = SongRecognize.firstUrl(clip);
+        if (url.isEmpty()) return;
+        if (input.getText() == null || input.getText().toString().trim().isEmpty()) input.setText(clip);
+        String lower = clip.toLowerCase();
+        if (!running && !autoTried && (lower.contains("douyin") || lower.contains("iesdouyin") || clip.contains("抖音"))) {
+            autoTried = true;
+            input.postDelayed(() -> {
+                if (isFinishing() || isDestroyed() || running) return;
+                startRecognize();
+            }, 260);
+        }
+    }
+
+    private void saveBgmOnly() {
+        String text = input.getText() == null ? "" : input.getText().toString().trim();
+        if (SongRecognize.firstUrl(text).isEmpty()) {
+            String clip = readClipboard();
+            if (clip != null && !SongRecognize.firstUrl(clip).isEmpty()) {
+                text = clip;
+                input.setText(clip);
+            } else {
+                toast("先粘贴抖音链接 / 分享口令，或先复制抖音分享链接");
+                return;
             }
         }
+        Haptics.tap(this);
+        hideKeyboard();
+        hideResult();
+        statusCard.setVisibility(View.VISIBLE);
+        progress.setVisibility(View.VISIBLE);
+        tvStatus.setTextColor(TEXT);
+        tvStatus.setText("正在解析抖音链接，提取背景音乐…");
+        tvStage.setVisibility(View.GONE);
+        final String raw = text;
+        DouyinBgmSaver.save(this, raw, new DouyinBgmSaver.Callback() {
+            @Override public void onStage(String stage) {
+                if (isFinishing() || isDestroyed()) return;
+                statusCard.setVisibility(View.VISIBLE);
+                tvStatus.setTextColor(TEXT);
+                tvStatus.setText(stage == null ? "正在提取背景音乐…" : stage);
+            }
+            @Override public void onDone(String title, String path) {
+                if (isFinishing() || isDestroyed()) return;
+                progress.setVisibility(View.GONE);
+                tvStatus.setTextColor(TEXT);
+                tvStatus.setText("背景音乐已保存：《" + title + "》" + (path == null ? "" : "\n" + path));
+                toast("背景音乐已保存");
+            }
+            @Override public void onError(String msg) {
+                if (isFinishing() || isDestroyed()) return;
+                progress.setVisibility(View.GONE);
+                tvStatus.setTextColor(ROSE);
+                tvStatus.setText(msg == null || msg.isEmpty() ? "提取背景音乐失败" : msg);
+            }
+        });
     }
 
     private void TVWrap(LinearLayout parent, View v, int topDp) {

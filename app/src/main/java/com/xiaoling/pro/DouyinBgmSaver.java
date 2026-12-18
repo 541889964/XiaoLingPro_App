@@ -53,39 +53,62 @@ public final class DouyinBgmSaver {
                     r = DouyinParser.parse(raw);
                 } catch (Exception ignored) {
                 }
-                if (r == null || r.musicUrl == null || r.musicUrl.trim().isEmpty()) {
-                    String id = "";
-                    try { id = DouyinParser.extractId(raw); } catch (Exception ignored) {}
-                    DouyinParser.Result m = DouyinParser.findMusic(share, id);
-                    if (m != null && m.musicUrl != null && !m.musicUrl.trim().isEmpty()) {
-                        if (r == null) r = m;
-                        else {
-                            r.musicUrl = m.musicUrl;
-                            if (r.musicTitle == null || r.musicTitle.isEmpty()) r.musicTitle = m.musicTitle;
-                        }
-                    }
-                }
-                if (r == null || r.musicUrl == null || r.musicUrl.trim().isEmpty()) {
-                    main.post(() -> { if (cb != null) cb.onError("没找到这条抖音的背景音乐（原创原声或图集可能不提供独立配乐）"); });
+                if (r == null) {
+                    main.post(() -> { if (cb != null) cb.onError("没解析到这条抖音的内容"); });
                     return;
                 }
                 final DouyinParser.Result res = r;
                 final String title = safeText(res.musicTitle, "抖音背景音乐");
-                final String url = res.musicUrl.trim();
-                final boolean m4a = url.contains(".m4a") || url.contains(".aac");
-                final String file = safeBgmName(title) + (m4a ? ".m4a" : ".mp3");
-                main.post(() -> { if (cb != null) cb.onStage("已提取到背景音乐《" + title + "》，正在保存到本地…"); });
-                DownloadUtil.download(app, url, file, m4a ? "audio/mp4" : "audio/mpeg",
-                        new DownloadUtil.Callback() {
-                            @Override public void onDone(String path) {
-                                main.post(() -> { if (cb != null) cb.onDone(title, path); });
-                            }
-                            @Override public void onError(String msg) {
-                                main.post(() -> {
-                                    if (cb != null) cb.onError("保存背景音乐失败：" + safeText(msg, "网络异常"));
-                                });
-                            }
-                        });
+                final String videoUrl = res.videos != null && !res.videos.isEmpty()
+                        ? res.videos.get(0).url : "";
+                if (res.musicUrl != null && !res.musicUrl.trim().isEmpty()) {
+                    final String url = res.musicUrl.trim();
+                    final boolean m4a = url.contains(".m4a") || url.contains(".aac");
+                    final String file = safeBgmName(title) + (m4a ? ".m4a" : ".mp3");
+                    main.post(() -> { if (cb != null) cb.onStage("已提取到背景音乐《" + title + "》，正在保存到本地…"); });
+                    DownloadUtil.download(app, url, file, m4a ? "audio/mp4" : "audio/mpeg",
+                            new DownloadUtil.Callback() {
+                                @Override public void onDone(String path) {
+                                    main.post(() -> { if (cb != null) cb.onDone(title, path); });
+                                }
+                                @Override public void onError(String msg) {
+                                    if (DouyinAudioExtractor.canUse(videoUrl)) {
+                                        DouyinAudioExtractor.saveFromVideo(app, videoUrl, title, new DouyinAudioExtractor.Callback() {
+                                            @Override public void onStage(String stage) {
+                                                main.post(() -> { if (cb != null) cb.onStage(stage); });
+                                            }
+                                            @Override public void onDone(String path) {
+                                                main.post(() -> { if (cb != null) cb.onDone(title, path); });
+                                            }
+                                            @Override public void onError(String e2) {
+                                                main.post(() -> { if (cb != null) cb.onError("保存背景音乐失败：" + safeText(e2, safeText(msg, "网络异常"))); });
+                                            }
+                                        });
+                                    } else {
+                                        main.post(() -> {
+                                            if (cb != null) cb.onError("保存背景音乐失败：" + safeText(msg, "网络异常"));
+                                        });
+                                    }
+                                }
+                            });
+                    return;
+                }
+                if (!DouyinAudioExtractor.canUse(videoUrl)) {
+                    main.post(() -> { if (cb != null) cb.onError("这条内容没有可提取的背景音乐音频（图集或纯图片不提供配乐）"); });
+                    return;
+                }
+                main.post(() -> { if (cb != null) cb.onStage("正在把作品里的背景音乐提取成音频文件…"); });
+                DouyinAudioExtractor.saveFromVideo(app, videoUrl, title, new DouyinAudioExtractor.Callback() {
+                    @Override public void onStage(String stage) {
+                        main.post(() -> { if (cb != null) cb.onStage(stage); });
+                    }
+                    @Override public void onDone(String path) {
+                        main.post(() -> { if (cb != null) cb.onDone(title, path); });
+                    }
+                    @Override public void onError(String e2) {
+                        main.post(() -> { if (cb != null) cb.onError("提取背景音乐失败：" + safeText(e2, "音轨读取失败")); });
+                    }
+                });
             } catch (Exception e) {
                 final String msg = safeText(e.getMessage(), "网络或解析服务异常");
                 main.post(() -> { if (cb != null) cb.onError(msg); });

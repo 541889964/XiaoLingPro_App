@@ -3095,7 +3095,7 @@ public class MainActivity extends AppCompatActivity {
         // 只下载背景音乐：解析出结果就常显，点一下只存配乐 MP3，不下载视频
         btnAudioOnly = textAction("只下载背景音乐 · 不下载视频", false);
         btnAudioOnly.setTextSize(12.5f);
-        btnAudioOnly.setVisibility(View.GONE);
+        btnAudioOnly.setVisibility(View.VISIBLE);
         btnAudioOnly.setOnClickListener(v -> saveAudioOnly());
         LinearLayout.LayoutParams aolp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(this, 40));
@@ -3520,7 +3520,7 @@ public class MainActivity extends AppCompatActivity {
             String name = r.musicTitle == null || r.musicTitle.isEmpty() ? "背景音乐" : r.musicTitle;
             btnAudioOnly.setText("只下载背景音乐（" + name + "）");
         } else {
-            btnAudioOnly.setText("只下载背景音乐 · 点击自动找配乐");
+            btnAudioOnly.setText("只下载背景音乐 · 智能提取音频");
         }
     }
 
@@ -3540,38 +3540,51 @@ public class MainActivity extends AppCompatActivity {
     private void saveAudioOnly() {
         final DouyinParser.Result r = parseResult;
         if (r == null) {
-            toast("先解析一条内容");
+            toast("先粘贴抖音链接并点「开始解析」，解析完成后再点「只下载背景音乐」");
             return;
         }
         if (r.musicUrl != null && !r.musicUrl.isEmpty()) {
             downloadMusic(r, r.musicUrl);
             return;
         }
-        toast("正在找这条作品的背景音乐…");
-        if (btnAudioOnly != null) btnAudioOnly.setEnabled(false);
-        new Thread(() -> {
-            DouyinParser.Result m = null;
-            try {
-                String id = DouyinParser.extractId(lastRawLink);
-                m = DouyinParser.findMusic(lastRawLink, id);
-            } catch (Exception ignored) {
+        if (r.videos == null || r.videos.isEmpty()) {
+            toast("这条是图集/图片，没有可提取的背景音乐音频");
+            return;
+        }
+        final String title = r.musicTitle == null || r.musicTitle.trim().isEmpty()
+                ? (parseTitle == null || parseTitle.trim().isEmpty() ? "抖音背景音乐" : parseTitle.trim())
+                : r.musicTitle.trim();
+        final String videoUrl = r.videos.get(0).url;
+        toast("正在提取背景音乐音频…");
+        if (btnAudioOnly != null) {
+            btnAudioOnly.setEnabled(false);
+            btnAudioOnly.setText("正在提取背景音乐…");
+        }
+        DouyinAudioExtractor.saveFromVideo(this, videoUrl, title, new DouyinAudioExtractor.Callback() {
+            @Override public void onStage(String stage) {
+                ui.post(() -> {
+                    if (btnAudioOnly != null && stage != null) btnAudioOnly.setText(stage);
+                });
             }
-            final DouyinParser.Result found = m;
-            ui.post(() -> {
-                if (btnAudioOnly != null) btnAudioOnly.setEnabled(true);
-                if (found == null || found.musicUrl == null || found.musicUrl.isEmpty()) {
-                    toast("没找到这条作品的独立背景音乐（有些原创声音不单独提供）");
-                    return;
-                }
-                r.musicUrl = found.musicUrl;
-                if (r.musicTitle == null || r.musicTitle.isEmpty()) r.musicTitle = found.musicTitle;
-                if (parseResult == r) {
-                    updateAudioOnlyLabel(r);
-                    tvParseInfo.setText(summaryOf(r));
-                }
-                downloadMusic(r, found.musicUrl);
-            });
-        }).start();
+            @Override public void onDone(String path) {
+                ui.post(() -> {
+                    if (btnAudioOnly != null) {
+                        btnAudioOnly.setEnabled(true);
+                        updateAudioOnlyLabel(r);
+                    }
+                    toast("背景音乐已保存：" + path);
+                });
+            }
+            @Override public void onError(String msg) {
+                ui.post(() -> {
+                    if (btnAudioOnly != null) {
+                        btnAudioOnly.setEnabled(true);
+                        updateAudioOnlyLabel(r);
+                    }
+                    toast("提取背景音乐失败：" + (msg == null ? "音轨读取失败" : msg));
+                });
+            }
+        });
     }
 
     /** 保存配乐：按真实后缀定扩展名/mime */
@@ -4212,7 +4225,11 @@ public class MainActivity extends AppCompatActivity {
                 btnParseQuality, btnParseCover, btnParseAudio, btnParseFav}) {
             if (iv != null) iv.setVisibility(View.GONE);
         }
-        if (btnAudioOnly != null) btnAudioOnly.setVisibility(View.GONE);
+        if (btnAudioOnly != null) {
+            btnAudioOnly.setVisibility(View.VISIBLE);
+            btnAudioOnly.setEnabled(false);
+            btnAudioOnly.setText("解析完成后可「只下载背景音乐」");
+        }
         new Thread(() -> {
             final String id = DouyinParser.extractId(raw);
             final String link = DouyinParser.firstLink(raw);
@@ -4271,7 +4288,8 @@ public class MainActivity extends AppCompatActivity {
         btnParseCover.setVisibility(r.cover != null && !r.cover.isEmpty() ? View.VISIBLE : View.GONE);
         btnParseAudio.setVisibility(usable ? View.VISIBLE : View.GONE);
         if (btnAudioOnly != null) {
-            btnAudioOnly.setVisibility(usable ? View.VISIBLE : View.GONE);
+            btnAudioOnly.setVisibility(View.VISIBLE);
+            btnAudioOnly.setEnabled(usable || !r.images.isEmpty() || !r.gifs.isEmpty());
             updateAudioOnlyLabel(r);
             if (usable) pollMusicRefresh(r, 7);   // 后台配乐补到后自动刷新按钮文案
         }
