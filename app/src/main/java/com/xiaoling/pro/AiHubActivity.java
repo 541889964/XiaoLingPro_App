@@ -1378,6 +1378,12 @@ public class AiHubActivity extends AppCompatActivity {
         box.addView(settingLinkRow("原声音色克隆", voiceCloneDesc(), this::showCloneKeyDialog));
         box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
+        box.addView(settingLinkRow("桌宠大小", "当前：" + AiBubbleService.sizeName(this) + "（点击循环 小 / 中 / 大）",
+                () -> {
+                    AiBubbleService.cycleSizeStatic(this);
+                    toast("桌宠大小：" + AiBubbleService.sizeName(this));
+                }));
+        box.addView(settingPetHideRow());
 
         View div = new View(this);
         div.setBackgroundColor(0x1AFFFFFF);
@@ -1503,6 +1509,57 @@ public class AiHubActivity extends AppCompatActivity {
                 }
             });
         }, "clone-test").start();
+    }
+
+    private View settingPetHideRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.rightMargin = dp(10);
+        col.setLayoutParams(clp);
+
+        TextView t = new TextView(this);
+        t.setText("隐藏桌宠");
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        t.setTextColor(0xFFF7F3FF);
+        col.addView(t);
+
+        TextView d = new TextView(this);
+        d.setText(AiBubbleService.isPetHidden(this)
+                ? "已隐藏：桌宠不占屏幕、后台停动画；把这个开关关掉就重新出现"
+                : "关闭后桌宠从屏幕隐藏，后台不再播动画；想让它回来，打开这个开关即可");
+        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        d.setTextColor(0x99FFFFFF);
+        d.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(3);
+        d.setLayoutParams(dlp);
+        col.addView(d);
+        row.addView(col);
+
+        final Switch sw = new Switch(this);
+        sw.setChecked(AiBubbleService.isPetHidden(this));
+        try {
+            sw.setThumbTintList(ColorStateList.valueOf(0xFFFFB387));
+            sw.setTrackTintList(ColorStateList.valueOf(0x55FFFFFF));
+        } catch (Exception ignored) {
+        }
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            Haptics.tap(this);
+            AiBubbleService.requestPetHidden(this, checked);
+            toast(checked ? "桌宠已隐藏" : "桌宠重新出现");
+        });
+        row.addView(sw);
+        row.setClickable(true);
+        row.setOnClickListener(v -> sw.toggle());
+        return row;
     }
 
     private String voiceSpeedDesc() {

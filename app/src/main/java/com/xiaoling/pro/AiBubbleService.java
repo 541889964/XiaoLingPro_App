@@ -64,6 +64,7 @@ public class AiBubbleService extends Service {
     private AiPetView pet;
     private WindowManager.LayoutParams petLp;
     private int petSize;
+    private boolean petHidden = false;
 
     // 悬浮字幕气泡：不抢焦点、不弹输入法，直接贴在桌宠旁边显示「在听 / 识别 / 回复」
     private PetCaptionView captionView;
@@ -365,7 +366,7 @@ public class AiBubbleService extends Service {
      * 切到游戏/别的 App 后待机动画完全停帧；听写、朗读、拖动等用户主动交互期间仍正常动。
      */
     private void applyPetPowerMode() {
-        boolean allowIdle = screenInteractive && !powerSaveMode && (XLApp.uiForeground || panelOpen);
+        boolean allowIdle = !petHidden && screenInteractive && !powerSaveMode && (XLApp.uiForeground || panelOpen);
         try {
             if (pet != null) pet.setIdleAnimationAllowed(allowIdle);
             if (avatar != null) avatar.setIdleAnimationAllowed(allowIdle);
@@ -385,9 +386,11 @@ public class AiBubbleService extends Service {
     // ==================== 桌宠窗口 ====================
 
     private void addPet() {
-        petSize = dp(92);
+        SharedPreferences spPref = getSharedPreferences(PREFS, MODE_PRIVATE);
+        petHidden = spPref.getBoolean("pet_hidden", false);
+        petSize = petSizePx();
         pet = new AiPetView(this);
-        pet.setAnimated(true);
+        pet.setAnimated(!petHidden);
         pet.setContentDescription("小灵大肥鱼桌宠：点一下直接说话，说完再点一下或按住松开就发送；拖动会撒娇摇摆");
 
         petLp = new WindowManager.LayoutParams(petSize, petSize,
@@ -397,12 +400,11 @@ public class AiBubbleService extends Service {
                 PixelFormat.TRANSLUCENT);
         petLp.gravity = Gravity.TOP | Gravity.START;
 
-        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
         int defX = Math.max(0, sw - petSize - dp(6));
         int defY = Math.min(sh - petSize - dp(96), Math.max(dp(96), (int) (sh * 0.32f)));
-        restorePetPos(sp, sw, sh, defX, defY);
+        restorePetPos(spPref, sw, sh, defX, defY);
 
         petHoldRunnable = () -> {
             if (destroyed || panelOpen || dragMoved || petHoldStarted || petStopOnRelease) return;
@@ -531,11 +533,17 @@ public class AiBubbleService extends Service {
             }
         });
 
-        try {
-            wm.addView(pet, petLp);
-        } catch (Exception e) {
-            running = false;
-            stopSelf();
+        if (petHidden) {
+            // 被隐藏：不挂窗口、停掉动画，后台不烧 CPU；从设置或 AI 说「显示桌宠」再回来
+            pet.setAnimated(false);
+        } else {
+            try {
+                wm.addView(pet, petLp);
+            } catch (Exception e) {
+                running = false;
+                stopSelf();
+                return;
+            }
         }
         applyPetPowerMode();
     }
@@ -612,6 +620,111 @@ public class AiBubbleService extends Service {
         } else {
             petLp.x = clamp(sp.getInt("x", defX), 0, Math.max(0, sw - petSize));
             petLp.y = clamp(sp.getInt("y", defY), dp(32), Math.max(dp(32), sh - petSize - dp(40)));
+        }
+    }
+
+    // ==================== 桌宠大小 / 显示隐藏 ====================
+
+    private int sizeIndex() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int v = sp.getInt("pet_size", 1);
+        return v < 0 ? 0 : (v > 2 ? 2 : v);
+    }
+
+    private float sizeFactor() {
+        switch (sizeIndex()) {
+            case 0: return 0.72f;
+            case 2: return 1.32f;
+            default: return 1.0f;
+        }
+    }
+
+    private int petSizePx() {
+        return Math.round(dp(92) * sizeFactor());
+    }
+
+    /** 切换桌宠尺寸档位（0 小 / 1 中 / 2 大），保存后实时生效。 */
+    public void cyclePetSize() {
+        int next = (sizeIndex() + 1) % 3;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pet_size", next).apply();
+        applyPetSize();
+    }
+
+    public void applyPetSize() {
+        if (pet == null || petLp == null) return;
+        petSize = petSizePx();
+        petLp.width = petSize;
+        petLp.height = petSize;
+        try {
+            if (pet.isAttachedToWindow()) wm.updateViewLayout(pet, petLp);
+        } catch (Exception ignored) {
+        }
+        savePetPos();
+    }
+
+    public void setPetHidden(boolean hide) {
+        if (destroyed) return;
+        petHidden = hide;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("pet_hidden", hide).apply();
+        ui.post(() -> {
+            if (destroyed || pet == null) return;
+            if (hide) {
+                pet.setAnimated(false);
+                pet.setSpeaking(false);
+                pet.setThinking(false);
+                try {
+                    if (pet.isAttachedToWindow()) wm.removeView(pet);
+                } catch (Exception ignored) {
+                }
+                hideCaption();
+            } else {
+                pet.setAnimated(true);
+                applyPetSize();
+                try {
+                    if (!pet.isAttachedToWindow()) wm.addView(pet, petLp);
+                    int sw = getResources().getDisplayMetrics().widthPixels;
+                    int sh = getResources().getDisplayMetrics().heightPixels;
+                    restorePetPos(getSharedPreferences(PREFS, MODE_PRIVATE), sw, sh,
+                            Math.max(0, sw - petSize - dp(6)),
+                            Math.min(sh - petSize - dp(96), Math.max(dp(96), (int) (sh * 0.32f))));
+                    wm.updateViewLayout(pet, petLp);
+                } catch (Exception ignored) {
+                }
+            }
+            applyPetPowerMode();
+        });
+    }
+
+    public static boolean isPetHidden(Context c) {
+        if (c == null) return false;
+        return c.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("pet_hidden", false);
+    }
+
+    /** 供设置页 / AI 指令调用：服务在跑就实时生效，服务没跑就只写偏好，下次启动按偏好来。 */
+    public static void requestPetHidden(Context c, boolean hide) {
+        if (c == null) return;
+        c.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("pet_hidden", hide).apply();
+        AiBubbleService s = sInstance;
+        if (s != null) s.ui.post(() -> s.setPetHidden(hide));
+    }
+
+    /** 设置页点尺寸档位：0→1→2→0，服务在跑就实时刷新窗口。 */
+    public static void cycleSizeStatic(Context c) {
+        if (c == null) return;
+        SharedPreferences sp = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+        int next = (sp.getInt("pet_size", 1) + 1) % 3;
+        sp.edit().putInt("pet_size", next).apply();
+        AiBubbleService s = sInstance;
+        if (s != null) s.ui.post(() -> s.applyPetSize());
+    }
+
+    /** 桌宠当前尺寸档位名，给设置页展示。 */
+    public static String sizeName(Context c) {
+        int v = c.getSharedPreferences(PREFS, MODE_PRIVATE).getInt("pet_size", 1);
+        switch (v) {
+            case 0: return "小";
+            case 2: return "大";
+            default: return "中";
         }
     }
 

@@ -376,6 +376,7 @@ public final class AiAgent {
                 .append("你能控制播放、歌单、搜索、歌词、软件内音量、进度、倍速、循环模式、定时停止、音质、清理记录、打开各个页面，也能记住偏好。\n")
                 .append("悬浮聊天窗可以直接用手按住标题栏或头像拖动到任意位置；桌面悬浮歌词可以拖动、锁定、换样式、调字号、换位置。用户问能不能拖动/换样式时，回答能，并直接给动作或告诉他在哪里点，绝不要说做不到。\n")
                 .append("看过截图之后，只要用户让你继续操作（例如照图填写、点击对应位置、告诉你图里是什么再按它做），就把要做的事拆成你能执行的动作块直接执行，不要反问要不要执行。\n")
+                .append("[PET]hide[/PET] 把桌宠从屏幕隐藏；[PET]show[/PET] 把隐藏的桌宠重新唤回。\n")
                 .append("规则：需要操作时按顺序输出一个或多个动作块，不要编造已完成；系统执行后会给你「动作执行结果」，你再根据结果用自然中文回复，绝不再输出动作块。\n")
                 .append("一次可以组合多个动作实现复杂要求，例如“适合夜跑的歌单并打开歌词、音量 60”就同时输出 PLAYLIST、LYRIC、VOLUME 三个块。\n")
                 .append("重要：小灵 Pro 现已升级，下面列出的动作全部真实可用；即使历史对话里你曾说过某功能做不到、要用户自己去设置，那都过期了，一律以本协议为准，直接输出对应动作，绝不要再推脱说做不到或让用户自己操作。\n")
@@ -546,6 +547,8 @@ public final class AiAgent {
     private static final Pattern P_SOURCE = Pattern.compile("\\[SOURCE\\]([\\s\\S]*?)\\[/SOURCE\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_PLAY = Pattern.compile("\\[PLAYLIST_PLAY\\]([\\s\\S]*?)\\[/PLAYLIST_PLAY\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAYLIST_DEL = Pattern.compile("\\[PLAYLIST_DEL\\]([\\s\\S]*?)\\[/PLAYLIST_DEL\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_PET = Pattern.compile(
+            "\\[PET\\]([\\s\\S]*?)\\[/PET\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_CLEAR = Pattern.compile("\\[CLEAR\\]([\\s\\S]*?)\\[/CLEAR\\]", Pattern.CASE_INSENSITIVE);
 
     static List<Action> parseActions(String full) {
@@ -604,6 +607,7 @@ public final class AiAgent {
         addMatches(out, P_SOURCE, full, "SOURCE");
         addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
         addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
+        addMatches(out, P_PET, full, "PET");
         addMatches(out, P_CLEAR, full, "CLEAR");
         m = P_SIMPLE.matcher(full);
         while (m.find()) {
@@ -768,6 +772,9 @@ public final class AiAgent {
                 case "PLAYLIST_DEL":
                     r = executeDeletePlaylist(ctx, a.arg);
                     break;
+                case "PET":
+                    r = executePet(ctx, a.arg);
+                    break;
                 case "CLEAR":
                     r = executeClear(ctx, a.arg);
                     break;
@@ -877,6 +884,11 @@ public final class AiAgent {
             return "已打开节拍器";
         }
         if (k.contains("lyric") || k.contains("歌词")) return executeLyric(ctx, "on");
+        if (k.contains("pet") || k.contains("桌宠") || k.contains("大肥鱼")) {
+            boolean hide = k.contains("hide") || k.contains("隐藏") || k.contains("藏起来") || k.contains("消失") || k.contains("不见");
+            AiBubbleService.requestPetHidden(ctx, hide);
+            return hide ? "桌宠已经隐藏" : "桌宠已经显示";
+        }
         if (k.contains("home") || k.contains("main") || k.contains("首页") || k.contains("主页")) {
             openActivity(ctx, MainActivity.class);
             return "已回到首页";
@@ -1304,6 +1316,13 @@ public final class AiAgent {
         else if (bottom) { if (where.length() > 0) where.append("、"); where.append("底部"); }
         else if (mid) { if (where.length() > 0) where.append("、"); where.append("屏幕中间"); }
         return "悬浮歌词已移到" + (where.length() == 0 ? "新位置" : where.toString());
+    }
+
+    private static String executePet(Context ctx, String arg) {
+        String k = cleanArg(arg).toLowerCase(Locale.ROOT);
+        boolean hide = k.contains("hide") || k.contains("隐藏") || k.contains("藏起来") || k.contains("消失");
+        AiBubbleService.requestPetHidden(ctx, hide);
+        return hide ? "桌宠已经隐藏，需要时说「显示桌宠」就能唤回" : "桌宠已经重新显示出来了";
     }
 
     private static String executeRecognize(Context ctx, String arg) {
