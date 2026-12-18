@@ -55,7 +55,8 @@ public class AiHubActivity extends AppCompatActivity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private View root, welcomePanel, offlineTip;
+    private View root, welcomePanel;
+    private TextView offlineTip;
     private ScrollView chatScroll;
     private LinearLayout msgList, suggestBox, quickRow, composer;
     private EditText etInput;
@@ -129,7 +130,7 @@ public class AiHubActivity extends AppCompatActivity {
         tvSend = findViewById(R.id.tvSend);
         tvStatus = findViewById(R.id.tvStatus);
         tvStatusDot = findViewById(R.id.tvStatusDot);
-        offlineTip = findViewById(R.id.offlineTip);
+        offlineTip = (TextView) findViewById(R.id.offlineTip);
         headerOrb = findViewById(R.id.headerOrb);
         heroOrb = findViewById(R.id.heroOrb);
     }
