@@ -114,12 +114,13 @@ public class MusicService extends Service {
             c.getSharedPreferences("app_prefs", MODE_PRIVATE).edit().putFloat("app_vol", v).apply();
         }
         appVol = v;
+        final float target = v;
         MusicService s = inst;
         if (s != null) {
             // ExoPlayer 必须在创建它的主线程访问，AI 动作在后台线程调用时直接 setVolume
             // 会抛 IllegalStateException（Player is accessed on the wrong thread）。
             s.handler.post(() -> {
-                if (inst == s) s.applyAppVolume(v);
+                if (inst == s) s.applyAppVolume(target);
             });
         }
     }
