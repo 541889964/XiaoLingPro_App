@@ -45,9 +45,9 @@ public final class AiClient {
 
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
 
@@ -213,8 +213,9 @@ public final class AiClient {
         meta.put("input_question_type", "xxxx");
         meta.put("channel", "");
         meta.put("chat_mode", "");
-        meta.put("reasoning_effort", "max");
-        meta.put("selected_model", "glm-5.4");
+        // 桌宠语音对话优先首字速度：关掉深度思考，换更快的轻量模型，避免等十几秒才出声
+        meta.put("reasoning_effort", "low");
+        meta.put("selected_model", "glm-5.3-flash");
         meta.put("is_networking", networking);
         meta.put("platform", "pc");
         body.put("meta_data", meta);
