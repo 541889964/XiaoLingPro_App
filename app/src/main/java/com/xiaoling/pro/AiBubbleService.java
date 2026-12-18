@@ -50,6 +50,9 @@ import java.util.Locale;
  * 4. 所有对话与操作统一交给云端 AI，回复用拟人女声朗读，断网自动回退本机女声。
  */
 public class AiBubbleService extends Service {
+    public static final String ACTION_CLIPBOARD_RESULT = "com.xiaoling.pro.action.CLIPBOARD_RESULT";
+    public static final String EXTRA_CLIP_TEXT = "clip_text";
+
 
     private static final String PREFS = "ai_bubble_pos";
     private static volatile boolean running = false;
@@ -148,6 +151,20 @@ public class AiBubbleService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_CLIPBOARD_RESULT.equals(intent.getAction())) {
+            String txt = intent.getStringExtra(EXTRA_CLIP_TEXT);
+            if (txt != null && douyinLinkFrom(txt) != null) {
+                lastHandledClip = txt;
+                handleDouyinLink(txt);
+            } else {
+                notifyNoLinkFound();
+            }
+        }
+        return START_STICKY;
     }
 
     @Override
@@ -642,7 +659,7 @@ public class AiBubbleService extends Service {
         startVoiceFromPet(false);
     }
 
-    /** 用户明确说“解析链接”但剪贴板暂无链接时，用无界面聚焦探针再读一次剪贴板。 */
+    /** 用户明确说“解析链接”但服务在后台读不到剪贴板时，开透明桥 Activity 取一次焦点再读。 */
     private void probeClipboardForExplicitParse() {
         if (destroyed) return;
         String direct = readClipboardText();
@@ -651,6 +668,17 @@ public class AiBubbleService extends Service {
             handleDouyinLink(direct);
             return;
         }
+        try {
+            Intent i = new Intent(this, ClipboardBridgeActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {
+        }
+        // 极少数系统禁止后台拉起 Activity：再退到旧的无界面焦点探针
         if (Build.VERSION.SDK_INT < 29) {
             notifyNoLinkFound();
             return;
@@ -682,7 +710,7 @@ public class AiBubbleService extends Service {
             return;
         }
         clipProbeTimeout = () -> finishClipProbe();
-        ui.postDelayed(clipProbeTimeout, 260);
+        ui.postDelayed(clipProbeTimeout, 360);
     }
 
     private void finishClipProbe() {

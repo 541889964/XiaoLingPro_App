@@ -64,6 +64,14 @@
             android:name=".SettingsActivity"
             android:exported="false" />
         <activity
+            android:name=".ClipboardBridgeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+        <activity
             android:name=".LinkRecognizeActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
