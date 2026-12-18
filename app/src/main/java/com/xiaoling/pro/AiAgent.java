@@ -213,17 +213,34 @@ public final class AiAgent {
                 .append(new SimpleDateFormat("yyyy年M月d日 HH:mm EEEE", Locale.CHINESE).format(new Date()))
                 .append("。\n");
 
-        sb.append("\n【你能真实控制本机】需要执行操作时，只输出下面对应的动作块，不要输出别的文字，更不要编造已完成；系统执行后会把结果告诉你，你再回一句自然的话：\n")
-                .append("[PLAY]歌名 歌手[/PLAY]  搜索并播放一首歌（本机下载目录优先）\n")
-                .append("[PLAYLIST]歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST]  生成并直接播放 4~6 首真实存在的歌，风格要贴用户要求\n")
+        sb.append("\n【你能真实操控小灵 Pro 的整个软件，先理解用户真实意图再行动】\n")
+                .append("你能控制播放、歌单、搜索、歌词、灵动岛、软件内音量、进度、倍速、循环模式、定时停止、音质、清理记录、打开各个页面，也能记住偏好。\n")
+                .append("规则：需要操作时按顺序输出一个或多个动作块，不要编造已完成；系统执行后会给你「动作执行结果」，你再根据结果用自然中文回复，绝不再输出动作块。\n")
+                .append("一次可以组合多个动作实现复杂要求，例如“适合夜跑的歌单并打开歌词、音量 60”就同时输出 PLAYLIST、LYRIC、VOLUME 三个块。\n")
+                .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n\n")
+                .append("【动作协议】\n")
+                .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
+                .append("[PLAYLIST]歌单名::歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST] 生成 4~6 首真实存在、贴合要求的歌单，保存到 App 首页「AI 歌单」并直接播放；歌单名可省略\n")
+                .append("[PLAYLIST_PLAY]歌单名或 id[/PLAYLIST_PLAY] 播放已保存的 AI 歌单；不带参数则播放最新一张\n")
+                .append("[PLAYLIST_DEL]歌单名或 id[/PLAYLIST_DEL] 删除指定 AI 歌单\n")
                 .append("[PAUSE] [RESUME] [NEXT] [PREV] [FAVORITE] [OPEN_PLAYER]\n")
-                .append("[OPEN]downloads[/OPEN] 打开下载管理；[OPEN]recognize[/OPEN] 打开听歌识曲；[OPEN]link[/OPEN] 打开链接识曲\n")
+                .append("[SEEK]30[/SEEK] 跳到第 30 秒；[SEEK]+15[/SEEK] 快进 15 秒；[SEEK]-10[/SEEK] 后退 10 秒\n")
+                .append("[SPEED]1.25[/SPEED] 播放倍速 0.5~2.0；[SPEED]1[/SPEED] 恢复正常\n")
+                .append("[LOOP]sequence[/LOOP] 顺序播放，[LOOP]single[/LOOP] 单曲循环，[LOOP]shuffle[/LOOP] 随机播放\n")
+                .append("[SLEEP]30[/SLEEP] 30 分钟后停止；[SLEEP]after[/SLEEP] 当前这首放完停止；[SLEEP]off[/SLEEP] 取消定时停止\n")
+                .append("[QUALITY]standard[/QUALITY] 普通 48k，[QUALITY]high[/QUALITY] 高品质 128k，[QUALITY]lossless[/QUALITY] 无损 320k\n")
+                .append("[OPEN]home[/OPEN] 首页、[OPEN]search:关键词[/OPEN] 打开首页并搜索、[OPEN]settings[/OPEN] 设置、[OPEN]ai[/OPEN] AI 对话、[OPEN]player[/OPEN] 播放器、[OPEN]downloads[/OPEN] 下载管理、[OPEN]recognize[/OPEN] 听歌识曲、[OPEN]hum[/OPEN] 哼歌识曲、[OPEN]link[/OPEN] 链接识曲页、[OPEN]localmusic[/OPEN] 本地音乐、[OPEN]recommend[/OPEN] 每日推荐、[OPEN]movies[/OPEN] 影视、[OPEN]tv[/OPEN] 电视、[OPEN]news[/OPEN] 资讯、[OPEN]video_parse[/OPEN] 视频解析、[OPEN]appstore[/OPEN] 应用商店、[OPEN]account[/OPEN] 账号、[OPEN]metronome[/OPEN] 节拍器\n")
                 .append("[LYRIC]on[/LYRIC] 开启桌面悬浮歌词；[LYRIC]off[/LYRIC] 关闭悬浮歌词\n")
+                .append("[LYRIC_STYLE]capsule[/LYRIC_STYLE] 胶囊双行、[LYRIC_STYLE]line[/LYRIC_STYLE] 极简单行、[LYRIC_STYLE]card[/LYRIC_STYLE] 卡片；也可写 next 切换下一个\n")
+                .append("[LYRIC_SIZE]small[/LYRIC_SIZE] / medium / large / next 调整悬浮歌词字号\n")
+                .append("[LYRIC_LOCK]on[/LYRIC_LOCK] 锁定歌词、[LYRIC_LOCK]off[/LYRIC_LOCK] 解锁\n")
                 .append("[ISLAND]on[/ISLAND] 开启/唤回灵动岛；[ISLAND]off[/ISLAND] 隐藏灵动岛\n")
-                .append("[VOLUME]50[/VOLUME] 把软件内歌曲音量调到 0~100（也可以写 up / down / mute；只调小灵自己的播放音量，不动系统音量）\n")
+                .append("[ISLAND_LYRIC]on[/ISLAND_LYRIC] 歌词改在灵动岛显示；[ISLAND_LYRIC]off[/ISLAND_LYRIC] 回到桌面歌词窗\n")
+                .append("[VOLUME]50[/VOLUME] 软件内歌曲音量 0~100（支持 up/down/mute；只改小灵自己的播放音量，不动系统音量）\n")
+                .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
-                .append("收到「动作执行结果：…」后，根据结果用一两句自然中文回复用户，绝对不要再输出动作块。\n")
-                .append("普通聊天直接回答，不要输出动作块；回复简洁自然，像朋友聊天，不用 Markdown 符号（不要星号、井号、代码块）。\n");
+                .append("抖音链接：只有用户明确说「解析链接 / 解析这个抖音 / 解析剪贴板」时系统才会去读剪贴板并解析；普通对话中提到链接、剪贴板或历史链接，绝不要擅自解析、也不要输出解析动作。用户没给链接且明确要解析时，提醒他先复制链接或把链接发给你。\n")
+                .append("回复简洁自然、像朋友聊天，不用 Markdown 符号（不要星号、井号、代码块）；普通聊天不要输出动作块。\n");
 
         if (AiSettings.on(ctx, AiSettings.CONTEXT)) {
             StringBuilder cx = new StringBuilder();
@@ -344,6 +361,18 @@ public final class AiAgent {
             "\\[VOLUME\\]([\\s\\S]*?)\\[/VOLUME\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_SIMPLE = Pattern.compile(
             "\\[(PAUSE|RESUME|NEXT|PREV|FAVORITE|OPEN_PLAYER)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SEEK = Pattern.compile("\\[SEEK\\]([\\s\\S]*?)\\[/SEEK\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SPEED = Pattern.compile("\\[SPEED\\]([\\s\\S]*?)\\[/SPEED\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LOOP = Pattern.compile("\\[LOOP\\]([\\s\\S]*?)\\[/LOOP\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SLEEP = Pattern.compile("\\[SLEEP\\]([\\s\\S]*?)\\[/SLEEP\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_QUALITY = Pattern.compile("\\[QUALITY\\]([\\s\\S]*?)\\[/QUALITY\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LYRIC_STYLE = Pattern.compile("\\[LYRIC_STYLE\\]([\\s\\S]*?)\\[/LYRIC_STYLE\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LYRIC_SIZE = Pattern.compile("\\[LYRIC_SIZE\\]([\\s\\S]*?)\\[/LYRIC_SIZE\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_LYRIC_LOCK = Pattern.compile("\\[LYRIC_LOCK\\]([\\s\\S]*?)\\[/LYRIC_LOCK\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_ISLAND_LYRIC = Pattern.compile("\\[ISLAND_LYRIC\\]([\\s\\S]*?)\\[/ISLAND_LYRIC\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_PLAYLIST_PLAY = Pattern.compile("\\[PLAYLIST_PLAY\\]([\\s\\S]*?)\\[/PLAYLIST_PLAY\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_PLAYLIST_DEL = Pattern.compile("\\[PLAYLIST_DEL\\]([\\s\\S]*?)\\[/PLAYLIST_DEL\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_CLEAR = Pattern.compile("\\[CLEAR\\]([\\s\\S]*?)\\[/CLEAR\\]", Pattern.CASE_INSENSITIVE);
 
     static List<Action> parseActions(String full) {
         List<Action> out = new ArrayList<>();
@@ -383,12 +412,31 @@ public final class AiAgent {
             String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
             out.add(new Action("VOLUME", inner));
         }
+        addMatches(out, P_SEEK, full, "SEEK");
+        addMatches(out, P_SPEED, full, "SPEED");
+        addMatches(out, P_LOOP, full, "LOOP");
+        addMatches(out, P_SLEEP, full, "SLEEP");
+        addMatches(out, P_QUALITY, full, "QUALITY");
+        addMatches(out, P_LYRIC_STYLE, full, "LYRIC_STYLE");
+        addMatches(out, P_LYRIC_SIZE, full, "LYRIC_SIZE");
+        addMatches(out, P_LYRIC_LOCK, full, "LYRIC_LOCK");
+        addMatches(out, P_ISLAND_LYRIC, full, "ISLAND_LYRIC");
+        addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
+        addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
+        addMatches(out, P_CLEAR, full, "CLEAR");
         m = P_SIMPLE.matcher(full);
         while (m.find()) {
             String inner = m.group(1).toUpperCase(Locale.ROOT);
             out.add(new Action(inner, ""));
         }
         return out;
+    }
+
+    private static void addMatches(List<Action> out, Pattern p, String full, String type) {
+        Matcher m = p.matcher(full);
+        while (m.find()) {
+            out.add(new Action(type, m.group(1).trim().toLowerCase(Locale.ROOT)));
+        }
     }
 
     private static String cleanArg(String s) {
@@ -409,7 +457,24 @@ public final class AiAgent {
         t = P_ISLAND.matcher(t).replaceAll("");
         t = P_VOLUME.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
+        for (Pattern p : new Pattern[]{P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
+                P_LYRIC_SIZE, P_LYRIC_LOCK, P_ISLAND_LYRIC, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
+            t = p.matcher(t).replaceAll("");
+        }
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
+        int cutNew = t.indexOf("[SEEK");
+        if (cutNew < 0) cutNew = t.indexOf("[PLAYLIST_PLAY");
+        if (cutNew < 0) cutNew = t.indexOf("[PLAYLIST_DEL");
+        if (cutNew < 0) cutNew = t.indexOf("[LYRIC_STYLE");
+        if (cutNew < 0) cutNew = t.indexOf("[LYRIC_SIZE");
+        if (cutNew < 0) cutNew = t.indexOf("[LYRIC_LOCK");
+        if (cutNew < 0) cutNew = t.indexOf("[ISLAND_LYRIC");
+        if (cutNew < 0) cutNew = t.indexOf("[SPEED");
+        if (cutNew < 0) cutNew = t.indexOf("[LOOP");
+        if (cutNew < 0) cutNew = t.indexOf("[SLEEP");
+        if (cutNew < 0) cutNew = t.indexOf("[QUALITY");
+        if (cutNew < 0) cutNew = t.indexOf("[CLEAR");
+        if (cutNew >= 0) t = t.substring(0, cutNew);
         t = t.replace("**", "").replace("__", "");
         t = t.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
         t = t.replace("```", "");
@@ -483,6 +548,42 @@ public final class AiAgent {
                 case "VOLUME":
                     r = executeVolume(ctx, a.arg);
                     break;
+                case "SEEK":
+                    r = executeSeek(ctx, a.arg);
+                    break;
+                case "SPEED":
+                    r = executeSpeed(ctx, a.arg);
+                    break;
+                case "LOOP":
+                    r = executeLoop(ctx, a.arg);
+                    break;
+                case "SLEEP":
+                    r = executeSleep(ctx, a.arg);
+                    break;
+                case "QUALITY":
+                    r = executeQuality(ctx, a.arg);
+                    break;
+                case "LYRIC_STYLE":
+                    r = executeLyricStyle(ctx, a.arg);
+                    break;
+                case "LYRIC_SIZE":
+                    r = executeLyricSize(ctx, a.arg);
+                    break;
+                case "LYRIC_LOCK":
+                    r = executeLyricLock(ctx, a.arg);
+                    break;
+                case "ISLAND_LYRIC":
+                    r = executeIslandLyric(ctx, a.arg);
+                    break;
+                case "PLAYLIST_PLAY":
+                    r = executePlaySavedPlaylist(ctx, a.arg);
+                    break;
+                case "PLAYLIST_DEL":
+                    r = executeDeletePlaylist(ctx, a.arg);
+                    break;
+                case "CLEAR":
+                    r = executeClear(ctx, a.arg);
+                    break;
                 case "REMEMBER":
                     AiChatStore.addMemory(ctx, a.arg);
                     r = "已记住偏好：" + a.arg;
@@ -499,26 +600,96 @@ public final class AiAgent {
     }
 
     private static String executeOpen(Context ctx, String arg) {
-        String k = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        String raw = arg == null ? "" : arg.trim();
+        String k = raw.toLowerCase(Locale.ROOT);
+        if (k.startsWith("search:") || k.startsWith("search：") || k.startsWith("搜索:")) {
+            String q = raw.substring(raw.indexOf(k.startsWith("search:") ? ":" : (k.startsWith("search：") ? "：" : ":")) + 1).trim();
+            try {
+                Intent i = new Intent(ctx, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                i.putExtra("q", q);
+                ctx.startActivity(i);
+                return "已打开首页并搜索「" + q + "」";
+            } catch (Exception e) {
+                return "打开搜索失败";
+            }
+        }
         if (k.contains("download") || k.contains("下载")) {
             openActivity(ctx, DownloadsActivity.class);
             return "已打开下载管理";
         }
-        if (k.contains("recognize") || k.contains("识曲") || k.contains("听歌")) {
+        if (k.contains("hum") || k.contains("哼")) {
+            try {
+                Intent i = new Intent(ctx, MicRecognizeActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                i.putExtra(MicRecognizeActivity.EXTRA_MODE, MicRecognize.MODE_HUM);
+                ctx.startActivity(i);
+                return "已打开哼歌识曲";
+            } catch (Exception e) { return "打开哼歌识曲失败"; }
+        }
+        if (k.contains("recognize") || k.contains("mic") || k.contains("识曲") || k.contains("听歌")) {
             openActivity(ctx, MicRecognizeActivity.class);
             return "已打开听歌识曲";
         }
         if (k.contains("link") || k.contains("链接")) {
             openActivity(ctx, LinkRecognizeActivity.class);
-            return "已打开链接识曲";
+            return "已打开链接识曲页（是否解析以你刚才的明确要求为准）";
         }
-        if (k.contains("player") || k.contains("播放器")) {
+        if (k.contains("player") || k.contains("播放器") || k.contains("播放页")) {
             openActivity(ctx, MusicPlayerActivity.class);
             return "已打开播放器";
         }
+        if (k.contains("settings") || k.contains("setting") || k.contains("设置")) {
+            openActivity(ctx, SettingsActivity.class);
+            return "已打开设置";
+        }
+        if (k.contains("ai") || k.contains("助手") || k.contains("对话") || k.contains("聊天")) {
+            openActivity(ctx, AiHubActivity.class);
+            return "已打开 AI 对话";
+        }
+        if (k.contains("local") || k.contains("本地")) {
+            openActivity(ctx, LocalMusicActivity.class);
+            return "已打开本地音乐";
+        }
+        if (k.contains("recommend") || k.contains("daily") || k.contains("每日") || k.contains("推荐")) {
+            openActivity(ctx, RecommendActivity.class);
+            return "已打开每日推荐";
+        }
+        if (k.contains("movie") || k.contains("film") || k.contains("影视") || k.contains("电影")) {
+            openActivity(ctx, MovieActivity.class);
+            return "已打开影视";
+        }
+        if (k.contains("tv") || k.contains("电视") || k.contains("剧集")) {
+            openActivity(ctx, TvActivity.class);
+            return "已打开电视";
+        }
+        if (k.contains("news") || k.contains("资讯") || k.contains("新闻")) {
+            openActivity(ctx, NewsActivity.class);
+            return "已打开资讯";
+        }
+        if (k.contains("video_parse") || k.contains("videoparse") || k.contains("视频解析") || k.contains("解析视频")) {
+            openActivity(ctx, VideoParseActivity.class);
+            return "已打开视频解析";
+        }
+        if (k.contains("appstore") || k.contains("应用") || k.contains("商店")) {
+            openActivity(ctx, AppStoreActivity.class);
+            return "已打开应用商店";
+        }
+        if (k.contains("account") || k.contains("账号") || k.contains("账户")) {
+            openActivity(ctx, AccountActivity.class);
+            return "已打开账号";
+        }
+        if (k.contains("metronome") || k.contains("节拍")) {
+            openActivity(ctx, MetronomeActivity.class);
+            return "已打开节拍器";
+        }
         if (k.contains("lyric") || k.contains("歌词")) return executeLyric(ctx, "on");
         if (k.contains("island") || k.contains("灵动岛")) return executeIsland(ctx, "on");
-        return "不认识要打开的功能：" + arg;
+        if (k.contains("home") || k.contains("main") || k.contains("首页") || k.contains("主页")) {
+            openActivity(ctx, MainActivity.class);
+            return "已回到首页";
+        }
+        return "不认识要打开的功能：" + raw;
     }
 
     private static boolean wantsOn(String arg) {
@@ -592,7 +763,16 @@ public final class AiAgent {
     }
 
     private static String executePlaylist(Context ctx, String raw, AiTask task, Listener l) {
-        String[] names = raw.split("[|｜\\n]+");
+        String playlistName = "";
+        String body = raw == null ? "" : raw.trim();
+        int sep = body.indexOf("::");
+        if (sep < 0) sep = body.indexOf("：：");
+        if (sep < 0) sep = body.indexOf("｜｜");
+        if (sep > 0 && sep < 28) {
+            playlistName = cleanArg(body.substring(0, sep));
+            body = body.substring(sep + 2).trim();
+        }
+        String[] names = body.split("[|｜\n]+");
         List<String[]> picked = new ArrayList<>();
         List<String> missed = new ArrayList<>();
         int idx = 0;
@@ -615,19 +795,248 @@ public final class AiAgent {
             } else {
                 missed.add(kw);
             }
-            if (picked.size() >= 8) break;
+            if (picked.size() >= 10) break;
         }
         if (picked.isEmpty()) {
             return "歌单里的歌没搜到" + (missed.isEmpty() ? "" : "：" + String.join("、", missed));
         }
+        if (playlistName.isEmpty()) {
+            playlistName = "小灵精选 · " + picked.get(0)[1];
+            if (picked.size() > 1) playlistName = playlistName + " 等";
+        }
+        MusicStore.Playlist saved = MusicStore.saveAiPlaylist(ctx, playlistName, picked);
         playQueue(ctx, picked);
-        StringBuilder sb = new StringBuilder("已开始播放歌单：");
+        StringBuilder sb = new StringBuilder("已生成并保存歌单");
+        if (saved != null) sb.append("《").append(saved.name).append("》");
+        sb.append("（App 首页「AI 歌单」可直接查看、点播），并开始播放：");
         for (int i = 0; i < picked.size(); i++) {
             if (i > 0) sb.append("、");
             sb.append(picked.get(i)[1]);
         }
         if (!missed.isEmpty()) sb.append("；没找到：").append(String.join("、", missed));
         return sb.toString();
+    }
+
+    private static String executePlaySavedPlaylist(Context ctx, String arg) {
+        MusicStore.Playlist p = null;
+        String key = cleanArg(arg);
+        if (key.isEmpty()) {
+            List<MusicStore.Playlist> all = MusicStore.aiPlaylists(ctx);
+            if (!all.isEmpty()) p = all.get(0);
+        } else {
+            p = MusicStore.findAiPlaylist(ctx, key);
+        }
+        if (p == null || p.songs.isEmpty()) {
+            return key.isEmpty() ? "还没有保存过 AI 歌单，先让我帮你生成一张吧" : "没找到歌单《" + key + "》";
+        }
+        MusicStore.playPlaylist(ctx, p, 0);
+        return "正在播放歌单《" + p.name + "》，共 " + p.songs.size() + " 首，首首是《" + p.songs.get(0)[1] + "》";
+    }
+
+    private static String executeDeletePlaylist(Context ctx, String arg) {
+        String key = cleanArg(arg);
+        MusicStore.Playlist p = MusicStore.findAiPlaylist(ctx, key);
+        if (p == null) return "没找到歌单《" + key + "》";
+        MusicStore.removeAiPlaylist(ctx, p.id);
+        return "已删除歌单《" + p.name + "》";
+    }
+
+    private static String executeSeek(Context ctx, String arg) {
+        String k = cleanArg(arg).replace("秒", "").replace("s", "").replace("S", "").trim();
+        boolean rel = k.startsWith("+") || k.startsWith("-");
+        double sec = Double.NaN;
+        try {
+            if (!rel && k.contains(":")) {
+                String[] mm = k.split("[:：]");
+                sec = Double.parseDouble(mm[0].trim()) * 60
+                        + (mm.length > 1 && !mm[1].trim().isEmpty() ? Double.parseDouble(mm[1].trim()) : 0);
+            } else if (!rel && k.contains("分")) {
+                String[] mm = k.split("分");
+                sec = Double.parseDouble(mm[0].trim()) * 60
+                        + (mm.length > 1 && !mm[1].trim().isEmpty() ? Double.parseDouble(mm[1].trim()) : 0);
+            } else {
+                sec = Double.parseDouble(k);
+            }
+        } catch (Exception e) {
+            return "没听清要跳到第几秒，可以说「跳到 1 分 30 秒」或「快进 15 秒」";
+        }
+        if (Double.isNaN(sec)) return "没听清要跳到第几秒，可以说「跳到 1 分 30 秒」或「快进 15 秒」";
+        try {
+            if (rel) {
+                Intent i = new Intent(ctx, MusicService.class);
+                i.setAction("SEEK_REL");
+                i.putExtra("delta", Math.round(sec * 1000.0));
+                ctx.startService(i);
+                return (sec >= 0 ? "已快进 " : "已后退 ") + Math.abs(Math.round(sec)) + " 秒";
+            }
+            Intent i = new Intent(ctx, MusicService.class);
+            i.setAction("SEEK");
+            i.putExtra("pos", Math.max(0L, Math.round(sec * 1000.0)));
+            ctx.startService(i);
+            int total = (int) Math.round(sec);
+            return "已跳到 " + (total / 60 > 0 ? total / 60 + " 分 " : "") + (total % 60) + " 秒";
+        } catch (Exception e) {
+            return "调整进度失败，播放器可能还没准备好";
+        }
+    }
+
+    private static String executeSpeed(Context ctx, String arg) {
+        float sp;
+        try { sp = Float.parseFloat(cleanArg(arg).replace("x", "").replace("倍", "")); }
+        catch (Exception e) { return "倍速没听清，可以说 0.75 到 2 倍速"; }
+        sp = Math.max(0.5f, Math.min(2.0f, sp));
+        try {
+            Intent i = new Intent(ctx, MusicService.class);
+            i.setAction("SPEED");
+            i.putExtra("speed", sp);
+            ctx.startService(i);
+            return "播放倍速已调到 " + (sp == Math.floor(sp) ? String.valueOf((int) sp) : String.valueOf(sp)) + " 倍";
+        } catch (Exception e) {
+            return "调整倍速失败";
+        }
+    }
+
+    private static String executeLoop(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        int mode = 0;
+        String label = "顺序播放";
+        if (k.contains("single") || k.contains("one") || k.contains("单曲") || k.contains("一首")) {
+            mode = 1; label = "单曲循环";
+        } else if (k.contains("shuffle") || k.contains("random") || k.contains("随机")) {
+            mode = 2; label = "随机播放";
+        } else if (k.contains("sequence") || k.contains("order") || k.contains("list") || k.contains("顺序") || k.contains("列表")) {
+            mode = 0; label = "顺序播放";
+        } else if (k.contains("next") || k.contains("切") || k.contains("换")) {
+            int cur = MusicStore.getInt(ctx, "loop", 0);
+            mode = (cur + 1) % 3;
+            label = mode == 0 ? "顺序播放" : (mode == 1 ? "单曲循环" : "随机播放");
+        } else {
+            return "循环模式没听清，可说顺序播放、单曲循环或随机播放";
+        }
+        try {
+            Intent i = new Intent(ctx, MusicService.class);
+            i.setAction("LOOP_SET");
+            i.putExtra("mode", mode);
+            ctx.startService(i);
+            return "已切换为" + label;
+        } catch (Exception e) {
+            return "切换循环模式失败";
+        }
+    }
+
+    private static String executeSleep(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        Intent i = new Intent(ctx, MusicService.class);
+        i.setAction("SLEEP");
+        if (k.contains("off") || k.contains("cancel") || k.contains("取消") || k.contains("关")) {
+            i.putExtra("minutes", 0);
+            i.putExtra("afterTrack", false);
+            ctx.startService(i);
+            return "已取消定时停止";
+        }
+        if (k.contains("after") || k.contains("track") || k.contains("这首") || k.contains("播完")) {
+            i.putExtra("afterTrack", true);
+            i.putExtra("minutes", 0);
+            ctx.startService(i);
+            return "已设置成当前这首放完就停";
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,3})").matcher(k);
+        if (!m.find()) return "要定时多久停止？可以说「30 分钟后停止」或「这首放完停止」";
+        int min = 1;
+        try { min = Math.max(1, Integer.parseInt(m.group(1))); } catch (Exception ignored) {}
+        i.putExtra("afterTrack", false);
+        i.putExtra("minutes", min);
+        ctx.startService(i);
+        return "已设置 " + min + " 分钟后停止播放";
+    }
+
+    private static String executeQuality(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        int br = 128;
+        String label = "高品质 128k";
+        if (k.contains("lossless") || k.contains("320") || k.contains("无损") || k.contains("最高") || k.contains("极致")) {
+            br = 320; label = "无损 320k";
+        } else if (k.contains("standard") || k.contains("48") || k.contains("普通") || k.contains("省流") || k.contains("标准")) {
+            br = 48; label = "普通 48k";
+        } else if (k.contains("128") || k.contains("high") || k.contains("高品") || k.contains("高音质")) {
+            br = 128; label = "高品质 128k";
+        } else {
+            return "音质没听清，可说普通、高品质或无损";
+        }
+        UserProfile.setQuality(ctx, br);
+        try {
+            Intent i = new Intent(ctx, MusicService.class);
+            i.setAction("QUALITY");
+            ctx.startService(i);
+        } catch (Exception ignored) {
+        }
+        return "已把播放音质切到" + label + (MusicService.alive ? "，当前歌曲会无缝重连" : "");
+    }
+
+    private static String executeLyricStyle(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        int cur = MusicStore.getInt(ctx, "lyric_style_tmp", -1);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
+        int style = sp.getInt("style", 0);
+        String label;
+        if (k.contains("next") || k.contains("换") || k.contains("切")) {
+            style = (style + 1) % 3;
+            label = LyricService.styleLabel(style);
+        } else if (k.contains("line") || k.contains("single") || k.contains("极简") || k.contains("单行")) {
+            style = 1; label = LyricService.styleLabel(style);
+        } else if (k.contains("card") || k.contains("卡片")) {
+            style = 2; label = LyricService.styleLabel(style);
+        } else if (k.contains("capsule") || k.contains("胶囊") || k.contains("双行")) {
+            style = 0; label = LyricService.styleLabel(style);
+        } else {
+            return "歌词样式没听清，可说胶囊双行、极简单行或卡片";
+        }
+        sp.edit().putInt("style", style).apply();
+        try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
+        return "悬浮歌词样式已切换为" + label;
+    }
+
+    private static String executeLyricSize(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
+        int fs = sp.getInt("fs", 1);
+        if (k.contains("next") || k.contains("换") || k.contains("切")) fs = (fs + 1) % 3;
+        else if (k.contains("small") || k.contains("小")) fs = 0;
+        else if (k.contains("large") || k.contains("big") || k.contains("大")) fs = 2;
+        else if (k.contains("medium") || k.contains("中") || k.contains("标准")) fs = 1;
+        else return "字号没听清，可设小、中、大或切换下一个";
+        sp.edit().putInt("fs", fs).apply();
+        try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
+        return "悬浮歌词字号已调为" + (fs == 0 ? "小" : (fs == 1 ? "中" : "大"));
+    }
+
+    private static String executeLyricLock(Context ctx, String arg) {
+        boolean lock = wantsOn(arg);
+        boolean now = LyricService.isLocked(ctx);
+        if (now != lock) LyricService.toggleLock(ctx);
+        return lock ? "悬浮歌词已锁定，点按会穿透" : "悬浮歌词已解锁，可以拖动";
+    }
+
+    private static String executeIslandLyric(Context ctx, String arg) {
+        boolean on = wantsOn(arg);
+        android.content.SharedPreferences sp = ctx.getSharedPreferences("lyric_prefs", Context.MODE_PRIVATE);
+        sp.edit().putBoolean("island_lyric", on).putBoolean("island_on", true).apply();
+        if (on && !LyricService.canOverlay(ctx)) return "还没有悬浮窗权限，先去设置里允许显示在其他应用上层";
+        try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
+        return on ? "歌词已改为在灵动岛里逐字显示，桌面歌词窗自动收起" : "歌词已回到桌面悬浮歌词窗";
+    }
+
+    private static String executeClear(Context ctx, String arg) {
+        String k = cleanArg(arg);
+        if (k.contains("history") || k.contains("历史") || k.contains("记录")) {
+            MusicStore.clearHistory(ctx);
+            return "已清空最近播放记录";
+        }
+        if (k.contains("keyword") || k.contains("搜索")) {
+            MusicStore.clearKeywords(ctx);
+            return "已清空搜索历史";
+        }
+        return "要清空最近播放还是搜索历史？";
     }
 
     private static List<String[]> search(Context ctx, String kw, AiTask task) {

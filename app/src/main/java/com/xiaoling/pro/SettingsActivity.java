@@ -62,6 +62,8 @@ public class SettingsActivity extends AppCompatActivity {
                 .edit().putBoolean("shake_on", on).apply());
 
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
+        btnStyle.setText("悬浮歌词样式 · " + LyricService.styleLabel(
+                getSharedPreferences("lyric_prefs", MODE_PRIVATE).getInt("style", 0)));
         btnStyle.setOnClickListener(v -> Sheet.show(this, "桌面歌词样式",
                 new String[]{"dot", "layers", "album"},
                 new String[]{"胶囊双行（底部进度）", "极简单行（纯逐字染色）", "卡片（带来源）"},
@@ -72,13 +74,17 @@ public class SettingsActivity extends AppCompatActivity {
                     btnStyle.setText("悬浮歌词样式 · " + LyricService.styleLabel(which));
                 }));
 
-        findViewById(R.id.btnLyricAlpha).setOnClickListener(v -> Sheet.show(this, "悬浮歌词背景",
-                new String[]{"dot", "layers", "grid"},
-                new String[]{"轻透", "磨砂", "厚一些"},
+        final TextView btnAlpha = findViewById(R.id.btnLyricAlpha);
+        final String[] alphaLabels = {"轻透", "磨砂", "厚一些"};
+        int alphaNow = getSharedPreferences("lyric_prefs", MODE_PRIVATE).getInt("bg_alpha", 168);
+        btnAlpha.setText("悬浮歌词背景 · " + alphaLabels[alphaNow <= 130 ? 0 : (alphaNow <= 186 ? 1 : 2)]);
+        btnAlpha.setOnClickListener(v -> Sheet.show(this, "悬浮歌词背景",
+                new String[]{"dot", "layers", "grid"}, alphaLabels,
                 which -> {
                     int a = which == 0 ? 112 : (which == 1 ? 160 : 210);
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
                             .putInt("bg_alpha", a).apply();
+                    btnAlpha.setText("悬浮歌词背景 · " + alphaLabels[which]);
                     restartLyric();
                 }));
 
@@ -199,14 +205,17 @@ public class SettingsActivity extends AppCompatActivity {
 
         final TextView btnAlign = findViewById(R.id.btnLyricAlign);
         final String[] hLabels = {"靠左（默认）", "居中", "靠右"};
-        final int[] hPct = {2, 34, 66};
-        btnAlign.setText("悬浮歌词左右位置 · " + hLabels[hIndex(getSharedPreferences(
-                "lyric_prefs", MODE_PRIVATE).getInt("x_pct", 2))]);
+        int savedAlign = getSharedPreferences("lyric_prefs", MODE_PRIVATE).getInt("align", -1);
+        if (savedAlign < 0) {
+            savedAlign = hIndex(getSharedPreferences("lyric_prefs", MODE_PRIVATE).getInt("x_pct", 2));
+        }
+        btnAlign.setText("悬浮歌词左右位置 · " + hLabels[Math.max(0, Math.min(2, savedAlign))]);
         btnAlign.setOnClickListener(v -> Sheet.show(this, "悬浮歌词左右位置",
                 new String[]{"grid", "grid", "grid"}, hLabels,
                 which -> {
+                    // 按真实屏幕宽度精确贴左/居中/贴右，不再用写死的 2/34/66 百分比被夹回左边
                     getSharedPreferences("lyric_prefs", MODE_PRIVATE).edit()
-                            .putInt("x_pct", hPct[which]).remove("x").apply();
+                            .putInt("align", which).remove("x").remove("x_pct").apply();
                     btnAlign.setText("悬浮歌词左右位置 · " + hLabels[which]);
                     restartLyric();
                 }));
@@ -286,15 +295,22 @@ public class SettingsActivity extends AppCompatActivity {
         return 2;
     }
 
-    /** 改完悬浮歌词外观要重启一下服务才生效 */
+    /** 改完悬浮歌词外观要重启一下服务才生效；但绝不把用户已经关掉的歌词强行打开。 */
     private void restartLyric() {
-        if (LyricService.canOverlay(this)) {
-            stopService(new Intent(this, LyricService.class));
-            LyricService.enable(this);
-            Toast.makeText(this, "已应用，悬浮歌词马上更新", Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, "先打开桌面悬浮歌词", Toast.LENGTH_SHORT).show();
+        if (!LyricService.canOverlay(this)) {
+            Toast.makeText(this, "先授予悬浮窗权限，再应用悬浮歌词样式", Toast.LENGTH_SHORT).show();
+            return;
         }
+        android.content.SharedPreferences lp = getSharedPreferences("lyric_prefs", MODE_PRIVATE);
+        boolean lyricOn = lp.getBoolean("enabled", false) && !lp.getBoolean("closed", false);
+        boolean islandOn = lp.getBoolean("island_on", true);
+        if (!lyricOn && !islandOn) {
+            Toast.makeText(this, "样式已保存，开启悬浮歌词或灵动岛后生效", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stopService(new Intent(this, LyricService.class));
+        startService(new Intent(this, LyricService.class));
+        Toast.makeText(this, "已应用，悬浮歌词马上更新", Toast.LENGTH_SHORT).show();
     }
 
     @Override

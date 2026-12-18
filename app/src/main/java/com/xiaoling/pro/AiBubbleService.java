@@ -60,7 +60,7 @@ public class AiBubbleService extends Service {
     private int petSize;
 
     // 悬浮字幕气泡：不抢焦点、不弹输入法，直接贴在桌宠旁边显示「在听 / 识别 / 回复」
-    private TextView captionView;
+    private PetCaptionView captionView;
     private WindowManager.LayoutParams captionLp;
     private boolean captionAttached = false;
     private Runnable captionHideRunnable;
@@ -119,6 +119,10 @@ public class AiBubbleService extends Service {
 
     // 拟人女声朗读
     private AiSpeaker speaker;
+    private boolean musicPausedByVoice = false;
+    private boolean speechCaptionShowing = false;
+    private String speechCaptionText = "";
+    private boolean clipProbeForParse = false;
 
     // 剪贴板抖音链接 → 后台识曲并播放
     private ClipboardManager clipManager;
@@ -156,6 +160,54 @@ public class AiBubbleService extends Service {
             return;
         }
         speaker = new AiSpeaker(this);
+        speaker.setListener(new AiSpeaker.Listener() {
+            @Override public void onSpeakStart(String text, String voice) {
+                if (destroyed) return;
+                speechCaptionText = text == null ? "" : text;
+                speechCaptionShowing = true;
+                pauseMusicForVoice();
+                if (pet != null) {
+                    pet.setThinking(false);
+                    pet.setSpeaking(true);
+                    pet.reactTalk();
+                }
+                if (avatar != null) avatar.setSpeaking(true);
+                if (!panelOpen) showSpeechCaption(speechCaptionText, 0, Math.max(1, speechCaptionText.length()));
+            }
+
+            @Override public void onSpeakProgress(String text, int spokenChars, int totalChars) {
+                if (destroyed || !speechCaptionShowing) return;
+                if (panelOpen) return;
+                if (captionView != null && captionAttached) {
+                    captionView.setProgressByRatio(spokenChars, totalChars);
+                }
+            }
+
+            @Override public void onSpeakEnd(String text, boolean interrupted) {
+                if (destroyed) return;
+                speechCaptionShowing = false;
+                ui.removeCallbacks(speakingOffRunnable);
+                if (pet != null) pet.setSpeaking(false);
+                if (avatar != null) avatar.setSpeaking(false);
+                if (interrupted) {
+                    // 被新一轮说话/取消打断：不收起当前聆听字幕，也不抢着恢复音乐
+                    return;
+                }
+                if (pet != null) pet.reactHeart();
+                if (!panelOpen && captionAttached) {
+                    // 全文停留 1.1 秒再淡出，保证最后一句有时间看完
+                    if (captionHideRunnable != null) ui.removeCallbacks(captionHideRunnable);
+                    captionHideRunnable = () -> {
+                        captionHideRunnable = null;
+                        hideCaption();
+                    };
+                    ui.postDelayed(captionHideRunnable, 1100);
+                }
+                ui.postDelayed(() -> {
+                    if (!destroyed && !listening && !busy && !linkBusy) resumeMusicIfPaused();
+                }, 520);
+            }
+        });
         addPet();
         prewarmRecognizer();
     }
@@ -405,21 +457,8 @@ public class AiBubbleService extends Service {
 
     private void ensureCaption() {
         if (captionView != null) return;
-        captionWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(20), dp(292));
-        TextView tv = new TextView(this);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        tv.setTextColor(0xFFF8F5FF);
-        tv.setLineSpacing(dp(2), 1.04f);
-        tv.setPadding(dp(14), dp(9), dp(14), dp(10));
-        tv.setMaxLines(5);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xF21C2742, 0xEE10162A});
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(Math.max(1, dp(1)), 0x55FFFFFF);
-        tv.setBackground(bg);
-        tv.setElevation(dp(8));
+        captionWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(20), dp(304));
+        PetCaptionView tv = new PetCaptionView(this);
         tv.setOnClickListener(v -> {
             Haptics.tap(this);
             hideCaption();
@@ -440,19 +479,45 @@ public class AiBubbleService extends Service {
         });
     }
 
-    /** 不开聊天窗、不抢焦点、不弹输入法，只在桌宠旁边冒一条液态玻璃字幕。 */
-    private void showCaption(String text, long autoHideMs) {
+    /** 不截断的语音字幕：全文显示，按朗读进度逐字提亮并随语速往下滚动。 */
+    private void showSpeechCaption(String full, int spokenChars, int totalChars) {
         if (destroyed || wm == null || panelOpen) return;
-        String t = text == null ? "" : text.trim();
+        String t = full == null ? "" : full.trim();
         if (t.isEmpty()) return;
-        if (t.length() > 200) t = t.substring(0, 197) + "…";
         ensureCaption();
         if (captionHideRunnable != null) {
             ui.removeCallbacks(captionHideRunnable);
             captionHideRunnable = null;
         }
         boolean fresh = !captionAttached;
-        captionView.setText(t);
+        captionView.setCaption(t, spokenChars, Math.max(1, totalChars));
+        attachCaption(fresh);
+    }
+
+    /** 状态提示（在听 / 正在想 / 错误提示），可带短暂自动隐藏。 */
+    private void showCaption(String text, long autoHideMs) {
+        if (destroyed || wm == null || panelOpen) return;
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty()) return;
+        if (t.length() > 400) t = t.substring(0, 400) + "…";
+        ensureCaption();
+        if (captionHideRunnable != null) {
+            ui.removeCallbacks(captionHideRunnable);
+            captionHideRunnable = null;
+        }
+        boolean fresh = !captionAttached;
+        captionView.setStatus(t);
+        attachCaption(fresh);
+        if (autoHideMs > 0) {
+            captionHideRunnable = () -> {
+                captionHideRunnable = null;
+                hideCaption();
+            };
+            ui.postDelayed(captionHideRunnable, autoHideMs);
+        }
+    }
+
+    private void attachCaption(boolean fresh) {
         if (fresh) {
             try {
                 wm.addView(captionView, captionLp);
@@ -463,20 +528,13 @@ public class AiBubbleService extends Service {
                 return;
             }
         }
-        if (fresh) {
-            captionView.animate().alpha(1f).setDuration(160).start();
-        }
+        if (fresh) captionView.animate().alpha(1f).setDuration(160).start();
         captionView.post(this::updateCaptionPosition);
-        if (autoHideMs > 0) {
-            captionHideRunnable = () -> {
-                captionHideRunnable = null;
-                hideCaption();
-            };
-            ui.postDelayed(captionHideRunnable, autoHideMs);
-        }
+        updateCaptionPosition();
     }
 
     private void hideCaption() {
+        speechCaptionShowing = false;
         if (captionHideRunnable != null) {
             ui.removeCallbacks(captionHideRunnable);
             captionHideRunnable = null;
@@ -515,7 +573,39 @@ public class AiBubbleService extends Service {
         }
     }
 
-    // ==================== 轻点桌宠：无界面读取剪贴板抖音链接 ====================
+    // ==================== 桌宠说话时自动让音乐暂停，说完再续上 ====================
+
+    private void pauseMusicForVoice() {
+        try {
+            if (!MusicService.alive) return;
+            String[] snap = MusicService.snapshot(this);
+            if (snap != null && snap.length >= 3 && "1".equals(snap[2])) {
+                Intent i = new Intent(this, MusicService.class);
+                i.setAction("PAUSE");
+                startService(i);
+                musicPausedByVoice = true;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void resumeMusicIfPaused() {
+        if (!musicPausedByVoice) return;
+        musicPausedByVoice = false;
+        try {
+            if (!MusicService.alive) return;
+            String[] snap = MusicService.snapshot(this);
+            // 只有仍处于暂停才恢复；若用户期间自己切歌/播放，就不去乱动
+            if (snap != null && snap.length >= 3 && "0".equals(snap[2])) {
+                Intent i = new Intent(this, MusicService.class);
+                i.setAction("TOGGLE");
+                startService(i);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ==================== 轻点桌宠：直接说话（不自动解析剪贴板） ====================
 
     private final class ClipProbeView extends View {
         ClipProbeView() {
@@ -530,8 +620,13 @@ public class AiBubbleService extends Service {
     }
 
     private void probeClipboardThenVoice() {
+        // 不在用户没开口时擅自解析剪贴板链接；只有明确说「解析链接」才解析
+        startVoiceFromPet(false);
+    }
+
+    /** 用户明确说“解析链接”但剪贴板暂无链接时，用无界面聚焦探针再读一次剪贴板。 */
+    private void probeClipboardForExplicitParse() {
         if (destroyed) return;
-        if (clipProbeView != null) return;
         String direct = readClipboardText();
         if (douyinLinkFrom(direct) != null) {
             lastHandledClip = direct;
@@ -539,9 +634,10 @@ public class AiBubbleService extends Service {
             return;
         }
         if (Build.VERSION.SDK_INT < 29) {
-            startVoiceFromPet(false);
+            notifyNoLinkFound();
             return;
         }
+        clipProbeForParse = true;
         clipProbeDone = false;
         ClipProbeView probe = new ClipProbeView();
         probe.setFocusable(true);
@@ -564,7 +660,7 @@ public class AiBubbleService extends Service {
             probe.requestFocus();
         } catch (Exception e) {
             cleanupClipProbe();
-            startVoiceFromPet(false);
+            notifyNoLinkFound();
             return;
         }
         clipProbeTimeout = () -> finishClipProbe();
@@ -582,22 +678,66 @@ public class AiBubbleService extends Service {
         View probe = clipProbeView;
         clipProbeView = null;
         if (probe != null && wm != null) {
-            try {
-                wm.removeView(probe);
-            } catch (Exception ignored) {
-            }
+            try { wm.removeView(probe); } catch (Exception ignored) {}
         }
         if (destroyed) return;
+        boolean forParse = clipProbeForParse;
+        clipProbeForParse = false;
         if (douyinLinkFrom(txt) != null) {
             lastHandledClip = txt;
             handleDouyinLink(txt);
+        } else if (forParse) {
+            notifyNoLinkFound();
         } else {
             startVoiceFromPet(false);
         }
     }
 
+    private void notifyNoLinkFound() {
+        if (destroyed) return;
+        String tip = "剪贴板里没有找到抖音链接，先复制抖音分享链接再叫我解析";
+        if (panelOpen && msgList != null) {
+            addBubble(false, "🐳 " + tip);
+            scrollBottom(true);
+        } else {
+            showCaption("⚠ " + tip, 4200);
+        }
+    }
+
+    /** 只有用户明确表达“解析链接”的意图时才触发解析。 */
+    private static boolean wantsParseLink(String text) {
+        if (text == null || text.isEmpty()) return false;
+        String t = text.trim().toLowerCase(Locale.ROOT);
+        boolean verb = t.contains("解析") || t.contains("识别") && t.contains("背景音乐")
+                || t.contains("提取") && (t.contains("链接") || t.contains("音乐"));
+        boolean target = t.contains("链接") || t.contains("连接") || t.contains("剪贴板")
+                || t.contains("抖音") || t.contains("分享码") || t.contains("这个视频")
+                || t.contains("http") || t.contains("v.douyin") || t.contains("douyin.com");
+        return verb && target;
+    }
+
+    private void handleExplicitLinkRequest(String raw) {
+        if (busy) cancelGeneration();
+        if (listening) cancelListening();
+        if (speaker != null) speaker.stop();
+        setPetSpeaking(false);
+        String linkText = douyinLinkFrom(raw) != null ? raw : null;
+        if (linkText != null) {
+            handleDouyinLink(linkText);
+            return;
+        }
+        String clip = readClipboardText();
+        if (douyinLinkFrom(clip) != null) {
+            lastHandledClip = clip;
+            handleDouyinLink(clip);
+            return;
+        }
+        probeClipboardForExplicitParse();
+    }
+
     private void cleanupClipProbe() {
         clipProbeDone = true;
+        clipProbeForParse = false;
         if (clipProbeTimeout != null) {
             ui.removeCallbacks(clipProbeTimeout);
             clipProbeTimeout = null;
@@ -620,8 +760,9 @@ public class AiBubbleService extends Service {
             return;
         }
         if (busy) cancelGeneration();
+        pauseMusicForVoice();
         if (speaker != null) speaker.stop();
-        pet.setSpeaking(false);
+        if (pet != null) pet.setSpeaking(false);
         voiceHoldMode = holdMode;
         startVoice();
     }
@@ -874,7 +1015,7 @@ public class AiBubbleService extends Service {
                 addBubble("user".equals(m.role), m.text);
             }
             if (size == 0) {
-                addBubble(false, "嗨，我是小灵～ 点一下桌宠就直接说话，说完再点一下或按住松开发送；复制抖音链接后再点我，会自动解析并播放背景音乐。");
+                addBubble(false, "嗨，我是小灵～ 点一下桌宠就直接说话，说完再点一下或按住松开发送；想解析抖音链接时，复制链接后直接对我说「解析链接」就可以。");
             }
         } catch (Exception ignored) {
         }
@@ -1009,7 +1150,13 @@ public class AiBubbleService extends Service {
         }
         String t = raw == null ? "" : raw.trim();
         if (t.isEmpty()) return;
+        // 明确说“解析链接”或直接发来抖音链接时才解析；平时不擅自动剪贴板
+        if (wantsParseLink(t) || (douyinLinkFrom(t) != null && (t.contains("解析") || t.contains("播放") || t.contains("下载")))) {
+            handleExplicitLinkRequest(t);
+            return;
+        }
         if (listening) cancelListening();
+        pauseMusicForVoice();
         if (speaker != null) speaker.stop();
         setPetSpeaking(false);
 
@@ -1075,15 +1222,19 @@ public class AiBubbleService extends Service {
                         updateMicUi();
                         updateStatusIdle();
                         scrollBottom(true);
-                        if (!panelOpen && !destroyed) {
-                            showCaption("🐳 " + previewText(out, 170), 12000);
+                        // 桌宠就是语音助手：回复用神经女声全文读出来，字幕跟随语速逐字滚动，读完才收
+                        String spoken = AiSpeaker.displayText(out);
+                        if (spoken.isEmpty()) {
+                            if (!panelOpen && !destroyed) showCaption("🐳 已经帮你办好啦～", 1700);
+                            setPetSpeaking(false);
+                        } else if (speaker != null) {
+                            pauseMusicForVoice();
+                            setPetSpeaking(true);
+                            speaker.speak(out);
+                        } else {
+                            setPetSpeaking(false);
+                            if (!panelOpen && !destroyed) showCaption("🐳 " + previewText(spoken, 300), 6000);
                         }
-                        // 桌宠就是语音助手：回复一定用拟人女声读出来，同时桌宠跟着做朗读动画
-                        if (speaker != null) speaker.speak(out);
-                        setPetSpeaking(true);
-                        ui.removeCallbacks(speakingOffRunnable);
-                        ui.postDelayed(speakingOffRunnable,
-                                Math.min(60000L, Math.max(2600L, out.length() * 190L)));
                     }
 
                     @Override
@@ -1156,27 +1307,7 @@ public class AiBubbleService extends Service {
     // ==================== 剪贴板抖音链接：免开软件直接解析并播放 ====================
 
     private void registerClipListener() {
-        try {
-            if (clipManager == null) {
-                clipManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            }
-            if (clipManager == null) return;
-            if (clipListener == null) {
-                clipListener = () -> {
-                    if (!panelOpen || destroyed) return;
-                    String txt = readClipboardText();
-                    if (txt.isEmpty() || txt.equals(lastHandledClip)) return;
-                    if (douyinLinkFrom(txt) == null) return;
-                    clipboardLinkHandled = true;
-                    panelReadyHandled = true;
-                    if (listening) cancelListening();
-                    if (busy) cancelGeneration();
-                    handleDouyinLink(txt);
-                };
-            }
-            clipManager.addPrimaryClipChangedListener(clipListener);
-        } catch (Exception ignored) {
-        }
+        // 不再监听剪贴板变化自动解析：用户没明确说“解析链接”前绝不擅自行动
     }
 
     private void unregisterClipListener() {
@@ -1188,33 +1319,13 @@ public class AiBubbleService extends Service {
         }
     }
 
-    /** 悬浮窗拿到焦点时读剪贴板：有抖音链接就直接解析播放；没有就安静看历史，不自动开麦。 */
+    /** 悬浮窗拿到焦点时只安静看历史，不自动读/解析剪贴板，也不自动开麦。 */
     private void onPanelFocus() {
-        if (!panelOpen || destroyed) return;
-        if (!clipboardLinkHandled && !linkBusy) {
-            String txt = readClipboardText();
-            if (douyinLinkFrom(txt) != null) {
-                clipboardLinkHandled = true;
-                panelReadyHandled = true;
-                if (listening) cancelListening();
-                if (busy) cancelGeneration();
-                handleDouyinLink(txt);
-            }
-        }
+        panelReadyHandled = true;
     }
 
     private void onPanelReady() {
-        if (!panelOpen || destroyed) return;
-        if (!clipboardLinkHandled && !linkBusy) {
-            String txt = readClipboardText();
-            if (douyinLinkFrom(txt) != null) {
-                clipboardLinkHandled = true;
-                panelReadyHandled = true;
-                if (listening) cancelListening();
-                if (busy) cancelGeneration();
-                handleDouyinLink(txt);
-            }
-        }
+        panelReadyHandled = true;
     }
 
     private String readClipboardText() {
@@ -1494,6 +1605,7 @@ public class AiBubbleService extends Service {
             }
         };
         try {
+            pauseMusicForVoice();
             if (speaker != null) speaker.stop();
             ui.removeCallbacks(speakingOffRunnable);
             if (pet != null) pet.setSpeaking(false);
@@ -1649,6 +1761,7 @@ public class AiBubbleService extends Service {
             currentTask = null;
         }
         if (speaker != null) {
+            speaker.setListener(null);
             speaker.shutdown();
             speaker = null;
         }

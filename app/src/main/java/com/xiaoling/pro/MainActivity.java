@@ -513,6 +513,208 @@ public class MainActivity extends AppCompatActivity {
         bindSceneRow();
         bindSourceRow();
         bindMemoryCard();
+        bindAiPlaylistCard();
+    }
+
+    // ==================== AI 歌单（小灵生成后可直接看、直接点播） ====================
+    private void bindAiPlaylistCard() {
+        LinearLayout hero = findViewById(R.id.homeHero);
+        if (hero == null) return;
+        View old = hero.findViewWithTag("aiPlaylistSection");
+        if (old != null) hero.removeView(old);
+        List<MusicStore.Playlist> lists = MusicStore.aiPlaylists(this);
+        LinearLayout sec = new LinearLayout(this);
+        sec.setOrientation(LinearLayout.VERTICAL);
+        sec.setTag("aiPlaylistSection");
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ht = Icons.label(this, "AI 歌单", 15f, 0xFFF7F0EB);
+        Icons.bold(ht);
+        head.addView(ht, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView hs = Icons.label(this, "小灵生成 · 点开即可听", 10.5f, 0x99FFB387);
+        head.addView(hs);
+        sec.addView(head);
+
+        if (lists.isEmpty()) {
+            LinearLayout empty = new LinearLayout(this);
+            empty.setOrientation(LinearLayout.HORIZONTAL);
+            empty.setGravity(Gravity.CENTER_VERTICAL);
+            empty.setPadding(Icons.dp(this, 14), Icons.dp(this, 13), Icons.dp(this, 14), Icons.dp(this, 13));
+            Glass.apply(empty, 20);
+            ImageView ic = new ImageView(this);
+            Icons.set(ic, "music", 0xFFFFB387);
+            int ip = Icons.dp(this, 8);
+            ic.setPadding(ip, ip, ip, ip);
+            empty.addView(ic, new LinearLayout.LayoutParams(Icons.dp(this, 36), Icons.dp(this, 36)));
+            TextView tip = Icons.label(this, "还没有专属歌单\n对小灵说「给我生成一个适合夜跑的歌单」就会出现在这里，直接点开就能听", 11.5f, 0xB3F7F0EB);
+            tip.setLineSpacing(Icons.dp(this, 3), 1f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.leftMargin = Icons.dp(this, 10);
+            empty.addView(tip, tlp);
+            Icons.press(empty);
+            empty.setOnClickListener(v -> {
+                Haptics.tap(this);
+                startActivity(new Intent(this, AiHubActivity.class));
+            });
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            elp.topMargin = Icons.dp(this, 9);
+            sec.addView(empty, elp);
+        } else {
+            int show = Math.min(lists.size(), 6);
+            for (int i = 0; i < show; i++) {
+                final MusicStore.Playlist pl = lists.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(Icons.dp(this, 12), Icons.dp(this, 11), Icons.dp(this, 10), Icons.dp(this, 11));
+                GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{0x18FFFFFF, 0x08FFFFFF});
+                bg.setCornerRadius(Icons.dp(this, 18));
+                bg.setStroke(Icons.dp(this, 0.8f), 0x1FFFFFFF);
+                row.setBackground(bg);
+
+                FrameLayout cover = new FrameLayout(this);
+                GradientDrawable cb = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{0x66FFB387, 0x559BD8FF});
+                cb.setCornerRadius(Icons.dp(this, 13));
+                cover.setBackground(cb);
+                ImageView ci = new ImageView(this);
+                Icons.set(ci, "music", 0xFFFFFFFF);
+                int cp = Icons.dp(this, 8);
+                ci.setPadding(cp, cp, cp, cp);
+                cover.addView(ci, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                row.addView(cover, new LinearLayout.LayoutParams(Icons.dp(this, 42), Icons.dp(this, 42)));
+
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tlp.leftMargin = Icons.dp(this, 10);
+                tlp.rightMargin = Icons.dp(this, 6);
+                TextView title = Icons.label(this, pl.name, 13.5f, 0xFFF7F0EB);
+                Icons.bold(title);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(title);
+                StringBuilder sub = new StringBuilder(pl.songs.size() + " 首 · ");
+                for (int j = 0; j < Math.min(3, pl.songs.size()); j++) {
+                    if (j > 0) sub.append("、");
+                    sub.append(pl.songs.get(j)[1]);
+                }
+                if (pl.songs.size() > 3) sub.append("…");
+                TextView st = Icons.label(this, sub.toString(), 10.5f, 0x99F7F0EB);
+                st.setSingleLine(true);
+                st.setEllipsize(TextUtils.TruncateAt.END);
+                st.setPadding(0, Icons.dp(this, 3), 0, 0);
+                texts.addView(st);
+                row.addView(texts, tlp);
+
+                TextView play = Icons.label(this, "播放", 11.5f, 0xFF1B1210);
+                Icons.bold(play);
+                play.setGravity(Gravity.CENTER);
+                GradientDrawable pb = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{0xFFFFD0A8, 0xFFFFA57E});
+                pb.setCornerRadius(Icons.dp(this, 15));
+                play.setBackground(pb);
+                play.setPadding(Icons.dp(this, 13), Icons.dp(this, 7), Icons.dp(this, 13), Icons.dp(this, 7));
+                play.setOnClickListener(v -> {
+                    Haptics.click(this);
+                    MusicStore.playPlaylist(this, pl, 0);
+                    toast("正在播放 AI 歌单《" + pl.name + "》");
+                    startActivity(new Intent(this, MusicPlayerActivity.class));
+                });
+                row.addView(play);
+
+                Icons.press(row);
+                row.setOnClickListener(v -> {
+                    Haptics.tap(this);
+                    showAiPlaylistSheet(pl);
+                });
+                row.setOnLongClickListener(v -> {
+                    Haptics.hold(this);
+                    GlassDialog.make(this)
+                            .icon("music")
+                            .title("删除歌单")
+                            .message("要删除《" + pl.name + "》吗？不会删除本地歌曲。")
+                            .secondary("取消", null)
+                            .primary("删除", d -> {
+                                MusicStore.removeAiPlaylist(this, pl.id);
+                                bindAiPlaylistCard();
+                                toast("已删除歌单");
+                            }).show();
+                    return true;
+                });
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = Icons.dp(this, 9);
+                sec.addView(row, rlp);
+            }
+        }
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(this, 18);
+        int aiIndex = hero.indexOfChild(findViewById(R.id.aiCard));
+        if (aiIndex >= 0) hero.addView(sec, aiIndex + 1, slp);
+        else hero.addView(sec, slp);
+    }
+
+    /** 点开 AI 歌单：完整歌单列表，每首歌都能直接点播。 */
+    private void showAiPlaylistSheet(final MusicStore.Playlist pl) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Icons.dp(this, 4), Icons.dp(this, 2), Icons.dp(this, 4), Icons.dp(this, 6));
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        for (int i = 0; i < pl.songs.size(); i++) {
+            final int pos = i;
+            String[] song = pl.songs.get(i);
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(Icons.dp(this, 4), Icons.dp(this, 11), Icons.dp(this, 4), Icons.dp(this, 11));
+            TextView num = Icons.label(this, String.valueOf(i + 1), 11f, 0x88FFB387);
+            num.setWidth(Icons.dp(this, 24));
+            item.addView(num);
+            LinearLayout names = new LinearLayout(this);
+            names.setOrientation(LinearLayout.VERTICAL);
+            TextView nt = Icons.label(this, song[1] == null ? "" : song[1], 13f, 0xFFF7F0EB);
+            nt.setSingleLine(true);
+            nt.setEllipsize(TextUtils.TruncateAt.END);
+            names.addView(nt);
+            if (song.length > 2 && song[2] != null && !song[2].isEmpty()) {
+                TextView sa = Icons.label(this, song[2], 10.5f, 0x88F7F0EB);
+                names.addView(sa);
+            }
+            item.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            ImageView go = new ImageView(this);
+            Icons.set(go, "play", 0xFFFFB387);
+            int gp = Icons.dp(this, 7);
+            go.setPadding(gp, gp, gp, gp);
+            item.addView(go, new LinearLayout.LayoutParams(Icons.dp(this, 30), Icons.dp(this, 30)));
+            Icons.press(item);
+            item.setOnClickListener(v -> {
+                Haptics.click(this);
+                // 直接按点中的那首开始播整张歌单
+                MusicStore.playPlaylist(this, pl, pos);
+                toast("正在播放《" + song[1] + "》");
+            });
+            box.addView(item, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        sv.addView(box);
+        GlassDialog.make(this)
+                .icon("music")
+                .accent(0xFFFFB387)
+                .title(pl.name + " · " + pl.songs.size() + " 首")
+                .content(sv)
+                .secondary("删除歌单", d -> {
+                    MusicStore.removeAiPlaylist(this, pl.id);
+                    bindAiPlaylistCard();
+                    toast("已删除歌单");
+                })
+                .primary("播放全部", d -> {
+                    MusicStore.playPlaylist(this, pl, 0);
+                    toast("正在播放 AI 歌单《" + pl.name + "》");
+                    startActivity(new Intent(this, MusicPlayerActivity.class));
+                }).show();
     }
 
     // ==================== 识曲中心 ====================

@@ -79,9 +79,9 @@ public final class EdgeTts {
     private static final int CS64_ADJUSTMENT1 = 0x0B1A0000;
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
-            .writeTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
 
@@ -473,7 +473,7 @@ public final class EdgeTts {
         boolean ok = false;
         try {
             ws = CLIENT.newWebSocket(req, listener);
-            boolean finished = done.await(13, TimeUnit.SECONDS);
+            boolean finished = done.await(17, TimeUnit.SECONDS);
             if (finished && turnEnded.get() && !failed.get() && audioBytes[0] > 512 && tmp.exists()) {
                 if (outFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored

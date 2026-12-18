@@ -3,6 +3,9 @@ package com.xiaoling.pro;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -180,5 +183,143 @@ public class MusicStore {
 
     public static void setFloat(Context c, String key, float value) {
         sp(c).edit().putFloat(key, value).apply();
+    }
+
+    // ================= AI 生成歌单（App 首页可直接查看、点播） =================
+    public static final class Playlist {
+        public String id;
+        public String name;
+        public long time;
+        public List<String[]> songs = new ArrayList<>();
+    }
+
+    private static List<Playlist> readPlaylists(Context c) {
+        List<Playlist> out = new ArrayList<>();
+        try {
+            String raw = sp(c).getString("ai_playlists", "");
+            if (raw == null || raw.isEmpty()) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                Playlist p = new Playlist();
+                p.id = o.optString("id", "");
+                p.name = o.optString("name", "小灵歌单");
+                p.time = o.optLong("time", 0L);
+                JSONArray songs = o.optJSONArray("songs");
+                if (songs != null) {
+                    for (int j = 0; j < songs.length(); j++) {
+                        JSONArray s = songs.optJSONArray(j);
+                        if (s == null || s.length() < 3) continue;
+                        String rid = s.optString(0, "");
+                        if (rid.isEmpty()) continue;
+                        p.songs.add(new String[]{rid, s.optString(1, ""), s.optString(2, "")});
+                    }
+                }
+                if (!p.songs.isEmpty()) out.add(p);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private static void writePlaylists(Context c, List<Playlist> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Playlist p : list) {
+                JSONObject o = new JSONObject();
+                o.put("id", p.id);
+                o.put("name", p.name);
+                o.put("time", p.time);
+                JSONArray songs = new JSONArray();
+                for (String[] s : p.songs) {
+                    JSONArray item = new JSONArray();
+                    item.put(s.length > 0 ? s[0] : "");
+                    item.put(s.length > 1 ? s[1] : "");
+                    item.put(s.length > 2 ? s[2] : "");
+                    songs.put(item);
+                }
+                o.put("songs", songs);
+                arr.put(o);
+            }
+            sp(c).edit().putString("ai_playlists", arr.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static synchronized List<Playlist> aiPlaylists(Context c) {
+        return readPlaylists(c);
+    }
+
+    public static synchronized Playlist saveAiPlaylist(Context c, String name, List<String[]> songs) {
+        if (songs == null || songs.isEmpty()) return null;
+        String nm = name == null ? "" : name.trim();
+        if (nm.isEmpty()) nm = "小灵为你挑的歌单";
+        if (nm.length() > 24) nm = nm.substring(0, 24);
+        List<Playlist> all = readPlaylists(c);
+        // 同名覆盖旧版本，避免重复堆积
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (nm.equals(all.get(i).name)) all.remove(i);
+        }
+        Playlist p = new Playlist();
+        p.id = "ai_" + System.currentTimeMillis();
+        p.name = nm;
+        p.time = System.currentTimeMillis();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        for (String[] s : songs) {
+            if (s == null || s.length < 3 || s[0] == null || s[0].isEmpty()) continue;
+            if (seen.add(s[0])) p.songs.add(new String[]{s[0], s[1] == null ? "" : s[1], s[2] == null ? "" : s[2]});
+            if (p.songs.size() >= 20) break;
+        }
+        if (p.songs.isEmpty()) return null;
+        all.add(0, p);
+        while (all.size() > 16) all.remove(all.size() - 1);
+        writePlaylists(c, all);
+        return p;
+    }
+
+    public static synchronized boolean removeAiPlaylist(Context c, String id) {
+        List<Playlist> all = readPlaylists(c);
+        boolean changed = false;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).id.equals(id)) {
+                all.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) writePlaylists(c, all);
+        return changed;
+    }
+
+    public static synchronized Playlist findAiPlaylist(Context c, String idOrName) {
+        if (idOrName == null) return null;
+        String key = idOrName.trim();
+        if (key.isEmpty()) return null;
+        List<Playlist> all = readPlaylists(c);
+        for (Playlist p : all) if (key.equals(p.id)) return p;
+        for (Playlist p : all) if (key.equals(p.name)) return p;
+        String low = key.toLowerCase(java.util.Locale.ROOT);
+        for (Playlist p : all) {
+            String n = p.name.toLowerCase(java.util.Locale.ROOT);
+            if (n.contains(low) || low.contains(n)) return p;
+        }
+        return null;
+    }
+
+    /** 从指定下标开始播放整张歌单。 */
+    public static void playPlaylist(Context c, Playlist p, int startIndex) {
+        if (p == null || p.songs == null || p.songs.isEmpty()) return;
+        try {
+            ArrayList<String> queue = new ArrayList<>();
+            for (String[] s : p.songs) queue.add(s[0] + "\u0001" + s[1] + "\u0001" + s[2]);
+            android.content.Intent i = new android.content.Intent(c, MusicService.class);
+            i.setAction("PLAY_QUEUE");
+            i.putStringArrayListExtra("queue", queue);
+            i.putExtra("index", Math.max(0, Math.min(startIndex, p.songs.size() - 1)));
+            c.startService(i);
+            String[] top = p.songs.get(Math.max(0, Math.min(startIndex, p.songs.size() - 1)));
+            AiMemory.recordSong(c, top[0], top[1], top[2]);
+        } catch (Exception ignored) {
+        }
     }
 }

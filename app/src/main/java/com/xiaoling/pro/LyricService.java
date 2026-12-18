@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -19,6 +20,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
@@ -134,11 +136,26 @@ public class LyricService extends Service {
     private SharedPreferences sp;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private LinearLayout lyricPanel;
+    private FrameLayout lyricPanel;
     private LyricCard lyricCard;
     private ImageView btnLock;
-    private LinearLayout lyricBtns;
+    private LinearLayout lyricActions;
     private WindowManager.LayoutParams lyricParams;
+    private final Runnable hideActionsRunnable = new Runnable() {
+        @Override public void run() {
+            if (lyricActions == null) return;
+            lyricActions.animate().cancel();
+            lyricActions.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+                if (lyricActions != null) lyricActions.setVisibility(View.GONE);
+            }).start();
+        }
+    };
+    private Runnable openPlayerRunnable;
+    private final Runnable collapseRunnable = new Runnable() {
+        @Override public void run() {
+            if (island != null && island.isExpanded()) island.setExpanded(false);
+        }
+    };
 
     private IslandBar island;
     private WindowManager.LayoutParams islandParams;
@@ -207,9 +224,9 @@ public class LyricService extends Service {
     // ---------------- 歌词窗 ----------------
 
     private void buildLyricWindow() {
-        lyricPanel = new LinearLayout(this);
-        lyricPanel.setOrientation(LinearLayout.HORIZONTAL);
-        lyricPanel.setGravity(Gravity.CENTER_VERTICAL);
+        lyricPanel = new FrameLayout(this);
+        lyricPanel.setClipChildren(false);
+        lyricPanel.setClipToPadding(false);
 
         lyricCard = new LyricCard(this);
         lyricCard.setBgAlpha(sp.getInt("bg_alpha", 168));
@@ -217,33 +234,39 @@ public class LyricService extends Service {
         int fsIdx = sp.getInt("fs", 1);
         lyricCard.setTextSizeSp(fsIdx == 0 ? 15f : (fsIdx == 1 ? 17f : 19f));
         lyricCard.setMaxTextWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.76f));
-        lyricCard.setLines("小灵 Pro", "拖动移动 · 长按换样式 · 双击换字号");
-        lyricCard.setTag("小灵歌词");
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+        lyricCard.setLines("小灵 Pro", "播放音乐后在这里逐字显示");
+        lyricCard.setTag("桌面歌词");
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lyricPanel.addView(lyricCard, clp);
 
-        lyricBtns = new LinearLayout(this);
-        lyricBtns.setOrientation(LinearLayout.VERTICAL);
-        lyricBtns.setGravity(Gravity.CENTER);
-        lyricPanel.addView(lyricBtns);
-
-        btnLock = circleBtn(locked ? "lock" : "unlock");
+        // 收起状态完全干净的歌词卡片；轻点卡片才浮出锁/关闭小玻璃按钮
+        lyricActions = new LinearLayout(this);
+        lyricActions.setOrientation(LinearLayout.HORIZONTAL);
+        lyricActions.setGravity(Gravity.CENTER_VERTICAL);
+        btnLock = miniBtn(locked ? "lock" : "unlock", "锁定或解锁歌词");
         btnLock.setOnClickListener(v -> {
             setLocked(!locked);
-            toast(locked ? "歌词已锁定，不会挡按键（通知栏可解锁）" : "歌词已解锁，可以拖动");
-            applyMode();
+            toast(locked ? "歌词已锁定，点按会穿透；通知栏/灵动岛可解锁" : "歌词已解锁，可以拖动");
+            hideLyricActionsNow();
         });
-        lyricBtns.addView(btnLock, circleLp(0));
-
-        ImageView btnClose = circleBtn("close");
+        ImageView btnClose = miniBtn("close", "关闭桌面歌词");
         btnClose.setOnClickListener(v -> {
             sp.edit().putBoolean("closed", true).putBoolean("enabled", false).apply();
             enabled = false;
             removeLyricWindow();
-            toast("已关闭桌面歌词（设置里可再开）");
+            toast("已关闭桌面歌词（设置或小灵可再开）");
         });
-        lyricBtns.addView(btnClose, circleLp(6));
+        lyricActions.addView(btnLock, miniLp(0));
+        lyricActions.addView(btnClose, miniLp(4));
+        lyricActions.setVisibility(View.GONE);
+        lyricActions.setAlpha(0f);
+        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        alp.topMargin = Icons.dp(this, 8);
+        alp.rightMargin = Icons.dp(this, 8);
+        lyricPanel.addView(lyricActions, alp);
 
         lyricParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -253,9 +276,12 @@ public class LyricService extends Service {
 
         int sw0 = getResources().getDisplayMetrics().widthPixels;
         int sh0 = getResources().getDisplayMetrics().heightPixels;
+        int align = sp.getInt("align", -1);
         int xPct = sp.getInt("x_pct", -1);
         int yPct = sp.getInt("y_pct", -1);
-        if (xPct >= 0) {
+        if (align >= 0) {
+            lyricParams.x = Icons.dp(this, 10);
+        } else if (xPct >= 0) {
             lyricParams.x = (int) (sw0 * xPct / 100f);
         } else {
             lyricParams.x = sp.getInt("x", Icons.dp(this, 12));
@@ -274,9 +300,68 @@ public class LyricService extends Service {
             lyricPanel = null;
             return;
         }
-        lyricPanel.post(this::clampLyric);
+        lyricPanel.post(() -> {
+            if (align >= 0) applySavedAlign(align);
+            clampLyric();
+        });
         lyricPanel.setOnTouchListener(new DragTouch());
         refreshLyricButtons();
+    }
+
+    private ImageView miniBtn(String icon, String desc) {
+        ImageView iv = new ImageView(this);
+        Icons.set(iv, icon, 0xF2FFFFFF);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xB8223754, 0xD2091220});
+        g.setShape(GradientDrawable.OVAL);
+        g.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x55FFFFFF);
+        iv.setBackground(g);
+        iv.setElevation(Icons.dp(this, 3));
+        iv.setContentDescription(desc);
+        int pp = Math.round(Icons.dp(this, 4.5f) * uiSc());
+        iv.setPadding(pp, pp, pp, pp);
+        return iv;
+    }
+
+    private LinearLayout.LayoutParams miniLp(int leftMargin) {
+        int sz = Math.round(Icons.dp(this, 24) * uiSc());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.leftMargin = Icons.dp(this, leftMargin);
+        return lp;
+    }
+
+    private void applySavedAlign(int align) {
+        if (lyricPanel == null || lyricParams == null) return;
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int w = lyricPanel.getWidth() > 0 ? lyricPanel.getWidth() : (int) (sw * 0.85f);
+            int margin = Icons.dp(this, 10);
+            if (align == 1) lyricParams.x = Math.max(margin, (sw - w) / 2);
+            else if (align == 2) lyricParams.x = Math.max(margin, sw - w - margin);
+            else lyricParams.x = margin;
+            safeUpdateLyric();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void revealLyricActions() {
+        if (lyricActions == null || locked) return;
+        ui.removeCallbacks(hideActionsRunnable);
+        lyricActions.animate().cancel();
+        if (lyricActions.getVisibility() != View.VISIBLE) {
+            lyricActions.setAlpha(0f);
+            lyricActions.setVisibility(View.VISIBLE);
+        }
+        lyricActions.animate().alpha(1f).setDuration(110).start();
+        if (!locked) ui.postDelayed(hideActionsRunnable, 3200);
+    }
+
+    private void hideLyricActionsNow() {
+        ui.removeCallbacks(hideActionsRunnable);
+        if (lyricActions == null) return;
+        lyricActions.animate().cancel();
+        lyricActions.setVisibility(View.GONE);
+        lyricActions.setAlpha(0f);
     }
 
     /** 与岛一致：小屏手机 1.0，平板放大到 1.45 */
@@ -284,29 +369,6 @@ public class LyricService extends Service {
         float swDp = getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density;
         return Math.max(1f, Math.min(1.45f, swDp / 380f));
-    }
-
-    private ImageView circleBtn(String icon) {
-        ImageView iv = new ImageView(this);
-        Icons.set(iv, icon, 0xE6FFFFFF);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x66FFFFFF, 0x22FFFFFF, 0x55000000});
-        g.setShape(GradientDrawable.OVAL);
-        g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
-        g.setStroke(Math.max(1, Icons.dp(this, 0.8f)), 0x3DFFFFFF);
-        iv.setBackground(g);
-        iv.setElevation(Icons.dp(this, 3));
-        int pp = Math.round(Icons.dp(this, 8) * uiSc());
-        iv.setPadding(pp, pp, pp, pp);
-        return iv;
-    }
-
-    private LinearLayout.LayoutParams circleLp(int topMargin) {
-        int sz = Math.round(Icons.dp(this, 30) * uiSc());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-        lp.leftMargin = Icons.dp(this, 6);
-        lp.topMargin = Icons.dp(this, topMargin);
-        return lp;
     }
 
     private int overlayType() {
@@ -319,6 +381,7 @@ public class LyricService extends Service {
         float downX, downY;
         int startX, startY;
         long downAt, lastTap;
+        boolean moved;
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
@@ -329,41 +392,58 @@ public class LyricService extends Service {
                     downY = e.getRawY();
                     startX = lyricParams.x;
                     startY = lyricParams.y;
-                    lyricPanel.animate().scaleX(1.03f).scaleY(1.03f).alpha(0.94f)
-                            .setDuration(110).start();
+                    moved = false;
+                    if (openPlayerRunnable != null) ui.removeCallbacks(openPlayerRunnable);
+                    if (!locked) revealLyricActions();
+                    lyricPanel.animate().scaleX(1.025f).scaleY(1.025f).alpha(0.97f)
+                            .setDuration(100).start();
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (locked) return true;
-                    lyricParams.x = startX + (int) (e.getRawX() - downX);
-                    lyricParams.y = startY + (int) (e.getRawY() - downY);
-                    safeUpdateLyric();
+                    float dx = e.getRawX() - downX;
+                    float dy = e.getRawY() - downY;
+                    if (!moved && Math.hypot(dx, dy) > Icons.dp(LyricService.this, 6)) moved = true;
+                    if (moved) {
+                        lyricParams.x = startX + (int) dx;
+                        lyricParams.y = startY + (int) dy;
+                        safeUpdateLyric();
+                    }
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     lyricPanel.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                            .setDuration(160).start();
-                    clampLyric();
-                    int sw = getResources().getDisplayMetrics().widthPixels;
-                    int shh = getResources().getDisplayMetrics().heightPixels;
-                    sp.edit().putInt("x", lyricParams.x).putInt("y", lyricParams.y)
-                            .putInt("x_pct", (int) (lyricParams.x * 100f / Math.max(1, sw)))
-                            .putInt("y_pct", (int) (lyricParams.y * 100f / Math.max(1, shh)))
-                            .apply();
-                    boolean still = Math.abs(e.getRawX() - downX) < 10
-                            && Math.abs(e.getRawY() - downY) < 10;
-                    if (!still) return true;
-                    if (System.currentTimeMillis() - downAt > 620) {
+                            .setDuration(150).start();
+                    if (moved) {
+                        clampLyric();
+                        int sw = getResources().getDisplayMetrics().widthPixels;
+                        int shh = getResources().getDisplayMetrics().heightPixels;
+                        sp.edit().putInt("x", lyricParams.x).putInt("y", lyricParams.y)
+                                .putInt("x_pct", (int) (lyricParams.x * 100f / Math.max(1, sw)))
+                                .putInt("y_pct", (int) (lyricParams.y * 100f / Math.max(1, shh)))
+                                .remove("align").apply();
+                        ui.removeCallbacks(hideActionsRunnable);
+                        if (lyricActions != null) ui.postDelayed(hideActionsRunnable, 2200);
+                        return true;
+                    }
+                    if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) return true;
+                    long pressed = System.currentTimeMillis() - downAt;
+                    if (pressed > 620) {
                         cycleStyle();
                         return true;
                     }
                     long now = System.currentTimeMillis();
-                    if (now - lastTap < 320) {
+                    if (now - lastTap < 300) {
                         lastTap = 0;
+                        if (openPlayerRunnable != null) ui.removeCallbacks(openPlayerRunnable);
                         cycleFontSize();
                     } else {
                         lastTap = now;
-                        openPlayer();
+                        if (openPlayerRunnable != null) ui.removeCallbacks(openPlayerRunnable);
+                        openPlayerRunnable = LyricService.this::openPlayer;
+                        ui.postDelayed(openPlayerRunnable, 300);
                     }
+                    ui.removeCallbacks(hideActionsRunnable);
+                    if (lyricActions != null) ui.postDelayed(hideActionsRunnable, 2200);
                     return true;
                 default:
                     return false;
@@ -409,20 +489,24 @@ public class LyricService extends Service {
         }
         lyricPanel = null;
         lyricCard = null;
+        lyricActions = null;
+        btnLock = null;
+        ui.removeCallbacks(hideActionsRunnable);
     }
 
     private void refreshLyricButtons() {
-        if (lyricBtns != null) lyricBtns.setVisibility(locked ? View.GONE : View.VISIBLE);
         if (btnLock != null) Icons.set(btnLock, locked ? "lock" : "unlock",
-                locked ? Icons.CYAN : 0xCCFFF1E9);
+                locked ? 0xFF8AD8FF : 0xF2FFFFFF);
+        if (locked) hideLyricActionsNow();
     }
 
     // ---------------- 灵动岛 ----------------
 
     private void buildIslandWindow() {
         island = new IslandBar(this);
-        island.setAccent(0xFFFFC49B);
+        island.setAccent(LyricCard.DEFAULT_ACCENT);
         island.setLyricMode(islandLyric);
+        island.setLocked(locked);
         island.setListener(new IslandBar.Listener() {
             @Override
             public void onPrev() {
@@ -451,7 +535,8 @@ public class LyricService extends Service {
                 islandOn = false;
                 sp.edit().putBoolean("island_on", false).apply();
                 removeIslandWindow();
-                toast("灵动岛已隐藏 · 按音量键可唤回，或在设置里重新打开");
+                applyMode();
+                toast("灵动岛已隐藏 · 按音量键可唤回，或在设置/小灵里重新打开");
             }
 
             @Override
@@ -462,6 +547,13 @@ public class LyricService extends Service {
             @Override
             public void onVolume(int percent) {
                 MusicService.setAppVolume(LyricService.this, percent / 100f);
+                scheduleCollapse();
+            }
+
+            @Override
+            public void onSeek(long posMs) {
+                sendMusic("SEEK", posMs);
+                scheduleCollapse();
             }
         });
         island.setAppVolume(Math.round(MusicService.appVolume(this) * 100f));
@@ -483,6 +575,7 @@ public class LyricService extends Service {
     }
 
     private void removeIslandWindow() {
+        ui.removeCallbacks(collapseRunnable);
         try {
             if (island != null) wm.removeView(island);
         } catch (Exception ignored) {
@@ -492,9 +585,8 @@ public class LyricService extends Service {
 
     private void scheduleCollapse() {
         if (island == null) return;
-        ui.postDelayed(() -> {
-            if (island != null) island.setExpanded(false);
-        }, 6000);
+        ui.removeCallbacks(collapseRunnable);
+        ui.postDelayed(collapseRunnable, 5600);
     }
 
     private int statusBarHeight() {
@@ -503,15 +595,15 @@ public class LyricService extends Service {
         return Icons.dp(this, 24);
     }
 
-    /** 岛内歌词 与 歌词窗 只留一个；两个都关时也不强留 */
+    /** 岛内歌词 与 歌词窗 只留一个；岛关闭/被隐藏时歌词窗自动兜底显示，绝不让两边都消失。 */
     private void applyMode() {
-        // 桌面歌词一旦开启就常驻（包括 App 内，方便预览；不想要可点 X 关闭）；
-        // 灵动岛仍只在本 App 退到后台时出现，避免和播放页控件重复。
-        boolean showLyricWin = lyricPanel != null && !islandLyric;
+        boolean islandReady = island != null && islandOn;
+        boolean showLyricWin = lyricPanel != null && (!islandLyric || !islandReady);
         if (lyricPanel != null) lyricPanel.setVisibility(showLyricWin ? View.VISIBLE : View.GONE);
         if (island != null) {
             island.setLyricMode(islandLyric);
-            island.setVisibility(ourAppForeground ? View.GONE : View.VISIBLE);
+            // 灵动岛开启即常驻（包括本 App 前台），不再因为前后台状态神秘消失
+            island.setVisibility(islandOn ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -536,6 +628,7 @@ public class LyricService extends Service {
         sp.edit().putBoolean("lock", v).apply();
         applyLyricFlags();
         refreshLyricButtons();
+        if (island != null) island.setLocked(v);
     }
 
     // ---------------- 音量键 ----------------
@@ -565,8 +658,10 @@ public class LyricService extends Service {
         }
         if (island == null) buildIslandWindow();
         if (island == null) return;
+        island.setLocked(locked);
         island.setVisibility(View.VISIBLE);
         island.showVolume(pct);
+        applyMode();
         scheduleCollapse();
     }
 
@@ -650,11 +745,11 @@ public class LyricService extends Service {
             lyricCard.setSongInfo(songName, songSinger);
             lyricCard.setTag("");
             lyricCard.setWords(0, null);
-            lyricCard.setAccent(0xFFFFC49B);
+            lyricCard.setAccent(LyricCard.DEFAULT_ACCENT);
             lyricCard.setCover(null);
             lyricCard.setOffset(offsetMs);
         }
-        if (island != null) island.setAccent(0xFFFFC49B);
+        if (island != null) island.setAccent(LyricCard.DEFAULT_ACCENT);
         fetch(rid, name, singer, 0);
     }
 
@@ -700,7 +795,7 @@ public class LyricService extends Service {
             android.graphics.Bitmap bmp = null;
             try {
                 bmp = com.bumptech.glide.Glide.with(getApplicationContext())
-                        .asBitmap().load(url).override(144, 144).submit().get();
+                        .asBitmap().load(url).override(256, 256).submit().get();
             } catch (Exception ignored) {
             }
             if (bmp == null) return;
@@ -721,9 +816,9 @@ public class LyricService extends Service {
     }
 
     private static int accentOf(android.graphics.Bitmap b) {
-        if (b == null) return 0xFFFFC9A5;
+        if (b == null) return LyricCard.DEFAULT_ACCENT;
         int w = b.getWidth(), h = b.getHeight();
-        if (w <= 0 || h <= 0) return 0xFFFFC9A5;
+        if (w <= 0 || h <= 0) return LyricCard.DEFAULT_ACCENT;
         long r = 0, g = 0, bl = 0, n = 0;
         int stepX = Math.max(1, w / 18), stepY = Math.max(1, h / 18);
         for (int y = h / 4; y < h * 3 / 4; y += stepY) {
@@ -735,13 +830,20 @@ public class LyricService extends Service {
                 n++;
             }
         }
-        if (n == 0) return 0xFFFFC9A5;
+        if (n == 0) return LyricCard.DEFAULT_ACCENT;
         float[] hsv = new float[3];
         android.graphics.Color.colorToHSV(
                 android.graphics.Color.rgb((int) (r / n), (int) (g / n), (int) (bl / n)), hsv);
-        hsv[1] = Math.min(0.80f, Math.max(0.42f, hsv[1] * 1.45f));
-        hsv[2] = Math.min(0.99f, Math.max(0.70f, hsv[2]));
-        return android.graphics.Color.HSVToColor(hsv);
+        // 往冰青/星蓝审美靠拢：保留专辑色相但不让它变成刺眼橙或荧光绿
+        hsv[1] = Math.min(0.58f, Math.max(0.32f, hsv[1] * 1.12f));
+        hsv[2] = Math.min(0.98f, Math.max(0.84f, hsv[2]));
+        int tint = android.graphics.Color.HSVToColor(hsv);
+        // 与默认冰蓝做 35% 混合，保证无论什么专辑都贴合深海玻璃主题
+        int ar = (tint >> 16) & 255, ag = (tint >> 8) & 255, ab = tint & 255;
+        int br = (LyricCard.DEFAULT_ACCENT >> 16) & 255, bg = (LyricCard.DEFAULT_ACCENT >> 8) & 255, bb = LyricCard.DEFAULT_ACCENT & 255;
+        return 0xFF000000 | ((int) (ar * 0.65f + br * 0.35f) << 16)
+                | ((int) (ag * 0.65f + bg * 0.35f) << 8)
+                | (int) (ab * 0.65f + bb * 0.35f);
     }
 
     private String sourceOf(MusicMeta.Info info) {
@@ -760,16 +862,12 @@ public class LyricService extends Service {
             if (t <= nowMs) idx = i;
             else break;
         }
-        if (idx < 0) {
-            if (island != null) {
-                island.setTiming(0, 1000, 0, isPlaying);
-            }
-            return;
-        }
+        // 前奏/第一句还没到：先把第一句当作“下一句预览”显示，而不是一直停在“歌词加载中”
+        if (idx < 0) idx = 0;
         long start = timeOf(idx);
         long nextT = idx + 1 < lines.size() ? timeOf(idx + 1) : start + 6000;
         String curText = lines.get(idx)[1];
-        String curWords = idx >= 0 && lines.get(idx).length > 2 ? lines.get(idx)[2] : null;
+        String curWords = lines.get(idx).length > 2 ? lines.get(idx)[2] : null;
         long end = 0L;
         try {
             if (curWords != null && !curWords.isEmpty()) {
@@ -785,18 +883,15 @@ public class LyricService extends Service {
         if (end <= start) end = LyricTiming.vocalEnd(start, nextT, curText, pace);
         if (end <= start) end = start + 1500;
 
-        if (lyricCard != null) {
-            if (idx != currentLine) {
-                currentLine = idx;
-                String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
-                lyricCard.setLines(curText, nxt);
-                lyricCard.setLineSpan(start, end);
-                lyricCard.setWords(start, curWords);
-                lyricCard.setTag(tagWithWords());
-            }
+        if (lyricCard != null && idx != currentLine) {
+            currentLine = idx;
+            String nxt = idx + 1 < lines.size() ? lines.get(idx + 1)[1] : "";
+            lyricCard.setLines(curText, nxt);
+            lyricCard.setLineSpan(start, end);
+            lyricCard.setWords(start, curWords);
+            lyricCard.setTag(tagWithWords());
         }
         if (island != null) {
-            long nowU = android.os.SystemClock.uptimeMillis();
             island.setTiming(start, end, nowMs, isPlaying);
             island.setLyric(curText, start, curWords);
         }
@@ -815,9 +910,14 @@ public class LyricService extends Service {
     }
 
     private void sendMusic(String action) {
+        sendMusic(action, -1L);
+    }
+
+    private void sendMusic(String action, long seekPos) {
         try {
             Intent i = new Intent(this, MusicService.class);
             i.setAction(action);
+            if (seekPos >= 0) i.putExtra("pos", seekPos);
             startService(i);
         } catch (Exception ignored) {
         }
@@ -851,6 +951,10 @@ public class LyricService extends Service {
             islandOn = wantIsland;
             if (wantIsland && island == null) buildIslandWindow();
             if (!wantIsland && island != null) removeIslandWindow();
+            if (island != null) {
+                island.setLocked(locked);
+                island.setLyricMode(islandLyric);
+            }
             boolean wantLyric = enabled && !sp.getBoolean("closed", false);
             if (wantLyric && lyricPanel == null) buildLyricWindow();
             if (!wantLyric && lyricPanel != null) removeLyricWindow();
@@ -863,7 +967,7 @@ public class LyricService extends Service {
             }
             applyMode();
             boolean anyWindow = (lyricPanel != null && lyricPanel.getVisibility() == View.VISIBLE)
-                    || (island != null);
+                    || (island != null && island.getVisibility() == View.VISIBLE);
             if (!anyWindow) {
                 stopSelf();
                 return START_NOT_STICKY;
@@ -873,8 +977,27 @@ public class LyricService extends Service {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (lyricCard != null) {
+            lyricCard.setMaxTextWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.76f));
+        }
+        if (lyricPanel != null) {
+            lyricPanel.post(() -> {
+                int align = sp.getInt("align", -1);
+                if (align >= 0) applySavedAlign(align);
+                clampLyric();
+            });
+        }
+        if (island != null) island.requestLayout();
+    }
+
+    @Override
     public void onDestroy() {
         super.onDestroy();
+        ui.removeCallbacks(hideActionsRunnable);
+        ui.removeCallbacks(collapseRunnable);
+        if (openPlayerRunnable != null) ui.removeCallbacks(openPlayerRunnable);
         try {
             if (volumeWatcher != null) getContentResolver().unregisterContentObserver(volumeWatcher);
         } catch (Exception ignored) {

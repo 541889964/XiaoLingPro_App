@@ -630,6 +630,26 @@ public class MusicService extends Service {
                 broadcastState();
                 updateNotification();
                 break;
+            case "LOOP_SET": {
+                int m = intent.getIntExtra("mode", 0);
+                loopMode = ((m % 3) + 3) % 3;
+                MusicStore.setInt(this, "loop", loopMode);
+                broadcastState();
+                updateNotification();
+                break;
+            }
+            case "SEEK_REL": {
+                long delta = intent.getLongExtra("delta", 0);
+                if (player != null) {
+                    long dur = 0;
+                    try { dur = player.getDuration(); } catch (Exception ignored) {}
+                    long target = Math.max(0, player.getCurrentPosition() + delta);
+                    if (dur > 0) target = Math.min(dur - 250, target);
+                    player.seekTo(Math.max(0, target));
+                    rearmHandoff();
+                }
+                break;
+            }
             case "SLEEP": {
                 int minutes = intent.getIntExtra("minutes", 0);
                 boolean after = intent.getBooleanExtra("afterTrack", false);

@@ -3,7 +3,6 @@ package com.xiaoling.pro;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -17,20 +16,19 @@ import android.text.TextPaint;
 import android.view.View;
 
 /**
- * 桌面悬浮歌词卡片（12.26.19 全新重做）。
- * - 液态玻璃胶囊：黑玻璃渐变 + 封面主色呼吸光晕 + 顶部折射高光 + 封面唱片头；
- * - 逐字卡拉 OK：每个字按真实逐字时间连续扫光，当前字弹性轻跳，光珠从当前字滑到下一个字；
- * - 换句不再硬切：上一句上滑淡出、新句从下方托起淡入，长句自动缩字/换行/省略；
- * - 仍支持胶囊双行 / 极简单行 / 卡片带来源三种样式。
+ * 桌面悬浮歌词卡片（12.26.23 全新重做）。
+ * 深海冰蓝液态玻璃 + 封面唱片 + 逐字扫光；修复多行歌词提前染色、长句缩字后当前字大小不一致、
+ * 只换下一句时重置计时、无歌词计时仍画满进度条等问题。
  */
 public class LyricCard extends View {
 
     public static final int STYLE_CAPSULE = 0;
     public static final int STYLE_MINIMAL = 1;
     public static final int STYLE_CARD = 2;
+    public static final int DEFAULT_ACCENT = 0xFF8AD8FF;
 
     private int style = STYLE_CAPSULE;
-    private int accent = 0xFFFFC49B;
+    private int accent = DEFAULT_ACCENT;
     private int bgAlpha = 160;
     private float fade = 1f;
     private float textPx = 48f;
@@ -43,7 +41,7 @@ public class LyricCard extends View {
     private String songTitle = "";
     private String songArtist = "";
     private Bitmap coverBmp;
-    private Matrix coverMat;
+    private final Matrix coverMat = new Matrix();
 
     private final LyricClock clock = new LyricClock();
     private boolean playing = false;
@@ -54,13 +52,17 @@ public class LyricCard extends View {
     private long wordsBase = Long.MIN_VALUE;
     private long[] absStart = new long[0];
     private long[] absEnd = new long[0];
+    private boolean timed = false;
+    private float spinAngle = 0f;
+    private long lastFrameAt = 0L;
 
     private static final class Layout {
         String text = "";
         int count = 0;
         boolean truncated = false;
         float[] x, w, baseline;
-        float rowH, blockH, textW;
+        int[] row;
+        float rowH, blockH, textW, fontSize;
         int rows = 1;
     }
 
@@ -70,10 +72,7 @@ public class LyricCard extends View {
     private int cacheMaxW = -1;
     private int cacheStyle = -1;
 
-    // 换句动画：保留上一句排版一起滑出
-    private String prevText = "";
     private Layout prevLayout;
-    private float prevSize = 0f;
     private long lineAt = 0L;
 
     private final TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -81,6 +80,7 @@ public class LyricCard extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint coverPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint notePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF card = new RectF();
     private final RectF tmp = new RectF();
     private final Path path = new Path();
@@ -89,11 +89,11 @@ public class LyricCard extends View {
         super(c);
         density = getResources().getDisplayMetrics().density;
         textPx = sp(17f);
-        maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.74f);
+        maxTextW = (int) (getResources().getDisplayMetrics().widthPixels * 0.76f);
         tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         small.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         stroke.setStyle(Paint.Style.STROKE);
-        coverMat = new Matrix();
+        stroke.setStrokeJoin(Paint.Join.ROUND);
         setLayerType(LAYER_TYPE_HARDWARE, null);
     }
 
@@ -115,7 +115,7 @@ public class LyricCard extends View {
 
     public void setMaxTextWidth(int px) {
         int w = Math.min(px, getResources().getDisplayMetrics().widthPixels
-                - (int) (dp(28) + dp(24)));
+                - (int) (dp(26) + dp(16)));
         if (w == maxTextW) return;
         maxTextW = Math.max((int) dp(120), w);
         invalidateLayout();
@@ -146,10 +146,10 @@ public class LyricCard extends View {
         invalidateLayout();
         requestLayout();
         animate().cancel();
-        setScaleX(0.95f);
-        setScaleY(0.95f);
-        setAlpha(0.5f);
-        animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(210)
+        setScaleX(0.97f);
+        setScaleY(0.97f);
+        setAlpha(0.6f);
+        animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(190)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         invalidate();
     }
@@ -203,25 +203,30 @@ public class LyricCard extends View {
     public void setLines(String cur, String nxt) {
         String c = cur == null ? "" : cur;
         String n = nxt == null ? "" : nxt;
-        if (c.equals(current) && n.equals(next)) return;
-        // 换句：把旧句留作滑出动画
-        if (!current.isEmpty() && layout != null && !c.equals(current)) {
-            prevText = current;
-            prevLayout = layout;
-            prevSize = textPx;
-            lineAt = SystemClock.uptimeMillis();
+        boolean textChanged = !c.equals(current);
+        if (!textChanged && n.equals(next)) return;
+        if (textChanged) {
+            if (!current.isEmpty() && layout != null) {
+                prevLayout = layout;
+                lineAt = SystemClock.uptimeMillis();
+            }
+            current = c;
+            next = n;
+            wStart = null;
+            wEnd = null;
+            wordsBase = Long.MIN_VALUE;
+            lineStart = 0;
+            lineEnd = 0;
+            absStart = new long[0];
+            absEnd = new long[0];
+            timed = false;
+            invalidateLayout();
+            requestLayout();
+        } else {
+            // 只换下一句预览，不重置当前句的逐字计时
+            next = n;
+            requestLayout();
         }
-        current = c;
-        next = n;
-        wStart = null;
-        wEnd = null;
-        wordsBase = Long.MIN_VALUE;
-        lineStart = 0;
-        lineEnd = 0;
-        absStart = new long[0];
-        absEnd = new long[0];
-        invalidateLayout();
-        requestLayout();
         invalidate();
     }
 
@@ -241,7 +246,7 @@ public class LyricCard extends View {
     public void setLineSpan(long start, long end) {
         lineStart = start;
         lineEnd = Math.max(end, start + 600);
-        if (wStart == null) rebuildTimes();
+        rebuildTimes();
         invalidate();
     }
 
@@ -252,7 +257,7 @@ public class LyricCard extends View {
         clock.setSpeed(1f);
         clock.report(pos, isPlaying, now, now);
         playing = isPlaying;
-        if (wStart == null) rebuildTimes();
+        rebuildTimes();
         invalidate();
     }
 
@@ -299,55 +304,77 @@ public class LyricCard extends View {
         L.text = src == null ? "" : src;
         int n = L.text.length();
         if (n == 0) {
-            L.x = new float[0]; L.w = new float[0]; L.baseline = new float[0];
-            L.rowH = basePx * 1.32f; L.blockH = L.rowH; L.rows = 1;
+            L.fontSize = basePx;
+            L.x = new float[0]; L.w = new float[0]; L.baseline = new float[0]; L.row = new int[0];
+            L.rowH = basePx * 1.30f; L.blockH = L.rowH; L.rows = 1;
             return L;
         }
-        TextPaint mp = new TextPaint(tp);
+        TextPaint mp = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        mp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         float size = basePx;
         float[] cw = null;
         int[] rowOf = null;
         int used = n;
         boolean truncated = false;
         int rows = 1;
-        for (int attempt = 0; attempt < 7; attempt++) {
+        for (int attempt = 0; attempt < 8; attempt++) {
             mp.setTextSize(size);
             float[] widths = new float[n];
-            for (int i = 0; i < n; i++) widths[i] = mp.measureText(L.text, i, i + 1);
+            for (int i = 0; i < n; i++) {
+                char ch = L.text.charAt(i);
+                widths[i] = ch == '\n' ? 0f : mp.measureText(L.text, i, i + 1);
+            }
             int[] ro = new int[n];
             int row = 0;
             float acc = 0f;
             int fit = n;
             boolean cut = false;
             for (int i = 0; i < n; i++) {
+                char ch = L.text.charAt(i);
+                if (ch == '\n') {
+                    if (row + 1 >= rowsMax) { fit = i; cut = true; break; }
+                    row++;
+                    ro[i] = row;
+                    acc = 0f;
+                    continue;
+                }
                 float c = widths[i];
-                if (row > 0 && acc + c > availW) { row++; acc = 0f; }
-                if (row >= rowsMax) { fit = i; cut = true; break; }
+                if (acc + c > availW && acc > 0f) {
+                    if (row + 1 >= rowsMax) { fit = i; cut = true; break; }
+                    row++;
+                    acc = 0f;
+                }
                 ro[i] = row;
                 acc += c;
             }
             if (!cut) {
                 cw = widths; rowOf = ro; rows = row + 1; used = n; truncated = false; break;
             }
-            if (attempt < 6) { size *= 0.92f; continue; }
-            cw = widths; rowOf = ro; rows = Math.max(1, row); used = fit; truncated = true;
+            if (attempt < 7) { size *= 0.93f; continue; }
+            cw = widths; rowOf = ro; rows = Math.max(1, row + 1); used = fit; truncated = true;
         }
-        L.count = used;
+        L.count = Math.max(0, used);
         L.truncated = truncated;
-        L.rows = rows;
-        L.rowH = size * 1.32f;
-        L.blockH = L.rowH * rows;
-        L.x = new float[used];
-        L.w = new float[used];
-        L.baseline = new float[used];
-        float[] rowW = new float[rows];
-        for (int i = 0; i < used; i++) rowW[rowOf[i]] += cw[i];
+        L.rows = Math.max(1, rows);
+        L.fontSize = size;
+        L.rowH = size * 1.30f;
+        L.blockH = L.rowH * L.rows;
+        L.x = new float[L.count];
+        L.w = new float[L.count];
+        L.baseline = new float[L.count];
+        L.row = new int[L.count];
+        float[] rowW = new float[L.rows];
+        for (int i = 0; i < L.count; i++) {
+            int r = Math.max(0, Math.min(L.rows - 1, rowOf[i]));
+            rowW[r] += cw[i];
+        }
         float maxW = 0f;
         for (float v : rowW) if (v > maxW) maxW = v;
         if (truncated) maxW = Math.min(availW, maxW + mp.measureText("…"));
-        float[] cursor = new float[rows];
-        for (int i = 0; i < used; i++) {
-            int r = rowOf[i];
+        float[] cursor = new float[L.rows];
+        for (int i = 0; i < L.count; i++) {
+            int r = Math.max(0, Math.min(L.rows - 1, rowOf[i]));
+            L.row[i] = r;
             L.w[i] = cw[i];
             L.x[i] = cursor[r] + cw[i] * 0.5f;
             L.baseline[i] = r * L.rowH + size * 0.34f;
@@ -359,16 +386,17 @@ public class LyricCard extends View {
 
     private void rebuildTimes() {
         int n = current == null ? 0 : current.length();
-        if (n == 0) { absStart = new long[0]; absEnd = new long[0]; return; }
+        if (n == 0) { absStart = new long[0]; absEnd = new long[0]; timed = false; return; }
         long[] cs = new long[n];
         long[] ce = new long[n];
         if (wStart != null && wEnd != null && wStart.length == n && wEnd.length == n
                 && wordsBase != Long.MIN_VALUE) {
             for (int i = 0; i < n; i++) {
                 cs[i] = wordsBase + wStart[i];
-                ce[i] = Math.max(cs[i], wordsBase + wEnd[i]);
+                ce[i] = Math.max(cs[i] + 30, wordsBase + wEnd[i]);
             }
-        } else {
+            timed = true;
+        } else if (lineEnd > lineStart || lineEnd > 0) {
             long start = lineStart;
             long end = Math.max(lineEnd, start + 600);
             float total = 0f;
@@ -389,6 +417,12 @@ public class LyricCard extends View {
                 ce[i] = start + (long) ((end - start) * (acc / total));
                 if (ce[i] <= cs[i]) ce[i] = cs[i] + 40;
             }
+            timed = true;
+        } else {
+            absStart = new long[0];
+            absEnd = new long[0];
+            timed = false;
+            return;
         }
         absStart = cs;
         absEnd = ce;
@@ -398,27 +432,27 @@ public class LyricCard extends View {
 
     private float padL() {
         if (style == STYLE_MINIMAL) return dp(8);
-        if (style == STYLE_CARD) return dp(18);
-        return dp(17);
+        if (style == STYLE_CARD) return dp(16);
+        return dp(16);
     }
 
     private float padV() {
-        if (style == STYLE_MINIMAL) return dp(7);
-        if (style == STYLE_CARD) return dp(14);
-        return dp(13);
+        if (style == STYLE_MINIMAL) return dp(6);
+        if (style == STYLE_CARD) return dp(12);
+        return dp(10);
     }
 
-    private float headerH() { return style == STYLE_CARD ? dp(29) : 0f; }
-    private float barH() { return style == STYLE_MINIMAL ? 0f : dp(15); }
+    private float headerH() { return style == STYLE_CARD ? dp(32) : 0f; }
+    private float barH() { return style == STYLE_MINIMAL ? 0f : dp(11); }
 
     private boolean hasNextRow() { return style != STYLE_MINIMAL && next != null && !next.isEmpty(); }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         Layout L = ensureLayout();
-        float contentH = Math.max(textPx * 1.32f, L.blockH);
-        float nextH = hasNextRow() ? textPx * 0.66f * 1.32f + dp(6) : 0f;
-        int w = (int) Math.ceil(padL() * 2 + maxTextW + (style == STYLE_CARD ? dp(2) : 0));
+        float contentH = Math.max(textPx * 1.30f, L.blockH);
+        float nextH = hasNextRow() ? textPx * 0.68f * 1.30f + dp(4) : 0f;
+        int w = (int) Math.ceil(padL() * 2 + maxTextW + dp(2));
         int h = (int) Math.ceil(padV() * 2 + headerH() + contentH + nextH + barH());
         setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
     }
@@ -430,6 +464,11 @@ public class LyricCard extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         long now = SystemClock.uptimeMillis();
+        if (lastFrameAt > 0) {
+            long dt = Math.max(0L, Math.min(64L, now - lastFrameAt));
+            if (playing) spinAngle = (spinAngle + dt * 13f) % 360f;
+        }
+        lastFrameAt = now;
         long t = clock.now(now) + offsetMs;
         float fadeA = clamp(fade, 0f, 1f);
         Layout L = ensureLayout();
@@ -443,61 +482,64 @@ public class LyricCard extends View {
             top += headerH();
         }
 
-        float contentH = Math.max(textPx * 1.32f, L.blockH);
-        // 换句过渡
-        float dur = 300f;
+        float contentH = Math.max(textPx * 1.30f, L.blockH);
+        // 换句过渡：旧句上浮淡出，新句从下方托入
+        float dur = 280f;
         float k = clamp((now - lineAt) / dur, 0f, 1f);
         float ease = 1f - (float) Math.pow(1f - k, 3f);
         if (k < 1f && prevLayout != null) {
             float out = 1f - ease;
             c.save();
-            c.translate(0, -dp(11f) * ease);
-            drawLayout(c, prevLayout, left, top, t, now, fadeA * out, prevSize, false);
+            c.translate(0, -dp(9f) * ease);
+            drawLayout(c, prevLayout, left, top, t, now, fadeA * out, false);
             c.restore();
         }
         float enter = prevLayout != null && k < 1f ? (1f - ease) : 0f;
-        float lift = dp(13f) * enter;
         int save = c.save();
-        c.translate(0, lift);
-        drawLayout(c, L, left, top, t, now, fadeA * (prevLayout != null && k < 1f ? (0.25f + 0.75f * ease) : 1f),
-                textPx, true);
+        c.translate(0, dp(11f) * enter);
+        drawLayout(c, L, left, top, t, now,
+                fadeA * (prevLayout != null && k < 1f ? (0.3f + 0.7f * ease) : 1f), true);
         c.restoreToCount(save);
 
         // 下一句预览
         if (hasNextRow()) {
             float after = top + contentH;
-            float ns = textPx * 0.66f;
+            float ns = textPx * 0.68f;
             small.setTextSize(ns);
             small.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            small.setShader(null);
             small.setColor(0xFFFFFFFF);
-            small.setAlpha((int) (150 * fadeA));
+            small.setAlpha((int) (142 * fadeA));
             String nt = ellipsize(small, next, maxTextW);
-            c.drawText(nt, left, after + dp(6) + ns * 0.92f, small);
+            c.drawText(nt, left, after + dp(4) + ns * 0.95f, small);
+            small.setAlpha(255);
         }
 
-        // 底部光束
+        // 底部进度线（无计时时只画一条很淡的轨道，不伪造进度）
         if (style != STYLE_MINIMAL) {
-            float by = h - padV() - dp(4.2f);
-            long vs = absStart.length > 0 ? absStart[0] : lineStart;
-            long ve = absEnd.length > 0 ? absEnd[Math.min(absEnd.length - 1, absStart.length - 1)] : lineEnd;
-            if (ve <= vs) { vs = lineStart; ve = Math.max(lineEnd, vs + 500); }
-            float prog = clamp((t - vs) / (float) Math.max(1L, ve - vs), 0f, 1f);
-            float bh = dp(2.6f);
+            float by = h - padV() - dp(3.2f);
+            float bh = dp(2.2f);
             tmp.set(left, by, left + maxTextW, by + bh);
             p.setShader(null);
-            p.setColor(0x24FFFFFF);
+            p.setColor(0x20FFFFFF);
             c.drawRoundRect(tmp, bh, bh, p);
-            if (prog > 0.002f) {
-                float ex = left + maxTextW * prog;
-                p.setShader(new LinearGradient(left, 0, left + maxTextW, 0,
-                        withA(accent, 150), withA(mix(accent, 0xFFFFFF, 0.5f), 255), Shader.TileMode.CLAMP));
-                tmp.set(left, by, ex, by + bh);
-                c.drawRoundRect(tmp, bh, bh, p);
-                p.setShader(null);
-                p.setColor(0xFFFFF5EC);
-                p.setAlpha((int) (240 * fadeA));
-                c.drawCircle(ex, by + bh * 0.5f, dp(2f), p);
-                p.setAlpha(255);
+            if (timed) {
+                long vs = absStart.length > 0 ? absStart[0] : lineStart;
+                long ve = absEnd.length > 0 ? absEnd[Math.min(absEnd.length - 1, absStart.length - 1)] : lineEnd;
+                if (ve <= vs) { vs = lineStart; ve = Math.max(lineEnd, vs + 500); }
+                float prog = clamp((t - vs) / (float) Math.max(1L, ve - vs), 0f, 1f);
+                if (prog > 0.002f) {
+                    float ex = left + maxTextW * prog;
+                    p.setShader(new LinearGradient(left, 0, left + maxTextW, 0,
+                            withA(accent, 175), withA(mix(accent, 0xFFFFFF, 0.7f), 255), Shader.TileMode.CLAMP));
+                    tmp.set(left, by, ex, by + bh);
+                    c.drawRoundRect(tmp, bh, bh, p);
+                    p.setShader(null);
+                    p.setColor(0xFFFFFFFF);
+                    p.setAlpha((int) (240 * fadeA));
+                    c.drawCircle(ex, by + bh * 0.5f, dp(2.4f), p);
+                    p.setAlpha(255);
+                }
             }
         }
 
@@ -506,56 +548,73 @@ public class LyricCard extends View {
     }
 
     private void drawBackdrop(Canvas c, int w, int h, float fadeA) {
-        card.set(0, 0, w, h);
-        float r = dp(style == STYLE_CARD ? 24 : 28);
-        if (style == STYLE_MINIMAL) {
-            return;
-        }
-        // 外发光
-        p.setShader(new RadialGradient(w * 0.2f, h * 0.15f, Math.max(w * 0.7f, h * 1.3f),
-                new int[]{withA(accent, (int) (55 * fadeA)), withA(accent, 14), 0x00000000},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRoundRect(card, r, r, p);
-        p.setShader(null);
+        if (style == STYLE_MINIMAL) return;
+        card.set(dp(1), dp(1), w - dp(1), h - dp(1));
+        float r = Math.min(dp(style == STYLE_CARD ? 24 : 26), (h - dp(2)) * 0.5f);
+        int a = Math.max(88, Math.min(242, bgAlpha));
 
-        // 黑玻璃主体
-        int a = Math.max(96, Math.min(255, bgAlpha));
+        // 深海玻璃主体
         p.setShader(new LinearGradient(0, 0, w, h,
-                new int[]{withA(0x1B151A, a), withA(0x09080A, (int) (a * 0.92f)), withA(0x120D10, a)},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                new int[]{withA(0x0D1A2E, a), withA(0x070D18, (int) (a * 0.97f)), withA(0x0B1626, a)},
+                new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+        p.setAlpha(255);
         c.drawRoundRect(card, r, r, p);
         p.setShader(null);
 
-        // 顶部玻璃折射高光
-        c.save();
+        int save = c.save();
         path.reset();
         path.addRoundRect(card, r, r, Path.Direction.CW);
         c.clipPath(path);
-        p.setShader(new LinearGradient(0, 0, 0, h * 0.55f,
-                new int[]{0x24FFFFFF, 0x08FFFFFF, 0x00000000},
-                new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(card, p);
-        p.setShader(null);
-        // 左上角主色柔光
-        p.setShader(new RadialGradient(dp(30), dp(10), Math.max(w * 0.55f, dp(120)),
-                new int[]{withA(accent, (int) (48 * fadeA)), 0x00000000},
-                null, Shader.TileMode.CLAMP));
-        c.drawRect(card, p);
-        p.setShader(null);
-        c.restore();
 
-        // 玻璃描边
+        // 封面主色氛围（左上）
+        p.setShader(new RadialGradient(w * 0.10f, dp(2), Math.max(w * 0.70f, h * 2.1f),
+                new int[]{withA(accent, (int) (62 * fadeA)), withA(accent, 16), 0x00000000},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(card, p);
+        p.setShader(null);
+
+        // 右下冷蓝反光，避免整块死黑
+        p.setShader(new RadialGradient(w * 0.94f, h * 1.05f, Math.max(w * 0.55f, h * 1.8f),
+                new int[]{0x283A7BFF, 0x00000000}, null, Shader.TileMode.CLAMP));
+        c.drawRect(card, p);
+        p.setShader(null);
+
+        // 顶部折射高光
+        p.setShader(new LinearGradient(0, 0, 0, h * 0.58f,
+                new int[]{0x2EFFFFFF, 0x0BFFFFFF, 0x00000000},
+                new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(card, p);
+        p.setShader(null);
+
+        // 左上角一小段镜面亮边
+        stroke.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        stroke.setShader(new LinearGradient(0, 0, w * 0.55f, 0,
+                new int[]{0x55FFFFFF, 0x10FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+        c.drawLine(card.left + r * 0.8f, card.top + dp(1.0f), card.left + w * 0.52f, card.top + dp(1.0f), stroke);
+        stroke.setShader(null);
+        c.restoreToCount(save);
+
+        // 液态玻璃描边
         stroke.setStrokeWidth(Math.max(1f, dp(0.9f)));
         stroke.setShader(new LinearGradient(0, 0, w, h,
-                new int[]{withA(accent, (int) (185 * fadeA)), 0x2EFFFFFF, withA(accent, (int) (70 * fadeA))},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+                new int[]{withA(accent, (int) (165 * fadeA)), 0x38FFFFFF, 0x24FFFFFF, withA(accent, (int) (64 * fadeA))},
+                new float[]{0f, 0.30f, 0.68f, 1f}, Shader.TileMode.CLAMP));
         c.drawRoundRect(card, r, r, stroke);
         stroke.setShader(null);
     }
 
     private void drawHeader(Canvas c, float left, float top, int w, float fadeA, long now) {
-        float r = dp(13);
-        float cx = left + r, cy = top + r;
+        float r = dp(11.5f);
+        float cx = left + r, cy = top + headerH() * 0.5f;
+
+        // 小唱片阴影/底圈
+        p.setShader(null);
+        p.setColor(0x22000000);
+        c.drawCircle(cx, cy + dp(1.2f), r + dp(1.2f), p);
+        p.setColor(withA(accent, (int) (44 * fadeA)));
+        c.drawCircle(cx, cy, r + dp(2.4f), p);
+
         c.save();
         path.reset();
         path.addCircle(cx, cy, r, Path.Direction.CW);
@@ -566,139 +625,121 @@ public class LyricCard extends View {
             coverMat.setScale(scale, scale);
             coverMat.postTranslate(cx - coverBmp.getWidth() * scale * 0.5f,
                     cy - coverBmp.getHeight() * scale * 0.5f);
-            if (playing) {
-                float deg = (now % 16000L) * 360f / 16000f;
-                coverMat.postRotate(deg, cx, cy);
-            }
+            if (playing) coverMat.postRotate(spinAngle, cx, cy);
             c.drawBitmap(coverBmp, coverMat, coverPaint);
         } else {
-            p.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.3f, r * 1.4f,
-                    new int[]{mix(accent, 0xFFFFFF, 0.35f), accent, mix(accent, 0x000000, 0.5f)},
-                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            p.setShader(new RadialGradient(cx - r * 0.35f, cy - r * 0.35f, r * 1.5f,
+                    new int[]{mix(accent, 0xFFFFFF, 0.45f), accent, mix(accent, 0x0B1626, 0.45f)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
             c.drawCircle(cx, cy, r, p);
             p.setShader(null);
+            spNote(c, cx, cy, r, 0xD9FFFFFF);
         }
         c.restore();
+
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(dp(1f));
-        p.setColor(withA(0xFFFFFF, 70));
+        p.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        p.setColor(withA(0xFFFFFF, (int) (78 * fadeA)));
         c.drawCircle(cx, cy, r, p);
         p.setStyle(Paint.Style.FILL);
 
         float tx = cx + r + dp(9);
-        float right = left + maxTextW;
+        float waveW = dp(16);
+        float right = left + maxTextW - waveW - dp(8);
+        tp.setShader(null);
+        tp.setShadowLayer(0, 0, 0, 0);
         tp.setTextAlign(Paint.Align.LEFT);
         tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tp.setTextSize(dp(11.5f));
-        tp.setColor(withA(0xFFFFFF, (int) (235 * fadeA)));
+        tp.setColor(withA(0xFFFFFF, (int) (238 * fadeA)));
         String title = songTitle.isEmpty() ? "小灵 Pro" : songTitle;
-        c.drawText(ellipsize(tp, title, right - tx), tx, cy - dp(1f), tp);
+        c.drawText(ellipsize(tp, title, Math.max(dp(20), right - tx)), tx, cy - dp(1.2f), tp);
         tp.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         tp.setTextSize(dp(9f));
-        tp.setColor(withA(0xFFFFFF, (int) (140 * fadeA)));
-        String sub = songArtist.isEmpty() ? tag : songArtist;
-        c.drawText(ellipsize(tp, sub, right - tx), tx, cy + dp(11f), tp);
+        tp.setColor(withA(0xFFFFFF, (int) (142 * fadeA)));
+        String sub = songArtist.isEmpty() ? (tag.isEmpty() ? "桌面歌词" : tag) : songArtist;
+        c.drawText(ellipsize(tp, sub, Math.max(dp(20), right - tx)), tx, cy + dp(10.5f), tp);
 
-        // 右侧跳动声波点
-        float wx = right - dp(22);
-        for (int i = 0; i < 3; i++) {
-            float ph = (now % 1200) / 1200f * (float) Math.PI * 2f + i * 1.4f;
-            float hh = playing ? dp(4f + 6f * Math.abs((float) Math.sin(ph))) : dp(3f);
-            p.setColor(withA(mix(accent, 0xFFFFFF, 0.3f), (int) (210 * fadeA)));
-            c.drawRoundRect(new RectF(wx + i * dp(5f), cy - hh * 0.5f,
-                    wx + i * dp(5f) + dp(2.6f), cy + hh * 0.5f), dp(1.5f), dp(1.5f), p);
+        // 右侧跳动声波
+        float wx = left + maxTextW - waveW;
+        for (int i = 0; i < 4; i++) {
+            float ph = (now % 1300) / 1300f * (float) Math.PI * 2f + i * 1.05f;
+            float hh = playing ? dp(4.5f + 7.5f * Math.abs((float) Math.sin(ph))) : dp(3.2f);
+            p.setColor(withA(mix(accent, 0xFFFFFF, 0.38f), (int) (215 * fadeA)));
+            float bw = dp(2.4f);
+            float bx = wx + i * (bw + dp(1.8f));
+            c.drawRoundRect(new RectF(bx, cy - hh * 0.5f, bx + bw, cy + hh * 0.5f), bw * 0.5f, bw * 0.5f, p);
         }
     }
 
-    /** 绘制一句歌词；active=true 时叠加逐字扫光、当前字弹跳、滑行光珠。 */
+    /** 绘制一句歌词；activeLine=true 时叠加逐字染色 + 当前字轻跳光晕。 */
     private void drawLayout(Canvas c, Layout L, float left, float top, long t, long now,
-                            float alpha, float size, boolean activeLine) {
+                            float alpha, boolean activeLine) {
         if (L == null || L.count <= 0) return;
         int n = Math.min(L.count, L.x.length);
         int tn = Math.min(n, absStart.length);
+        float fs = L.fontSize;
 
-        // 灯珠：沿当前字→下一字中心滑行
-        if (activeLine && tn > 0) {
-            int act = -1;
-            for (int i = 0; i < tn; i++) if (t >= absStart[i]) act = i;
-            if (act >= 0) {
-                float px = left + L.x[act];
-                float py = top + L.baseline[act] - size * 0.33f;
-                if (act + 1 < tn) {
-                    long span = Math.max(1L, absStart[act + 1] - absStart[act]);
-                    float g = clamp((t - absStart[act]) / (float) span, 0f, 1f);
-                    g = g * g * (3f - 2f * g);
-                    px += (left + L.x[act + 1] - px) * g;
-                    py += (top + L.baseline[act + 1] - size * 0.33f - py) * g;
-                }
-                float gr = size * 1.25f;
-                p.setShader(new RadialGradient(px, py, gr,
-                        new int[]{withA(accent, (int) (75 * alpha)), 0x00000000},
-                        null, Shader.TileMode.CLAMP));
-                c.drawCircle(px, py, gr, p);
-                p.setShader(null);
-                p.setColor(withA(mix(accent, 0xFFFFFF, 0.75f), (int) (210 * alpha)));
-                c.drawCircle(px, py, Math.max(dp(1.7f), size * 0.055f), p);
-            }
-        }
-
-        // 整句底字
-        tp.setTextAlign(Paint.Align.CENTER);
-        tp.setTextSize(size);
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setTextSize(fs);
         tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tp.setShader(null);
-        tp.setColor(0xFFFFFFFF);
-        if (style == STYLE_MINIMAL) tp.setShadowLayer(dp(4f), 0, dp(1.2f), 0xE6000000);
-        tp.setAlpha((int) (255 * 0.58f * alpha));
-        for (int i = 0; i < n; i++) {
-            c.drawText(L.text.substring(i, i + 1), left + L.x[i], top + L.baseline[i], tp);
-        }
-        if (style == STYLE_MINIMAL) tp.setShadowLayer(0, 0, 0, 0);
 
-        if (!activeLine || tn <= 0) {
+        // 整句底字
+        tp.setColor(0xFFFFFFFF);
+        tp.setAlpha((int) (255 * 0.52f * alpha));
+        tp.setShadowLayer(style == STYLE_MINIMAL ? dp(4f) : dp(2.6f), 0, dp(1.1f),
+                style == STYLE_MINIMAL ? 0xD9000000 : 0x75000000);
+        for (int i = 0; i < n; i++) {
+            c.drawText(L.text, i, i + 1, left + L.x[i] - L.w[i] * 0.5f, top + L.baseline[i], tp);
+        }
+        tp.setShadowLayer(0, 0, 0, 0);
+
+        if (!activeLine || tn <= 0 || !timed) {
             tp.setAlpha(255);
             return;
         }
 
-        // 计算连续已唱宽度（支持跨多字平滑扫光）
-        float litW = 0f;
+        // 已唱部分：按字独立染色，当前字按比例裁切；每行互不影响，修复多行提前点亮
+        for (int i = 0; i < tn; i++) {
+            long cs = absStart[i];
+            long ce = Math.max(cs + 30, absEnd[i]);
+            if (t < cs) continue;
+            float q = clamp((t - cs) / (float) Math.max(1L, ce - cs), 0f, 1f);
+            if (q <= 0f) continue;
+            float gt = clamp(L.x[i] / Math.max(1f, L.textW), 0f, 1f);
+            int lit = mix(accent, 0xFFFFFF, 0.40f + 0.42f * gt);
+            tp.setColor(withA(lit, (int) (255 * alpha)));
+            if (q >= 1f) {
+                c.drawText(L.text, i, i + 1, left + L.x[i] - L.w[i] * 0.5f, top + L.baseline[i], tp);
+            } else {
+                int save = c.save();
+                float gl = left + L.x[i] - L.w[i] * 0.5f;
+                c.clipRect(gl, top + L.baseline[i] - fs * 1.05f,
+                        gl + L.w[i] * q, top + L.baseline[i] + fs * 0.35f);
+                c.drawText(L.text, i, i + 1, gl, top + L.baseline[i], tp);
+                c.restoreToCount(save);
+            }
+        }
+
+        // 当前字：弹性轻跳 + 亮色 + 主色光晕
         int act = -1;
         for (int i = 0; i < tn; i++) {
-            long cs = absStart[i], ce = Math.max(cs + 30, absEnd[i]);
-            if (t < cs) break;
-            float q = clamp((t - cs) / (float) Math.max(1L, ce - cs), 0f, 1f);
-            litW += L.w[i] * q;
-            act = i;
-            if (q < 1f) break;
+            if (t >= absStart[i]) act = i;
+            else break;
         }
-        long lineLeft = t < absStart[0] ? 0 : 1;
-
-        if (litW > 0.3f) {
-            int save = c.save();
-            c.clipRect(left - dp(2), top - size * 0.4f, left + litW + dp(1), top + L.blockH + size * 0.4f);
-            tp.setShader(new LinearGradient(left, 0, left + Math.max(1f, litW), 0,
-                    mix(accent, 0xFFFFFF, 0.22f), mix(accent, 0xFFFFFF, 0.72f), Shader.TileMode.CLAMP));
-            tp.setColor(withA(mix(accent, 0xFFFFFF, 0.62f), (int) (255 * alpha)));
-            tp.setAlpha((int) (255 * alpha));
-            for (int i = 0; i < n; i++) {
-                c.drawText(L.text.substring(i, i + 1), left + L.x[i], top + L.baseline[i], tp);
-            }
-            c.restoreToCount(save);
-            tp.setShader(null);
-        }
-
-        // 当前字：弹性放大 + 上浮 + 亮色 + 光晕
         if (act >= 0 && act < n) {
             long cs = absStart[act], ce = Math.max(cs + 30, absEnd[act]);
             float q = clamp((t - cs) / (float) Math.max(1L, ce - cs), 0f, 1f);
             float pop = (float) Math.sin(Math.PI * q);
-            float lift = dp(2.8f) * pop;
-            float sc = 1f + 0.11f * pop;
+            float lift = dp(1.9f) * pop;
+            float sc = 1f + 0.085f * pop;
             float cx = left + L.x[act];
-            float cy = top + L.baseline[act] - size * 0.33f;
-            float gr = size * (0.78f + 0.22f * pop);
+            float by = top + L.baseline[act];
+            float cy = by - fs * 0.34f;
+            float gr = fs * (0.82f + 0.18f * pop);
             p.setShader(new RadialGradient(cx, cy, gr,
-                    new int[]{withA(accent, (int) (105 * alpha * (0.35f + 0.65f * pop))), 0x00000000},
+                    new int[]{withA(accent, (int) (92 * alpha * (0.28f + 0.72f * pop))), 0x00000000},
                     null, Shader.TileMode.CLAMP));
             c.drawCircle(cx, cy, gr, p);
             p.setShader(null);
@@ -708,27 +749,35 @@ public class LyricCard extends View {
             c.scale(sc, sc);
             c.translate(-cx, -cy);
             tp.setShader(null);
-            tp.setColor(withA(mix(accent, 0xFFFFFF, 0.68f), (int) (255 * alpha)));
-            tp.setTextSize(size);
-            tp.setTextAlign(Paint.Align.CENTER);
-            c.drawText(L.text.substring(act, act + 1), cx, top + L.baseline[act], tp);
+            tp.setColor(withA(mix(accent, 0xFFFFFF, 0.78f), (int) (255 * alpha)));
+            tp.setShadowLayer(dp(4f), 0, 0, withA(accent, (int) (125 * alpha)));
+            c.drawText(L.text, act, act + 1, cx - L.w[act] * 0.5f, by, tp);
+            tp.setShadowLayer(0, 0, 0, 0);
             c.restoreToCount(save);
         }
 
         // 省略号
         if (L.truncated) {
             int last = n - 1;
-            small.setTextSize(size);
-            small.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-            small.setColor(0xFFFFFFFF);
-            small.setAlpha((int) (150 * alpha));
-            small.setTextAlign(Paint.Align.LEFT);
-            c.drawText("…", left + L.x[last] + L.w[last] * 0.5f + dp(1),
-                    top + L.baseline[last], small);
+            tp.setShader(null);
+            tp.setTextSize(fs);
+            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            tp.setColor(withA(0xFFFFFF, (int) (150 * alpha)));
+            c.drawText("…", left + L.x[last] + L.w[last] * 0.5f + dp(1f),
+                    top + L.baseline[last], tp);
         }
         tp.setAlpha(255);
         tp.setShader(null);
-        tp.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private void spNote(Canvas c, float cx, float cy, float r, int color) {
+        notePaint.setShader(null);
+        notePaint.setStyle(Paint.Style.FILL);
+        notePaint.setColor(color);
+        float nr = r * 0.27f;
+        c.drawOval(new RectF(cx - r * 0.42f, cy + r * 0.10f, cx - r * 0.42f + nr * 1.75f, cy + r * 0.10f + nr * 1.25f), notePaint);
+        c.drawRect(cx - r * 0.08f, cy - r * 0.62f, cx + r * 0.02f, cy + r * 0.28f, notePaint);
+        c.drawRect(cx - r * 0.08f, cy - r * 0.62f, cx + r * 0.34f, cy - r * 0.48f, notePaint);
     }
 
     private boolean hasAfterglow(long t) {

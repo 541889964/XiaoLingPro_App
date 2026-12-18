@@ -7,7 +7,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import android.os.SystemClock;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -37,8 +39,9 @@ import java.util.concurrent.Executors;
 public final class AiSpeaker {
 
     private static final String BAIDU_ENDPOINT = "https://fanyi.baidu.com/gettts?lan=zh&spd=%d&text=%s&source=web";
-    private static final String EDGE_VOICE = "zh-CN-XiaoxiaoNeural";
-    private static final long EDGE_COOLDOWN_MS = 120_000L;
+    // 晓伊更年轻灵动、带自然笑意，适合桌宠；晓晓更温柔沉稳，作为同等级备选
+    private static final String[] EDGE_VOICES = {"zh-CN-XiaoyiNeural", "zh-CN-XiaoxiaoNeural"};
+    private static final long EDGE_COOLDOWN_MS = 25_000L;
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -55,13 +58,80 @@ public final class AiSpeaker {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private String pendingLocal = null;
+    private String pendingLocalText = null;
 
     private MediaPlayer player;
     private File playingFile;
     private volatile int generation = 0;
-    private volatile String voiceName = "晓晓·神经女声";
+    private volatile String voiceName = "晓伊·神经女声";
     private volatile long edgeDownUntil = 0L;
     private boolean destroyed = false;
+
+    /** 供桌宠悬浮字幕同步滚动 / 说完再收起。 */
+    public interface Listener {
+        void onSpeakStart(String text, String voice);
+        void onSpeakProgress(String text, int spokenChars, int totalChars);
+        void onSpeakEnd(String text, boolean interrupted);
+    }
+
+    private Listener listener;
+    private String currentText = "";
+    private int currentTotal = 0;
+    private boolean active = false;
+    private int chunkBase = 0;
+    private int chunkChars = 0;
+    private long chunkStart = 0L;
+    private long chunkDuration = 0L;
+    private boolean progressPosted = false;
+    private String localPendingText = null;
+    private int localPendingBase = 0;
+    private int localPendingChars = 0;
+    private int localToken = 0;
+    private boolean localActive = false;
+
+    private final Runnable progressTick = new Runnable() {
+        @Override public void run() {
+            progressPosted = false;
+            if (!active || destroyed) return;
+            long now = SystemClock.uptimeMillis();
+            if (chunkDuration > 0L && chunkChars > 0) {
+                float frac = Math.min(1f, Math.max(0f, (now - chunkStart) / (float) chunkDuration));
+                int spoken = chunkBase + Math.round(frac * chunkChars);
+                notifyProgress(spoken);
+                if (localActive && pendingLocal == null && now - chunkStart >= chunkDuration) {
+                    // 本机 TTS 兜底：即使个别 ROM 不回调 onDone，也按预估时长自然收尾，不无限挂着字幕
+                    finishLocal(localToken);
+                    return;
+                }
+                if (player != null || localActive) postProgress(70);
+            }
+        }
+    };
+
+    private void postProgress(long delay) {
+        if (progressPosted) return;
+        progressPosted = true;
+        main.postDelayed(progressTick, delay);
+    }
+
+    private void notifyProgress(int spoken) {
+        if (listener == null) return;
+        try { listener.onSpeakProgress(currentText, Math.max(0, Math.min(currentTotal, spoken)), currentTotal); } catch (Exception ignored) {}
+    }
+
+    private void notifyStart() {
+        if (listener == null) return;
+        try { listener.onSpeakStart(currentText, voiceName); } catch (Exception ignored) {}
+    }
+
+    private void notifyEnd(boolean interrupted) {
+        if (listener == null) return;
+        try { listener.onSpeakEnd(currentText, interrupted); } catch (Exception ignored) {}
+    }
+
+    public void setListener(Listener l) {
+        listener = l;
+    }
 
     public AiSpeaker(Context ctx) {
         app = ctx.getApplicationContext();
@@ -75,13 +145,33 @@ public final class AiSpeaker {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     ttsReady = true;
                     applyFemaleVoice(tts);
-                    if (pendingLocal != null && !destroyed) {
+                    if (pendingLocal != null && active && !destroyed) {
                         String p = pendingLocal;
+                        String full = pendingLocalText;
                         pendingLocal = null;
-                        speakLocalNow(p);
+                        pendingLocalText = null;
+                        speakLocalNow(p, full);
                     }
                 }
             });
+        } catch (Exception ignored) {
+        }
+        try {
+            if (tts != null) {
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String utteranceId) {}
+                    @Override public void onDone(String utteranceId) {
+                        if (utteranceId != null && utteranceId.startsWith("xl_ai_voice_")) {
+                            int tok;
+                            try { tok = Integer.parseInt(utteranceId.substring("xl_ai_voice_".length())); } catch (Exception e) { return; }
+                            main.post(() -> finishLocal(tok));
+                        }
+                    }
+                    @Override public void onError(String utteranceId) {
+                        onDone(utteranceId);
+                    }
+                });
+            }
         } catch (Exception ignored) {
         }
     }
@@ -90,19 +180,45 @@ public final class AiSpeaker {
         return voiceName == null ? "" : voiceName;
     }
 
+    /** 去掉协议动作块后的可显示/可朗读全文（不截断）。 */
+    public static String displayText(String text) {
+        try { return clean(text); } catch (Exception e) { return text == null ? "" : text; }
+    }
+
     /** 朗读一段文字（会先打断上一段）。 */
     public void speak(String text) {
         if (destroyed) return;
         final String out = clean(text);
         if (out.isEmpty()) return;
-        final int myGen = ++generation;
+        // 打断旧朗读但不把旧文本的结束回调误报成新文本结束
+        final boolean wasActive = active;
+        final String oldText = currentText;
+        active = false;
+        generation++;
         stopPlayback();
         stopLocal();
         clearPrefetch();
+        if (wasActive && listener != null) {
+            try { listener.onSpeakEnd(oldText, true); } catch (Exception ignored) {}
+        }
+        final int myGen = generation;
+        currentText = out;
+        currentTotal = out.length();
+        localActive = false;
+        chunkDuration = 0L;
+        chunkBase = 0;
         final List<String> chunks = split(out);
         if (chunks.isEmpty()) return;
+        active = true;
+        notifyStart();
         final Style st = styleOf(out);
         playChunk(myGen, chunks, 0, st);
+    }
+
+    private int baseOf(List<String> chunks, int idx) {
+        int n = 0;
+        for (int i = 0; i < idx && i < chunks.size(); i++) n += chunks.get(i).length();
+        return n;
     }
 
     private void clearPrefetch() {
@@ -167,21 +283,66 @@ public final class AiSpeaker {
                     if (i > idx) rest.append('，');
                     rest.append(chunks.get(i));
                 }
+                chunkBase = baseOf(chunks, idx);
+                chunkChars = rest.length();
+                chunkDuration = Math.max(900L, (long) (rest.length() * 205f));
+                chunkStart = SystemClock.uptimeMillis();
+                localToken = myGen;
+                localActive = true;
                 speakLocal(rest.toString());
+                postProgress(50);
             });
         });
     }
 
     private boolean startPlayback(final int myGen, File file, Style st, List<String> chunks, int idx) {
         if (!playFile(myGen, file, st)) return false;
+        // 在线音频按真实时长推进字幕：句内匀速提亮，读完立即接下一句；末句读完才彻底收起
+        chunkBase = baseOf(chunks, idx);
+        chunkChars = chunks.get(idx).length();
+        int dur = 0;
+        try { dur = player != null ? player.getDuration() : 0; } catch (Exception ignored) {}
+        if (dur < 260) dur = Math.max(900, Math.round(chunkChars * 205f));
+        chunkDuration = dur;
+        chunkStart = SystemClock.uptimeMillis();
+        localActive = false;
+        postProgress(36);
         if (player != null) {
             player.setOnCompletionListener(mp -> {
                 if (myGen != generation || destroyed) return;
-                playChunk(myGen, chunks, idx + 1, st);
+                if (idx + 1 >= chunks.size()) finishOnline(myGen);
+                else playChunk(myGen, chunks, idx + 1, st);
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (myGen == generation && !destroyed) finishOnline(myGen);
+                return true;
             });
         }
         prefetchNext(myGen, chunks, idx + 1, st);
         return true;
+    }
+
+    /** 在线音色整段读完：把进度补齐到全文末尾并通知结束（字幕据此延迟收起）。 */
+    private void finishOnline(int myGen) {
+        if (destroyed || myGen != generation || !active) return;
+        main.removeCallbacks(progressTick);
+        progressPosted = false;
+        chunkDuration = 0L;
+        notifyProgress(currentTotal);
+        active = false;
+        notifyEnd(false);
+    }
+
+    /** 本机兜底 TTS 读完（或预估时长到点）：同样以全文进度收尾。 */
+    private void finishLocal(int tok) {
+        if (destroyed || !active || !localActive || tok != localToken) return;
+        localActive = false;
+        main.removeCallbacks(progressTick);
+        progressPosted = false;
+        chunkDuration = 0L;
+        notifyProgress(currentTotal);
+        active = false;
+        notifyEnd(false);
     }
 
     private void prefetchNext(final int myGen, final List<String> chunks, final int nextIdx, final Style st) {
@@ -208,33 +369,45 @@ public final class AiSpeaker {
         });
     }
 
-    /** 依次尝试 Edge 晓晓神经女声 → 百度度小美，成功返回可播放的缓存文件。 */
+    /** 依次尝试两套 Edge 神经女声（晓伊 → 晓晓，各带一次重试）→ 百度度小美兜底。 */
     private File fetchVoice(String chunk, Style st, int myGen) {
         long now = System.currentTimeMillis();
         if (now >= edgeDownUntil) {
-            File edgeCache = edgeCacheFile(chunk, st);
-            if (edgeCache != null && edgeCache.exists() && edgeCache.length() > 1200) return edgeCache;
-            if (myGen == generation && !destroyed) {
-                File tmp = new File(cacheDir, "tmp_edge_" + System.nanoTime() + ".mp3");
-                boolean ok = EdgeTts.synthesize(chunk, EDGE_VOICE, null, st.edgeRate, st.pitchHz, tmp);
-                if (ok && tmp.exists() && tmp.length() > 1200) {
-                    edgeDownUntil = 0L;
-                    if (edgeCache != null) {
-                        try {
-                            if (edgeCache.exists()) edgeCache.delete();
-                            if (tmp.renameTo(edgeCache)) return edgeCache;
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    return tmp;
+            for (String voice : EDGE_VOICES) {
+                if (myGen != generation || destroyed) return null;
+                File edgeCache = edgeCacheFile(chunk, st, voice);
+                if (edgeCache != null && edgeCache.exists() && edgeCache.length() > 1200) {
+                    voiceName = voice.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
+                    return edgeCache;
                 }
-                try {
-                    tmp.delete();
-                } catch (Exception ignored) {
-                }
-                // Edge 不可达：2 分钟内直接走备选，避免每句都白等连接超时
-                edgeDownUntil = System.currentTimeMillis() + EDGE_COOLDOWN_MS;
             }
+            for (int attempt = 0; attempt < 2; attempt++) {
+                for (String voice : EDGE_VOICES) {
+                    if (myGen != generation || destroyed) return null;
+                    File tmp = new File(cacheDir, "tmp_edge_" + System.nanoTime() + ".mp3");
+                    // 手机网络偶发慢包：失败立即重连一次，绝不让用户直接掉进机器音
+                    boolean ok = EdgeTts.synthesize(chunk, voice, null, st.edgeRate, st.pitchHz, tmp);
+                    if (ok && tmp.exists() && tmp.length() > 1200) {
+                        edgeDownUntil = 0L;
+                        voiceName = voice.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
+                        File edgeCache = edgeCacheFile(chunk, st, voice);
+                        if (edgeCache != null) {
+                            try {
+                                if (edgeCache.exists()) edgeCache.delete();
+                                if (tmp.renameTo(edgeCache)) return edgeCache;
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        return tmp;
+                    }
+                    try { tmp.delete(); } catch (Exception ignored) {}
+                }
+                if (attempt == 0) {
+                    try { Thread.sleep(260); } catch (Exception ignored) {}
+                }
+            }
+            // 仅短暂降级 25 秒，网络恢复后立刻回到自然神经女声
+            edgeDownUntil = System.currentTimeMillis() + EDGE_COOLDOWN_MS;
         }
         if (myGen != generation || destroyed) return null;
         File bdCache = baiduCacheFile(chunk, st);
@@ -243,9 +416,9 @@ public final class AiSpeaker {
         return fetchBaiduToFile(chunk, st.spd, bdCache);
     }
 
-    private File edgeCacheFile(String chunk, Style st) {
+    private File edgeCacheFile(String chunk, Style st, String voice) {
         try {
-            String key = "edge_xiaoxiao_v1_" + st.edgeRate + "_" + st.pitchHz + "_"
+            String key = "edge_v2_" + voice + "_" + st.edgeRate + "_" + st.pitchHz + "_"
                     + chunk.hashCode() + "_" + chunk.length();
             return new File(cacheDir, key + ".mp3");
         } catch (Exception e) {
@@ -334,7 +507,7 @@ public final class AiSpeaker {
             playingFile = file;
             String fn = file.getName();
             if (fn.startsWith("edge_")) {
-                voiceName = "晓晓·神经女声";
+                voiceName = fn.contains("Xiaoyi") ? "晓伊·神经女声" : "晓晓·神经女声";
             } else if (fn.startsWith("bd_")) {
                 voiceName = "在线女声·度小美";
             } else {
@@ -370,6 +543,7 @@ public final class AiSpeaker {
 
     private void stopLocal() {
         pendingLocal = null;
+        pendingLocalText = null;
         if (tts != null && ttsReady) {
             try {
                 tts.stop();
@@ -382,27 +556,42 @@ public final class AiSpeaker {
         if (destroyed) return;
         if (tts == null || !ttsReady) {
             pendingLocal = text;
+            pendingLocalText = currentText;
+            pendingLocalBase = chunkBase;
+            pendingLocalChars = chunkChars;
             return;
         }
-        speakLocalNow(text);
+        speakLocalNow(text, currentText);
     }
 
-    private void speakLocalNow(String text) {
+    private void speakLocalNow(String text, String fullText) {
         voiceName = "本机女声";
         try {
             Bundle params = new Bundle();
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f);
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "xl_ai_voice");
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "xl_ai_voice_" + generation);
         } catch (Exception ignored) {
+            finishLocal(generation);
         }
     }
 
     /** 立刻停止朗读（新消息 / 关闭面板 / 用户开始说话时调用）。 */
     public void stop() {
+        boolean wasActive = active;
+        String oldText = currentText;
+        active = false;
+        localActive = false;
         generation++;
+        main.removeCallbacks(progressTick);
+        progressPosted = false;
+        chunkDuration = 0L;
         clearPrefetch();
         stopPlayback();
         stopLocal();
+        if (wasActive) {
+            try { listener.onSpeakProgress(oldText, currentTotal, currentTotal); } catch (Exception ignored) {}
+            try { listener.onSpeakEnd(oldText, true); } catch (Exception ignored) {}
+        }
     }
 
     public void shutdown() {
@@ -440,7 +629,7 @@ public final class AiSpeaker {
         out = out.replaceAll("\\s{2,}", " ");
         out = out.replaceAll("[，,]{2,}", "，");
         out = out.replaceAll("^[，。；、\\s]+", "");
-        if (out.length() > 600) out = out.substring(0, 600) + "…";
+        if (out.length() > 1200) out = out.substring(0, 1200) + "…";
         return out.trim();
     }
 

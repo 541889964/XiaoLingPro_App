@@ -109,7 +109,12 @@ public class FoliaStageView extends View implements SensorEventListener {
     private final float[] angleChg = new float[3];
     private final float[] accBase = new float[3];
     private float tgtX = 0f, tgtY = 0f;      // 目标：x>0 手机往右转，y>0 抬头（屏幕上沿往后仰）
-    private float curX = 0f, curY = 0f;      // 平滑后的实际视差
+    private float curX = 0f, curY = 0f;      // 弹簧平滑后的实际视差
+    private float tgtR = 0f, curR = 0f;      // 歪头（绕 Z 轴）轻微滚转
+    private float rawX = 0f, rawY = 0f, rawR = 0f;
+    private float velX = 0f, velY = 0f, velR = 0f;   // 弹簧速度，做带少许液态回弹的悬浮感
+    private final float[] remapMat = new float[9];
+    private int lastRotation = -1;
     private long frameAt = 0L;               // 上一帧时刻（算平滑 dt）
     private final Camera cam3d = new Camera();
     private final Matrix mat3d = new Matrix();
@@ -800,6 +805,7 @@ public class FoliaStageView extends View implements SensorEventListener {
             if (s != null) {
                 useAccel = false;
                 rotReady = false;
+                rawX = rawY = rawR = tgtX = tgtY = tgtR = 0f;
                 if (sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)) {
                     sensorOn = true;
                     return;
@@ -832,22 +838,49 @@ public class FoliaStageView extends View implements SensorEventListener {
         if (type == Sensor.TYPE_GAME_ROTATION_VECTOR || type == Sensor.TYPE_ROTATION_VECTOR) {
             if (e.values.length < 3) return;
             SensorManager.getRotationMatrixFromVector(rotMat, e.values);
+            // 跟随屏幕旋转重映射显示坐标轴，横屏/倒屏时左右上下不会反、也不会失灵
+            int rotation = 0;
+            try {
+                android.view.Display d = getDisplay();
+                if (d != null) rotation = d.getRotation();
+            } catch (Exception ignored) {
+            }
+            if (rotation != lastRotation) {
+                lastRotation = rotation;
+                rotReady = false;
+                rawX = rawY = rawR = 0f;
+            }
+            if (rotation != android.view.Surface.ROTATION_0) {
+                int axisX = android.view.Surface.ROTATION_90 == rotation ? SensorManager.AXIS_Y
+                        : (android.view.Surface.ROTATION_270 == rotation ? SensorManager.AXIS_MINUS_Y : SensorManager.AXIS_MINUS_X);
+                int axisY = android.view.Surface.ROTATION_90 == rotation ? SensorManager.AXIS_MINUS_X
+                        : (android.view.Surface.ROTATION_270 == rotation ? SensorManager.AXIS_X : SensorManager.AXIS_MINUS_Y);
+                if (SensorManager.remapCoordinateSystem(rotMat, axisX, axisY, remapMat)) {
+                    System.arraycopy(remapMat, 0, rotMat, 0, 9);
+                }
+            }
             if (!rotReady) {
                 System.arraycopy(rotMat, 0, baseMat, 0, 9);
                 rotReady = true;
                 return;
             }
-            // 相对基准姿态的转角（弧度）。注意 AOSP getAngleChange 的输出顺序是
-            // 「绕 Z、绕 X、绕 Y」三轴的内在转角：angleChg[0]=绕Z(歪头)，[1]=绕X(俯仰)，[2]=绕Y(左右转)。
-            // （核对过 AOSP 源码：rd = prevR^T·R，yaw 绕 +Y 正角 → [2]=+，俯仰绕 +X 正角 → [1]=−）
             SensorManager.getAngleChange(angleChg, rotMat, baseMat);
-            // 往右转 = 绕 +Y 负角，取反后 tgtX>0 表示「手机往右转」→ 舞台反向往左 (见 onDraw)
-            float nx = clamp(-angleChg[2] / 0.36f, -1f, 1f);
-            // 上沿朝后仰（屏幕朝上 / 像抬头看远方）= 绕 +X 负角，取反后 tgtY>0
-            float ny = clamp(-angleChg[1] / 0.36f, -1f, 1f);
-            tgtX += (nx - tgtX) * 0.62f;
-            tgtY += (ny - tgtY) * 0.62f;
-            if (Math.abs(tgtX - curX) > 0.002f || Math.abs(tgtY - curY) > 0.002f) invalidate();
+            // 0.44rad(约25°)打满：小幅倾斜就能看出立体视差，大幅也不会翻出画面
+            float nx = shapeGyro(-angleChg[2] / 0.44f);
+            float ny = shapeGyro(-angleChg[1] / 0.44f);
+            float nr = shapeGyro(-angleChg[0] / 0.55f);
+            // 只做极轻的传感器去噪；主要顺滑交给 onDraw 里的帧率无关弹簧（事件快慢都不抖）
+            float k = type == Sensor.TYPE_GAME_ROTATION_VECTOR ? 0.48f : 0.30f;
+            rawX += (nx - rawX) * k;
+            rawY += (ny - rawY) * k;
+            rawR += (nr - rawR) * k;
+            tgtX = clamp(rawX, -1f, 1f);
+            tgtY = clamp(rawY, -1f, 1f);
+            tgtR = clamp(rawR, -1f, 1f);
+            if (Math.abs(tgtX - curX) > 0.0015f || Math.abs(tgtY - curY) > 0.0015f
+                    || Math.abs(tgtR - curR) > 0.0015f) {
+                invalidate();
+            }
         } else if (type == Sensor.TYPE_ACCELEROMETER) {
             if (e.values.length < 3) return;
             float g = SensorManager.GRAVITY_EARTH;
@@ -860,12 +893,25 @@ public class FoliaStageView extends View implements SensorEventListener {
             }
             float ax = e.values[0] / g - accBase[0];
             float az = e.values[2] / g - accBase[2];
-            float nx = clamp(-ax * 2.2f, -1f, 1f);     // 往右倾 → 舞台往左
-            float ny = clamp(az * 2.2f, -1f, 1f);      // 上沿后仰 → 像抬头
-            tgtX += (nx - tgtX) * 0.22f;
-            tgtY += (ny - tgtY) * 0.22f;
+            float nx = shapeGyro(-ax * 2.5f);     // 往右倾 → 舞台往左
+            float ny = shapeGyro(az * 2.5f);      // 上沿后仰 → 像抬头
+            rawX += (nx - rawX) * 0.22f;
+            rawY += (ny - rawY) * 0.22f;
+            tgtX = clamp(rawX, -1f, 1f);
+            tgtY = clamp(rawY, -1f, 1f);
             if (Math.abs(tgtX - curX) > 0.002f || Math.abs(tgtY - curY) > 0.002f) invalidate();
         }
+    }
+
+    /** 死区（3.5% 忽略手持微颤）+ 柔化响应曲线：小幅好操控，大幅有张力。 */
+    private static float shapeGyro(float v) {
+        float x = clamp(v, -1.2f, 1.2f);
+        float a = Math.abs(x);
+        float dz = 0.035f;
+        if (a <= dz) return 0f;
+        float u = Math.min(1.2f, (a - dz) / (1f - dz));
+        float shaped = (float) Math.pow(u, 1.12f);
+        return x < 0f ? -shaped : shaped;
     }
 
     @Override
@@ -965,12 +1011,28 @@ public class FoliaStageView extends View implements SensorEventListener {
         float lineEndV = idx < lineEnd.length ? lineEnd[idx] : lineStart + 3000;
         float sungFrac = clamp((t - lineStart) / Math.max(1f, lineEndV - lineStart), 0f, 1f);
 
-        // ── 陀螺仪跟随（帧率无关指数平滑，τ≈85ms）──
-        float follow = 1f - (float) Math.exp(-fdt / 85f);
-        curX += (tgtX - curX) * follow;
-        curY += (tgtY - curY) * follow;
-        if (Math.abs(tgtX - curX) < 0.0015f) curX = tgtX;
-        if (Math.abs(tgtY - curY) < 0.0015f) curY = tgtY;
+        // ── 陀螺仪悬浮：帧率无关的液态弹簧（有跟手、有轻微惯性回弹、不抖）──
+        float remain = Math.min(0.048f, fdt / 1000f);
+        final float springK = 430f, springDamp = 37f;
+        while (remain > 0.0001f) {
+            float h = Math.min(0.012f, remain);
+            remain -= h;
+            float axx = (tgtX - curX) * springK - velX * springDamp;
+            float ayy = (tgtY - curY) * springK - velY * springDamp;
+            float arr = (tgtR - curR) * 320f - velR * 34f;
+            velX += axx * h;
+            velY += ayy * h;
+            velR += arr * h;
+            curX += velX * h;
+            curY += velY * h;
+            curR += velR * h;
+        }
+        if (Math.abs(tgtX - curX) < 0.0012f && Math.abs(velX) < 0.012f) { curX = tgtX; velX = 0f; }
+        if (Math.abs(tgtY - curY) < 0.0012f && Math.abs(velY) < 0.012f) { curY = tgtY; velY = 0f; }
+        if (Math.abs(tgtR - curR) < 0.0012f && Math.abs(velR) < 0.012f) { curR = tgtR; velR = 0f; }
+        curX = clamp(curX, -1.08f, 1.08f);
+        curY = clamp(curY, -1.08f, 1.08f);
+        curR = clamp(curR, -1.05f, 1.05f);
 
         // ── 触摸拖拽惯性 + 回弹：没有陀螺仪也能转着看 3D ──
         if (!dragActive) {
@@ -1000,12 +1062,12 @@ public class FoliaStageView extends View implements SensorEventListener {
         float baseYaw = playing ? (o1 * 4.2f + o2 * 1.6f) : -4.0f;
         float basePitch = playing ? ((float) Math.cos(orbitPhase / 13700f) * 2.0f) : 2.0f;
         float kick = 0f;
-        float yawDeg = clamp(baseYaw + curX * 15f + dragYaw, -26f, 26f);
-        float pitchDeg = clamp(basePitch - curY * 9f + dragPitch, -14f, 14f);
+        float yawDeg = clamp(baseYaw + curX * 18f + dragYaw, -28f, 28f);
+        float pitchDeg = clamp(basePitch - curY * 10.5f + dragPitch, -16f, 16f);
         float nyaw = yawDeg / 16f;
         float npitch = pitchDeg / 10f;
-        float shiftX = -nyaw * w * 0.042f;        // 往右转 → 画面往左（反向视差）
-        float shiftY = npitch * h * 0.018f;
+        float shiftX = -nyaw * w * 0.050f + curR * w * 0.010f;    // 往右转 → 画面往左（反向视差）+ 轻微歪头横移
+        float shiftY = npitch * h * 0.022f;
         float stageX = cx + sungFrac * w * 0.012f + shiftX * 0.18f;  // 底光跟随整句进度轻移
         float breathe = 0f;   // 主句文字不做持续上下浮动：稳住基线，读起来才精致
 
@@ -1054,8 +1116,8 @@ public class FoliaStageView extends View implements SensorEventListener {
 
         float step = 0.95f * density;
         // 投影方向跟着陀螺仪/拖拽走：转动手机时字厚挤出方向一起偏，3D 更真
-        float exK = clamp(0.80f + curX * 0.80f + dragYaw * 0.015f, 0.35f, 1.45f);
-        float eyK = clamp(1.12f - curY * 0.65f, 0.65f, 1.55f);
+        float exK = clamp(0.80f + curX * 0.86f + curR * 0.26f + dragYaw * 0.015f, 0.32f, 1.50f);
+        float eyK = clamp(1.12f - curY * 0.72f, 0.60f, 1.60f);
         for (int k = EXTRUDE_LAYERS; k >= 1; k--) {
             drawDepth(c, cx + step * k * exK, stageCy + step * k * eyK,
                     inAlpha * (0.42f - 0.065f * k), inScale);
@@ -1105,7 +1167,8 @@ public class FoliaStageView extends View implements SensorEventListener {
             if (sys < volHudUntil - 60) postInvalidateOnAnimation();
         }
         // 播放中 / 入场 / 余光 / 滑动未停 / 视差或拖拽回弹未停 → 继续逐帧；静止后不空转
-        boolean settling = scrollPos != idx || curX != tgtX || curY != tgtY
+        boolean settling = scrollPos != idx || curX != tgtX || curY != tgtY || curR != tgtR
+                || velX != 0f || velY != 0f || velR != 0f
                 || dragYaw != 0f || dragPitch != 0f;
         if (isShown() && (clock.isPlaying() || lineIn < 1f || peakGlow > 0.02f || settling)) {
             postInvalidateOnAnimation();
