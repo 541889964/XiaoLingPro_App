@@ -44,11 +44,14 @@ public final class AiSpeaker {
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "xl-voice");
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-        t.setDaemon(true);
-        return t;
+    private final ExecutorService pool = Executors.newFixedThreadPool(3, new java.util.concurrent.ThreadFactory() {
+        private int n = 0;
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "xl-voice-" + (++n));
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            t.setDaemon(true);
+            return t;
+        }
     });
     private final File cacheDir;
 
@@ -67,6 +70,9 @@ public final class AiSpeaker {
     private MediaPlayer standby;
     private int standbyIdx = -1;
     private File standbyFile;
+    private final java.util.Map<Integer, File> readyFiles = new java.util.HashMap<>();
+    private final java.util.Set<Integer> prefetching = new java.util.HashSet<>();
+    private int prefetchGen = -1;
     private long partDuration = 0L;
     private long partStartAt = 0L;
     private boolean active = false;
@@ -236,11 +242,22 @@ public final class AiSpeaker {
             standbyFile = null;
         }
         if (ready != null && !sysMode) {
+            readyFiles.remove(idx);
+            prefetching.remove(idx);
             beginWithPlayer(myGen, ready, idx, style, true);
             return;
         }
         if (ready != null) {
             try { ready.release(); } catch (Exception ignored) {}
+        }
+        File cached = readyFiles.remove(idx);
+        prefetching.remove(idx);
+        if (cached != null && cached.exists() && cached.length() >= 800) {
+            MediaPlayer mp = newPlayer(cached);
+            if (mp != null) {
+                beginWithPlayer(myGen, mp, idx, style, false);
+                return;
+            }
         }
         fetchThenPlay(myGen, idx, style);
     }
@@ -331,26 +348,40 @@ public final class AiSpeaker {
             return;
         }
         scheduleTick(40);
-        if (idx + 1 < parts.size()) prefetch(myGen, idx + 1, styleOf(parts.get(idx + 1)));
+        // 克隆合成比朗读慢：同时预热后面两句，尽量把句间空档压到最小
+        for (int k = 1; k <= 2; k++) {
+            int ni = idx + k;
+            if (ni < parts.size()) prefetch(myGen, ni, styleOf(parts.get(ni)));
+        }
     }
 
-    /** 提前把下一句的音频取回来并 prepare 好，当前句一结束就能立刻出声。 */
+    /** 提前把后续句子的音频取回来缓存；紧邻下一句还会预先 prepare 好播放器，当前句一结束立刻出声。 */
     private void prefetch(final int myGen, final int idx, final Style style) {
         if (myGen != gen || destroyed || idx >= parts.size()) return;
         if (standby != null && standbyIdx == idx) return;
+        if (prefetchGen != myGen) {
+            prefetchGen = myGen;
+            prefetching.clear();
+            readyFiles.clear();
+        }
+        if (readyFiles.containsKey(idx) || prefetching.contains(idx)) return;
+        prefetching.add(idx);
         final String chunk = parts.get(idx);
         pool.execute(() -> {
             File f = synth(chunk, style, myGen);
-            if (f == null || !f.exists() || f.length() < 800) return;
-            final File ready = f;
             main.post(() -> {
-                if (myGen != gen || destroyed || !active) return;
-                if (standby != null) return;
-                MediaPlayer mp = newPlayer(ready);
+                if (myGen != gen) return;
+                prefetching.remove(idx);
+                if (destroyed || !active) return;
+                if (f == null || !f.exists() || f.length() < 800) return;
+                readyFiles.put(idx, f);
+                if (standby != null || standbyIdx == idx) return;
+                if (idx != partIdx + 1) return;
+                MediaPlayer mp = newPlayer(f);
                 if (mp == null) return;
                 standby = mp;
                 standbyIdx = idx;
-                standbyFile = ready;
+                standbyFile = f;
                 mp.setOnPreparedListener(m -> {
                     // 预热的播放器只需要准备好，等当前句结束后由 next() 直接 start
                     if (myGen != gen || destroyed) release(m);
@@ -549,6 +580,8 @@ public final class AiSpeaker {
         standbyIdx = -1;
         standbyFile = null;
         release(s);
+        readyFiles.clear();
+        prefetching.clear();
         if (sysMode) {
             try { if (sys != null) sys.stop(); } catch (Exception ignored) {}
         }
@@ -631,10 +664,10 @@ public final class AiSpeaker {
             if (end) {
                 addPart(out, t.substring(start, i + 1));
                 start = i + 1;
-            } else if (i - start >= 26 && (ch == '，' || ch == ',' || ch == '、')) {
+            } else if (i - start >= 14 && (ch == '，' || ch == ',' || ch == '、')) {
                 addPart(out, t.substring(start, i + 1));
                 start = i + 1;
-            } else if (i - start >= 42) {
+            } else if (i - start >= 26) {
                 addPart(out, t.substring(start, i + 1));
                 start = i + 1;
             }

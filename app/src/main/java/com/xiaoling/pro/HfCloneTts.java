@@ -18,6 +18,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okio.BufferedSource;
 
 /**
  * 公共音色克隆链路（无需密钥）。
@@ -37,7 +38,7 @@ public final class HfCloneTts {
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
 
@@ -116,7 +117,7 @@ public final class HfCloneTts {
         final String clean = text.replaceAll("[\\x00-\\x08\\x0b-\\x1f]", " ").trim();
         if (clean.isEmpty()) return null;
         try {
-            File cache = new File(cacheDir(c), md5(clean + "|32|1.4|3.0") + ".wav");
+            File cache = new File(cacheDir(c), md5(clean + "|16|1.4|3.0|ref2") + ".wav");
             if (cache.exists() && cache.length() > 1024) return cache;
 
             String ref = ensureReference(c);
@@ -131,7 +132,7 @@ public final class HfCloneTts {
             JSONArray data = new JSONArray();
             data.put(fileData);
             data.put(clean);
-            data.put(32);
+            data.put(16); // 16 步：实测比 32 步快一倍，音色相近
             data.put(1.4);
             data.put(3.0);
             JSONObject payload = new JSONObject();
@@ -201,46 +202,40 @@ public final class HfCloneTts {
     }
 
     private static String pollResult(String eventId) {
-        // 公共 CPU 演示空间较慢，最多等约 24 秒；超时就回退 Edge，不让整段朗读卡住
-        for (int i = 0; i < 12; i++) {
-            try {
-                Thread.sleep(2000);
-            } catch (InterruptedException ie) {
-                return null;
-            }
+        Response resp = null;
+        try {
             Request req = new Request.Builder()
                     .url(BASE + "/gradio_api/call/generate/" + eventId)
                     .get()
                     .build();
-            Response resp;
-            try {
-                resp = HTTP.newCall(req).execute();
-            } catch (Exception e) {
-                continue;
-            }
-            try {
-                String body = resp.body() == null ? "" : resp.body().string();
-                if (body.contains("error") && !body.contains("complete")) return null;
-                if (!body.contains("complete")) continue;
-                // SSE 里最后一段 data: 是结果 JSON
-                String last = "";
-                for (String line : body.split("\n")) {
-                    if (line.startsWith("data:")) last = line.substring(5).trim();
+            resp = HTTP.newCall(req).execute();
+            if (!resp.isSuccessful() || resp.body() == null) return null;
+            String event = "";
+            BufferedSource src = resp.body().source();
+            String line;
+            while ((line = src.readUtf8Line()) != null) {
+                if (line.startsWith("event:")) {
+                    event = line.substring(6).trim();
+                    if ("error".equals(event)) return null;
+                } else if (line.startsWith("data:")) {
+                    if (!"complete".equals(event)) continue;
+                    String d = line.substring(5).trim();
+                    if (d.isEmpty() || "null".equals(d)) return null;
+                    JSONArray arr = new JSONArray(d);
+                    if (arr.length() == 0) return null;
+                    JSONObject a = arr.optJSONObject(0);
+                    if (a == null) return null;
+                    String url = a.optString("url", "");
+                    String path = a.optString("path", "");
+                    if (url != null && !url.isEmpty()) return url;
+                    if (path != null && !path.isEmpty()) return BASE + "/gradio_api/file=" + path;
+                    return null;
                 }
-                if (last.isEmpty()) continue;
-                JSONArray arr = new JSONArray(last);
-                if (arr.length() == 0) continue;
-                JSONObject a = arr.optJSONObject(0);
-                if (a == null) continue;
-                String url = a.optString("url", "");
-                String path = a.optString("path", "");
-                if (url != null && !url.isEmpty()) return url;
-                if (path != null && !path.isEmpty()) return BASE + "/gradio_api/file=" + path;
-            } catch (Throwable t) {
-                return null;
-            } finally {
-                resp.close();
             }
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (resp != null) resp.close();
         }
         return null;
     }
