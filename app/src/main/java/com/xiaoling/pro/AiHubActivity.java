@@ -16,8 +16,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -71,9 +69,10 @@ public class AiHubActivity extends AppCompatActivity {
     private AiPetView headerOrb, heroOrb;
 
     private AiSpeaker speaker;
-    private SpeechRecognizer speechRecognizer;
+    private LocalAsr localAsr;
+    private LocalAsr.Listener asrListener;
     private boolean listening = false;
-    private boolean suppressVoiceResult = false;
+    private boolean voiceStopping = false;
     private boolean voiceTurn = false;
     private boolean pendingStartVoice = false;
     private ImageView micBtn;
@@ -104,6 +103,8 @@ public class AiHubActivity extends AppCompatActivity {
         updateStatus();
         ui.post(this::askMicIfRequested);
         speaker = new AiSpeaker(this);
+        localAsr = LocalAsr.get(this);
+        localAsr.prepare();
     }
 
     private void edgeToEdge() {
@@ -214,6 +215,7 @@ public class AiHubActivity extends AppCompatActivity {
                 stopVoice();
                 return;
             }
+            if (voiceStopping) return;
             if (busy) {
                 toast("等小灵说完再说话，或者先点 ■ 停止");
                 return;
@@ -997,9 +999,9 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.WEB));
         box.addView(settingSwitchRow("读取播放上下文", "让 AI 知道你正在听什么、最近喜欢什么",
                 AiSettings.CONTEXT));
-        box.addView(settingSwitchRow("朗读回复", "用拟人女声朗读回复（在线真人女声，断网自动切本机女声）",
+        box.addView(settingSwitchRow("朗读回复", "用微软晓晓神经女声朗读回复（自然真人感；不通时自动切备用女声，不哑火）",
                 AiSettings.SPEAK));
-        box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启：点一下直接说话，说完再点一下或按住松开发送；拖动会撒娇、歪头、Q弹落地，不打开聊天窗",
+        box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置离线中文语音包：点一下直接说话，停顿自动发送或再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗",
                 AiSettings.BUBBLE));
 
         View div = new View(this);
@@ -1457,7 +1459,7 @@ public class AiHubActivity extends AppCompatActivity {
     }
 
     private void startVoice() {
-        if (listening) return;
+        if (listening || voiceStopping) return;
         if (busy) {
             toast("等小灵说完再说话，或者先点 ■ 停止");
             return;
@@ -1468,195 +1470,117 @@ public class AiHubActivity extends AppCompatActivity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERM);
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            // 极少数机型没有内置语音识别服务：退回系统识别弹窗
-            startVoiceIntentFallback();
-            return;
-        }
         hideKeyboard();
-        try {
-            if (speechRecognizer == null) {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        localAsr = LocalAsr.get(this);
+        asrListener = new LocalAsr.Listener() {
+            @Override
+            public void onLoading(boolean loading) {
+                if (listening && loading) setVoiceLive("正在准备内置语音…");
             }
-            speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override
-                public void onReadyForSpeech(Bundle params) {
-                    if (listening) setVoiceLive("我在听，请说…");
-                }
 
-                @Override
-                public void onBeginningOfSpeech() {
-                    if (listening) setVoiceLive("正在听你说…");
-                }
+            @Override
+            public void onReady() {
+                if (listening || voiceStopping) setVoiceLive("我在听，请说…");
+            }
 
-                @Override
-                public void onRmsChanged(float rmsdB) {
-                    if (!listening || micBtn == null || micPulseUp) return;
-                    float amp = Math.max(0f, Math.min(0.10f, rmsdB / 55f));
-                    micBtn.setScaleX(1.02f + amp);
-                    micBtn.setScaleY(1.02f + amp);
+            @Override
+            public void onPartial(String text) {
+                if (!(listening || voiceStopping)) return;
+                if (text == null || text.trim().isEmpty()) return;
+                String p = text.trim();
+                setVoiceLive("正在听：" + p);
+                if (etInput != null) {
+                    etInput.setText(p);
+                    etInput.setSelection(p.length());
                 }
+            }
 
-                @Override
-                public void onBufferReceived(byte[] buffer) {
-                }
-
-                @Override
-                public void onEndOfSpeech() {
-                    setVoiceLive("正在识别…");
-                }
-
-                @Override
-                public void onError(int error) {
-                    if (suppressVoiceResult) {
-                        suppressVoiceResult = false;
-                        return;
-                    }
-                    boolean was = listening;
-                    finishVoiceUi();
-                    setVoiceLive(null);
+            @Override
+            public void onFinal(String text) {
+                String t = text == null ? "" : text.trim();
+                finishVoiceUi();
+                setVoiceLive(null);
+                voiceStopping = false;
+                if (!t.isEmpty()) {
+                    if (etInput != null) etInput.setText(t);
+                    voiceTurn = true;
+                    sendText(t);
+                } else {
                     voiceTurn = false;
-                    if (was) {
-                        if (etInput != null) etInput.setText("");
-                        String msg;
-                        switch (error) {
-                            case SpeechRecognizer.ERROR_NO_MATCH:
-                            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                                msg = "没听清，再说一次";
-                                break;
-                            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                                msg = "没有麦克风权限，无法语音输入";
-                                break;
-                            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                                msg = "语音识别正忙，等会儿再试";
-                                break;
-                            case SpeechRecognizer.ERROR_NETWORK:
-                            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                            case SpeechRecognizer.ERROR_SERVER:
-                                msg = "语音识别网络不好，再试一次";
-                                break;
-                            case SpeechRecognizer.ERROR_AUDIO:
-                                msg = "麦克风没收到声音，检查一下麦克风";
-                                break;
-                            default:
-                                msg = "没听清，再说一次（" + error + "）";
-                                break;
-                        }
-                        toast(msg);
-                    }
+                    toast("没听清，再说一次");
                 }
+            }
 
-                @Override
-                public void onResults(Bundle results) {
-                    if (suppressVoiceResult) {
-                        suppressVoiceResult = false;
-                        return;
-                    }
-                    ArrayList<String> res = results == null ? null
-                            : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    String text = "";
-                    if (res != null) {
-                        for (String r : res) {
-                            if (r != null && !r.trim().isEmpty()) {
-                                text = r.trim();
-                                break;
-                            }
-                        }
-                    }
-                    finishVoiceUi();
-                    setVoiceLive(null);
-                    if (!text.isEmpty()) {
-                        etInput.setText(text);
-                        voiceTurn = true;
-                        sendText(text);
-                    } else {
-                        voiceTurn = false;
-                        toast("没听清，再说一次");
-                    }
+            @Override
+            public void onError(String message) {
+                boolean was = listening || voiceStopping;
+                finishVoiceUi();
+                setVoiceLive(null);
+                voiceStopping = false;
+                voiceTurn = false;
+                if (was) {
+                    if (etInput != null) etInput.setText("");
+                    String msg = message == null || message.trim().isEmpty() ? "没听清，再说一次" : message.trim();
+                    toast(msg);
                 }
+            }
 
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                    if (suppressVoiceResult) return;
-                    ArrayList<String> res = partialResults == null ? null
-                            : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (res != null && !res.isEmpty() && res.get(0) != null) {
-                        String p = res.get(0).trim();
-                        if (!p.isEmpty()) {
-                            setVoiceLive("正在听：" + p);
-                            if (etInput != null) etInput.setText(p);
-                        }
-                    }
-                }
-
-                @Override
-                public void onEvent(int eventType, Bundle params) {
-                }
-            });
-
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN");
-            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900);
-            suppressVoiceResult = false;
+            @Override
+            public void onLevel(float lvl) {
+                if (!(listening || voiceStopping) || micBtn == null) return;
+                if (micPulseUp) return;
+                float amp = Math.max(0f, Math.min(0.10f, lvl * 0.10f));
+                micBtn.setScaleX(1.02f + amp);
+                micBtn.setScaleY(1.02f + amp);
+            }
+        };
+        try {
             voiceTurn = false;
+            voiceStopping = false;
             listening = true;
             if (speaker != null) speaker.stop();
             styleMicListening();
             startMicPulse();
-            setVoiceLive("正在听，请说…");
+            setVoiceLive("正在准备内置语音…");
             if (etInput != null) etInput.setHint("正在听你说…");
-            speechRecognizer.startListening(i);
+            localAsr.start(asrListener, true);
         } catch (Exception e) {
-            suppressVoiceResult = true;
             finishVoiceUi();
             setVoiceLive(null);
+            voiceStopping = false;
             toast("语音输入启动失败，稍后再试");
         }
     }
 
-    /** 第二次点麦克风：停止收音，系统会立刻回传识别结果并自动发送。 */
+    /** 第二次点麦克风：停止收音，内置离线模型会立刻出最终结果并自动发送。 */
     private void stopVoice() {
         if (!listening) return;
         listening = false;
+        voiceStopping = true;
         stopMicPulse();
         styleMicIdle();
         hideKeyboard();
         try {
-            if (speechRecognizer != null) speechRecognizer.stopListening();
+            if (localAsr != null) localAsr.stop();
         } catch (Exception ignored) {
         }
         setVoiceLive("正在识别…");
     }
 
     private void cancelListening() {
-        if (listening || speechRecognizer != null) suppressVoiceResult = true;
+        boolean had = listening || voiceStopping || (localAsr != null && localAsr.isListening());
+        listening = false;
+        voiceStopping = false;
+        if (had) {
+            try {
+                if (localAsr != null) localAsr.cancel();
+            } catch (Exception ignored) {
+            }
+        }
         stopMicPulse();
         styleMicIdle();
-        listening = false;
         setVoiceLive(null);
         if (etInput != null) etInput.setHint("问小灵，或者说「放一首…」");
-        try {
-            if (speechRecognizer != null) speechRecognizer.cancel();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void startVoiceIntentFallback() {
-        try {
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "对小灵说");
-            startActivityForResult(i, REQ_VOICE);
-        } catch (Exception e) {
-            toast("本机没有可用的语音识别服务，请在系统设置里启用语音识别");
-        }
     }
 
     @Override
@@ -1693,22 +1617,6 @@ public class AiHubActivity extends AppCompatActivity {
         }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_VOICE && resultCode == RESULT_OK && data != null) {
-            ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (res != null && !res.isEmpty()) {
-                String t = res.get(0);
-                if (t != null && !t.trim().isEmpty()) {
-                    etInput.setText(t);
-                    voiceTurn = true;
-                    sendText(t);
-                }
-            }
-        }
-    }
-
     private void speak(String text) {
         if (speaker == null || text == null || text.trim().isEmpty()) return;
         speaker.speak(text);
@@ -1736,13 +1644,10 @@ public class AiHubActivity extends AppCompatActivity {
         stopTyping();
         ui.removeCallbacksAndMessages(null);
         try {
-            if (speechRecognizer != null) {
-                speechRecognizer.cancel();
-                speechRecognizer.destroy();
-            }
+            if (localAsr != null) localAsr.cancel();
         } catch (Exception ignored) {
         }
-        speechRecognizer = null;
+        asrListener = null;
         if (speaker != null) {
             speaker.shutdown();
             speaker = null;

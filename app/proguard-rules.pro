@@ -30,3 +30,10 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# ---- Vosk 离线语音识别 / JNA ----
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-dontwarn org.vosk.**
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**

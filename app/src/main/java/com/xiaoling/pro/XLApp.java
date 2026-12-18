@@ -37,6 +37,11 @@ public class XLApp extends Application {
         GlassDrawable.load(this);
         // 桌宠语音助手默认内置并自动就位：已有悬浮窗权限就直接拉起，不需要用户去设置里手动开启
         PetBootstrap.ensureStarted(this);
+        // 启动就在后台解压并加载内置离线中文语音包，第一次点桌宠/麦克风不用等下载或加载
+        try {
+            if (AiSettings.on(this, AiSettings.BUBBLE)) LocalAsr.get(this).prepare();
+        } catch (Throwable ignored) {
+        }
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle b) {

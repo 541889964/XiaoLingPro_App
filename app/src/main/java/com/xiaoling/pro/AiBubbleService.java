@@ -21,8 +21,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -107,7 +105,8 @@ public class AiBubbleService extends Service {
     private AiTask currentTask;
 
     // 语音识别
-    private SpeechRecognizer recognizer;
+    private LocalAsr localAsr;
+    private LocalAsr.Listener asrListener;
     private boolean listening = false;
     private boolean gotResult = false;
     private boolean suppressResult = false;
@@ -161,13 +160,11 @@ public class AiBubbleService extends Service {
         prewarmRecognizer();
     }
 
-    /** 提前把系统语音识别服务绑好，第一次点桌宠就不用等冷启动，也不需要手动去开任何开关。 */
+    /** 提前把内置离线语音模型准备好，第一次点桌宠就能直接说，不依赖系统语音服务。 */
     private void prewarmRecognizer() {
         try {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
-            if (recognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            }
+            localAsr = LocalAsr.get(this);
+            localAsr.prepare();
         } catch (Exception ignored) {
         }
     }
@@ -1419,7 +1416,7 @@ public class AiBubbleService extends Service {
             toast("正在解析抖音链接，稍等一下");
             return;
         }
-        if (listening) return;
+        if (listening || voiceStopping) return;
         if (busy) cancelGeneration();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             voiceHoldMode = false;
@@ -1428,156 +1425,84 @@ public class AiBubbleService extends Service {
             openAiHub(true);
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            String msg = "本机没有可用的语音识别服务，请在系统设置里启用语音识别";
-            toast(msg);
-            if (!panelOpen) showCaption("⚠ " + msg, 5000);
-            return;
-        }
         hideCaptionIfNeededBeforeVoice();
+        localAsr = LocalAsr.get(this);
+        asrListener = new LocalAsr.Listener() {
+            @Override
+            public void onLoading(boolean loading) {
+                if (destroyed) return;
+                if (loading && listening) setVoiceHint("正在准备内置语音…");
+            }
+
+            @Override
+            public void onReady() {
+                if (destroyed) return;
+                if (listening || voiceStopping) {
+                    setVoiceHint(voiceHoldMode ? "我在听，请说…松开就发送" : "我在听，请说…说完再点一下或停两秒自动发送");
+                }
+            }
+
+            @Override
+            public void onPartial(String text) {
+                if (destroyed) return;
+                if ((listening || voiceStopping) && text != null && !text.trim().isEmpty()) {
+                    setVoiceHint("正在听：" + text.trim());
+                }
+            }
+
+            @Override
+            public void onFinal(String text) {
+                if (destroyed) return;
+                String t = text == null ? "" : text.trim();
+                gotResult = true;
+                listening = false;
+                voiceStopping = false;
+                setVoiceUi(false);
+                voiceHoldMode = false;
+                if (!t.isEmpty()) {
+                    sendText(t);
+                } else {
+                    toast("没听清，再说一次");
+                    if (!panelOpen) showCaption("⚠ 没听清，再说一次", 2600);
+                }
+            }
+
+            @Override
+            public void onError(String message) {
+                if (destroyed) return;
+                boolean was = listening || voiceStopping;
+                listening = false;
+                voiceStopping = false;
+                setVoiceUi(false);
+                voiceHoldMode = false;
+                if (!was) return;
+                String msg = message == null || message.trim().isEmpty() ? "没听清，再说一次" : message.trim();
+                toast(msg);
+                if (!panelOpen) showCaption("⚠ " + msg, 3000);
+            }
+
+            @Override
+            public void onLevel(float lvl) {
+                if (destroyed) return;
+                if (!listening && !voiceStopping) return;
+                float v = Math.max(0f, Math.min(1f, lvl));
+                if (pet != null) pet.setVoiceLevel(v);
+                if (avatar != null) {
+                    avatar.setScaleX(1f + v * 0.06f);
+                    avatar.setScaleY(1f + v * 0.06f);
+                }
+            }
+        };
         try {
-            if (recognizer == null) recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizer.setRecognitionListener(new RecognitionListener() {
-                @Override
-                public void onReadyForSpeech(Bundle params) {
-                    if (listening) setVoiceHint(voiceHoldMode ? "我在听，请说…松开就发送" : "我在听，请说…说完再点一下");
-                }
-
-                @Override
-                public void onBeginningOfSpeech() {
-                    if (listening) setVoiceHint("正在听你说…");
-                }
-
-                @Override
-                public void onRmsChanged(float rmsdB) {
-                    if (!listening) return;
-                    float lvl = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f));
-                    if (pet != null) pet.setVoiceLevel(lvl);
-                    if (avatar != null) {
-                        avatar.setScaleX(1f + lvl * 0.06f);
-                        avatar.setScaleY(1f + lvl * 0.06f);
-                    }
-                }
-
-                @Override
-                public void onBufferReceived(byte[] buffer) {
-                }
-
-                @Override
-                public void onEndOfSpeech() {
-                    setVoiceHint("正在识别…");
-                }
-
-                @Override
-                public void onError(int error) {
-                    if (suppressResult) {
-                        suppressResult = false;
-                        voiceStopping = false;
-                        return;
-                    }
-                    boolean wasListening = listening || voiceStopping;
-                    listening = false;
-                    voiceStopping = false;
-                    setVoiceUi(false);
-                    if (wasListening) {
-                        String msg;
-                        switch (error) {
-                            case SpeechRecognizer.ERROR_NO_MATCH:
-                            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                                msg = "没听清，再说一次";
-                                break;
-                            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                                msg = "没有录音权限，无法语音输入";
-                                break;
-                            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                                msg = "语音识别正忙，等会儿再试";
-                                break;
-                            case SpeechRecognizer.ERROR_NETWORK:
-                            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                            case SpeechRecognizer.ERROR_SERVER:
-                                msg = "语音识别网络不好，再试一次";
-                                break;
-                            case SpeechRecognizer.ERROR_AUDIO:
-                                msg = "麦克风没收到声音，检查一下麦克风";
-                                break;
-                            default:
-                                msg = "语音识别失败（" + error + "）";
-                                break;
-                        }
-                        voiceHoldMode = false;
-                        toast(msg);
-                        if (!panelOpen) showCaption("⚠ " + msg, 2800);
-                    }
-                }
-
-                @Override
-                public void onResults(Bundle results) {
-                    if (suppressResult) {
-                        suppressResult = false;
-                        voiceStopping = false;
-                        return;
-                    }
-                    ArrayList<String> res = results == null ? null
-                            : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    String text = "";
-                    if (res != null) {
-                        for (String r : res) {
-                            if (r != null && !r.trim().isEmpty()) {
-                                text = r.trim();
-                                break;
-                            }
-                        }
-                    }
-                    gotResult = true;
-                    listening = false;
-                    voiceStopping = false;
-                    setVoiceUi(false);
-                    voiceHoldMode = false;
-                    if (!text.isEmpty()) {
-                        sendText(text);
-                    } else {
-                        voiceHoldMode = false;
-                        toast("没听清，再说一次");
-                        if (!panelOpen) showCaption("⚠ 没听清，再说一次", 2600);
-                    }
-                }
-
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                    if (suppressResult) return;
-                    ArrayList<String> res = partialResults == null ? null
-                            : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (res != null && !res.isEmpty() && res.get(0) != null) {
-                        String p = res.get(0).trim();
-                        if (!p.isEmpty()) setVoiceHint("正在听：" + p);
-                    }
-                }
-
-                @Override
-                public void onEvent(int eventType, Bundle params) {
-                }
-            });
-
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN");
-            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600);
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900);
-            suppressResult = false;
-            gotResult = false;
-            voiceStopping = false;
-            listening = true;
             if (speaker != null) speaker.stop();
             ui.removeCallbacks(speakingOffRunnable);
             if (pet != null) pet.setSpeaking(false);
             if (avatar != null) avatar.setSpeaking(false);
+            listening = true;
+            voiceStopping = false;
             setVoiceUi(true);
-            setVoiceHint(voiceHoldMode ? "我在听，请说…松开就发送" : "我在听，请说…说完再点一下");
-            recognizer.startListening(i);
+            setVoiceHint("正在准备内置语音…");
+            localAsr.start(asrListener, !voiceHoldMode);
         } catch (Exception e) {
             listening = false;
             voiceStopping = false;
@@ -1598,7 +1523,7 @@ public class AiBubbleService extends Service {
         listening = false;
         voiceStopping = true;
         try {
-            if (recognizer != null) recognizer.stopListening();
+            if (localAsr != null) localAsr.stop();
         } catch (Exception ignored) {
         }
         if (pet != null) {
@@ -1616,14 +1541,15 @@ public class AiBubbleService extends Service {
     }
 
     private void cancelListening() {
-        boolean had = listening || recognizer != null;
+        boolean had = listening || voiceStopping || (localAsr != null && localAsr.isListening());
         listening = false;
         voiceStopping = false;
         voiceHoldMode = false;
-        if (had) suppressResult = true;
-        try {
-            if (recognizer != null) recognizer.cancel();
-        } catch (Exception ignored) {
+        if (had) {
+            try {
+                if (localAsr != null) localAsr.cancel();
+            } catch (Exception ignored) {
+            }
         }
         if (pet != null) pet.setVoiceLevel(0f);
         setVoiceUi(false);
@@ -1635,15 +1561,13 @@ public class AiBubbleService extends Service {
         listening = false;
         voiceStopping = false;
         voiceHoldMode = false;
-        suppressResult = true;
-        if (recognizer != null) {
+        if (localAsr != null) {
             try {
-                recognizer.cancel();
-                recognizer.destroy();
+                localAsr.cancel();
             } catch (Exception ignored) {
             }
-            recognizer = null;
         }
+        asrListener = null;
     }
 
     private void setVoiceHint(String text) {

@@ -19,9 +19,9 @@ import java.util.Random;
 /**
  * 小灵桌宠「大肥鱼」。
  *
- * 形象直接使用社区开源桌宠「大肥鱼桌宠」官方站的透明底角色图（hcxy.party/icon.png，
+ * 形象直接使用社区开源桌宠「大肥鱼桌宠」官方安装包里的原版高清立绘与官方姿态图（hcxy.party，
  * 原型「溟月」@上善无形，DeepSeek 版设计 @ZipZipPipe，CC BY-NC-SA 4.0 非官方二创）。
- * 这里不做任何重画/换脸，只在原图上叠加一套完整的桌宠动作：
+ * 不再把低清图放大糊化，原图 501×524 裁掉透明留白后按原分辨率解码，叠加官方姿态与动作：
  * - 待机：呼吸、浮动、轻摇摆，偶尔自己蹦一下、冒爱心/音符；
  * - 被拖动：整只被拎起来，按甩动速度倾斜、拉长，拖出速度残影，还会说话「飞咯～ / 放我下来嘛」；
  * - 放下：先压扁再Q弹回弹，落地扬起小灰尘；甩得太猛会转圈圈冒金星；
@@ -31,6 +31,7 @@ import java.util.Random;
 public class AiPetView extends View {
 
     private Bitmap art;
+    private Bitmap poseDrag, poseListen, poseThink, poseWave, poseHappy, poseHeart, poseSulk, poseBlink;
     private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -67,6 +68,8 @@ public class AiPetView extends View {
     private float wiggleT = 10f;
     private float idleTimer = 4.2f;
     private float lastImpact = 0f;
+    private float blinkTimer = 2.8f;
+    private float blinkHold = 0f;
 
     private static final int P_DUST = 0;
     private static final int P_STAR = 1;
@@ -99,13 +102,55 @@ public class AiPetView extends View {
         ringPaint.setStrokeCap(Paint.Cap.ROUND);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setFakeBoldText(true);
-        try {
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inScaled = false;          // nodpi 素材按原分辨率解码，不让系统再按屏幕密度重采样
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            art = BitmapFactory.decodeResource(getResources(), R.drawable.dafeiyu_pet, opts);
-        } catch (Exception ignored) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inScaled = false;          // nodpi 素材按原分辨率解码，不让系统再按屏幕密度重采样
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        art = loadBitmap(opts, R.drawable.pet_char);
+        poseDrag = loadBitmap(opts, R.drawable.pet_pose_drag);
+        poseListen = loadBitmap(opts, R.drawable.pet_pose_listen);
+        poseThink = loadBitmap(opts, R.drawable.pet_pose_think);
+        poseWave = loadBitmap(opts, R.drawable.pet_pose_wave);
+        poseHappy = loadBitmap(opts, R.drawable.pet_face_happy);
+        poseHeart = loadBitmap(opts, R.drawable.pet_pose_heart);
+        poseSulk = loadBitmap(opts, R.drawable.pet_pose_sulk);
+        poseBlink = loadBitmap(opts, R.drawable.pet_face_blink);
+        if (art == null) {
+            try {
+                art = BitmapFactory.decodeResource(getResources(), R.drawable.dafeiyu_pet, opts);
+            } catch (Exception ignored) {
+            }
         }
+    }
+
+    private static final android.util.SparseArray<Bitmap> ART_CACHE = new android.util.SparseArray<>();
+
+    private Bitmap loadBitmap(BitmapFactory.Options opts, int resId) {
+        synchronized (ART_CACHE) {
+            Bitmap cached = ART_CACHE.get(resId);
+            if (cached != null && !cached.isRecycled()) return cached;
+            try {
+                Bitmap b = BitmapFactory.decodeResource(getResources(), resId, opts);
+                if (b != null) ART_CACHE.put(resId, b);
+                return b;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+    }
+
+    private Bitmap pickPose() {
+        if (dragging && poseDrag != null) return poseDrag;
+        if (dizzyT > 0.02f && poseSulk != null) return poseSulk;
+        if (listening && poseListen != null) return poseListen;
+        if (thinking && poseThink != null) return poseThink;
+        if (speaking && poseHeart != null) return poseHeart;
+        if (happyT < 0.55f) {
+            if (poseWave != null) return poseWave;
+            if (poseHappy != null) return poseHappy;
+        }
+        if (hopT < 0.52f && poseHappy != null) return poseHappy;
+        if (blinkHold > 0f && poseBlink != null) return poseBlink;
+        return art;
     }
 
     // ==================== 对外状态接口 ====================
@@ -279,6 +324,15 @@ public class AiPetView extends View {
         if (dizzyT > 0f) dizzyT = Math.max(0f, dizzyT - dt);
         if (hopT < 10f) hopT += dt;
         if (wiggleT < 10f) wiggleT += dt;
+        if (blinkHold > 0f) {
+            blinkHold -= dt;
+        } else if (animated && !dragging && !listening && !thinking && !speaking) {
+            blinkTimer -= dt;
+            if (blinkTimer <= 0f) {
+                blinkTimer = 2.6f + rnd.nextFloat() * 2.8f;
+                blinkHold = 0.13f;
+            }
+        }
 
         // 待机时偶尔自己做个小动作：蹦一下、歪头、冒音符/爱心
         if (animated && !dragging && !listening && !thinking && !speaking && landT > 1f) {
@@ -440,11 +494,12 @@ public class AiPetView extends View {
             fxPaint.setStyle(Paint.Style.FILL);
         }
 
-        // 角色本体
-        if (art != null && !art.isRecycled()) {
-            float ratio = big ? 0.78f : 0.94f;
+        // 角色本体：官方原版高清立绘 + 官方姿态（拖拽/聆听/思考/朗读/挥手/眨眼/委屈）
+        Bitmap cur = pickPose();
+        if (cur != null && !cur.isRecycled()) {
+            float ratio = big ? 0.86f : 0.96f;
             float avail = size * ratio;
-            float bw = art.getWidth(), bh = art.getHeight();
+            float bw = cur.getWidth(), bh = cur.getHeight();
             float sc = Math.min(avail / bw, avail / bh);
             float dw = bw * sc, dh = bh * sc;
             float left = cx - dw * 0.5f;
@@ -454,7 +509,7 @@ public class AiPetView extends View {
             int save = c.save();
             c.rotate(rot, cx, cy + liftY);
             c.scale(scaleX, scaleY, cx, cy + liftY);
-            c.drawBitmap(art, null, dst, bmpPaint);
+            c.drawBitmap(cur, null, dst, bmpPaint);
             c.restoreToCount(save);
         }
 
