@@ -17,8 +17,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.UUID;
@@ -30,9 +32,6 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.MGF1ParameterSpec;
-import javax.crypto.spec.OAEPParameterSpec;
-import javax.crypto.spec.PSource;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -607,24 +606,67 @@ public final class LocalAsr {
         aes.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
         byte[] ct = aes.doFinal(plain.getBytes("UTF-8"));
 
-        PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(
-                new X509EncodedKeySpec(Base64.decode(RSA_PUB_B64, Base64.DEFAULT)));
-        OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1",
-                MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
-        Cipher rsa;
-        try {
-            rsa = Cipher.getInstance("RSA/ECB/OAEPPadding");
-            rsa.init(Cipher.ENCRYPT_MODE, pub, spec);
-        } catch (Throwable t) {
-            rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-            rsa.init(Cipher.ENCRYPT_MODE, pub, spec);
-        }
-        byte[] wrapped = rsa.doFinal(key.getEncoded());
+        byte[] wrapped = rsaOaepSha256(key.getEncoded());
         return new String[]{
                 Base64.encodeToString(ct, Base64.NO_WRAP),
                 Base64.encodeToString(wrapped, Base64.NO_WRAP),
                 Base64.encodeToString(iv, Base64.NO_WRAP)
         };
+    }
+
+    /**
+     * 标准 RSAES-OAEP（SHA-256 + MGF1-SHA-256）。
+     * 自己按 RFC 8017 做 OAEP 填充再走 RSA/ECB/NoPadding，避免不同 Android 厂商
+     * 对 OAEPWithSHA-256AndMGF1Padding 的默认 MGF 哈希实现成 SHA-1 导致服务端 invalid key。
+     */
+    private static byte[] rsaOaepSha256(byte[] msg) throws Exception {
+        PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(
+                new X509EncodedKeySpec(Base64.decode(RSA_PUB_B64, Base64.DEFAULT)));
+        int bits = ((RSAPublicKey) pub).getModulus().bitLength();
+        int k = (bits + 7) / 8;
+        int hLen = 32;
+        if (msg.length > k - 2 * hLen - 2) throw new IllegalArgumentException("message too long");
+        byte[] lHash = MessageDigest.getInstance("SHA-256").digest(new byte[0]);
+        int dbLen = k - hLen - 1;
+        byte[] db = new byte[dbLen];
+        System.arraycopy(lHash, 0, db, 0, hLen);
+        db[dbLen - msg.length - 1] = 0x01;
+        System.arraycopy(msg, 0, db, dbLen - msg.length, msg.length);
+        byte[] seed = new byte[hLen];
+        new SecureRandom().nextBytes(seed);
+        byte[] dbMask = mgf1Sha256(seed, dbLen);
+        for (int i = 0; i < dbLen; i++) db[i] ^= dbMask[i];
+        byte[] seedMask = mgf1Sha256(db, hLen);
+        byte[] maskedSeed = new byte[hLen];
+        for (int i = 0; i < hLen; i++) maskedSeed[i] = (byte) (seed[i] ^ seedMask[i]);
+        byte[] em = new byte[k];
+        em[0] = 0;
+        System.arraycopy(maskedSeed, 0, em, 1, hLen);
+        System.arraycopy(db, 0, em, 1 + hLen, dbLen);
+        Cipher rsa = Cipher.getInstance("RSA/ECB/NoPadding");
+        rsa.init(Cipher.ENCRYPT_MODE, pub);
+        return rsa.doFinal(em);
+    }
+
+    private static byte[] mgf1Sha256(byte[] seed, int len) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] out = new byte[len];
+        int off = 0;
+        int counter = 0;
+        while (off < len) {
+            md.reset();
+            md.update(seed);
+            md.update(new byte[]{
+                    (byte) (counter >>> 24), (byte) (counter >>> 16),
+                    (byte) (counter >>> 8), (byte) counter
+            });
+            byte[] h = md.digest();
+            int n = Math.min(h.length, len - off);
+            System.arraycopy(h, 0, out, off, n);
+            off += n;
+            counter++;
+        }
+        return out;
     }
 
     private static String hex32() {
