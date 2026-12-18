@@ -266,13 +266,26 @@ public final class VoiceProfile {
             float rmsMean = 0f;
             for (float r : rmsList) rmsMean += r;
             rmsMean /= Math.max(1, rmsList.size());
+            // 只拿有人声的片段算能量起伏，排除停顿/静音把“情绪张力”虚抬到最大
+            float activeMean = 0f;
+            int activeN = 0;
+            float th = Math.max(0.008f, rmsMean * 0.45f);
+            for (float r : rmsList) {
+                if (r >= th) { activeMean += r; activeN++; }
+            }
+            if (activeN < 4) {
+                activeMean = rmsMean;
+                activeN = rmsList.size();
+            }
+            activeMean /= Math.max(1, activeN);
             float rmsVar = 0f;
             for (float r : rmsList) {
-                float d = r - rmsMean;
+                if (r < th && activeN != rmsList.size()) continue;
+                float d = r - activeMean;
                 rmsVar += d * d;
             }
-            rmsVar = (float) Math.sqrt(rmsVar / Math.max(1, rmsList.size()));
-            float dynamics = rmsMean > 1e-5f ? rmsVar / rmsMean : 0.25f;
+            rmsVar = (float) Math.sqrt(rmsVar / Math.max(1, activeN));
+            float dynamics = activeMean > 1e-5f ? rmsVar / activeMean : 0.32f;
 
             VoiceProfile p = new VoiceProfile();
             p.sourcePitchHz = median;
@@ -295,7 +308,7 @@ public final class VoiceProfile {
             }
             p.pitchHz = clampInt(Math.round((median - baseline) * 0.45f), -70, 70);
             p.ratePct = 0;
-            p.energy = clampFloat(0.78f + dynamics * 2.4f, 0.78f, 1.65f);
+            p.energy = clampFloat(0.86f + dynamics * 1.2f, 0.88f, 1.52f);
             p.volumePct = 0;
             p.enabled = true;
             return p;
