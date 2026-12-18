@@ -3,38 +3,75 @@ package com.xiaoling.pro;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
-import android.content.res.AssetManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Base64;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
-import org.vosk.Model;
-import org.vosk.Recognizer;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.spec.MGF1ParameterSpec;
+import java.security.spec.OAEPParameterSpec;
+import java.security.spec.PSource;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.IvParameterSpec;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
 
 /**
- * 小灵内置离线语音识别：Vosk 中文小模型随 APK 打包，直接用 AudioRecord 采集 16k PCM，
- * 不依赖系统 SpeechRecognizer、不需要联网、不需要去系统设置里开任何开关。
+ * 小灵内置语音识别（搜狗 SRSS 流式引擎，酷狗输入法同源语音能力）。
+ *
+ * 和系统 SpeechRecognizer / 离线小模型不同：
+ * · 不需要用户去系统设置开启语音服务，也不依赖系统语音包；
+ * · App 启动即就绪，麦克风 PCM 直接流式上传，边说边出字幕，最后带标点定稿；
+ * · 配置首帧用 RSA-OAEP(SHA-256/MGF1-SHA-256) + AES-256-CBC 数字信封加密；
+ * · 对外接口与原 Vosk 版保持一致，桌宠和 AI 页不需要改动调用方式。
  */
 public final class LocalAsr {
-    private static final String TAG = "XlLocalAsr";
-    private static final String ASSET_MODEL = "model-cn";
-    private static final String MODEL_DIR_NAME = "vosk-cn-0.22";
+    private static final String TAG = "XlSogouAsr";
+    private static final String WS_URL =
+            "wss://srss.speech.sogou.com/srss/v1/speech/streaming_recognize";
+    /** 搜狗输入法 SRSS SDK 内置的服务端公钥（Constants.ENCRYPT_KEY）。 */
+    private static final String RSA_PUB_B64 =
+            "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA042we0tp1Qf9oJ5HPTtD"
+            + "bevvl883q/e3FXXwnQbE7b4p6OqtVjQxprCusNKCiPPctzWUzOmLCnozWp/7j3sR"
+            + "OdTDPK7ZtElf6fLL+l2bbdHijfSr0Z98yLwQOumOOPWtcxT34Ssrq5G3Sqaw8/RC"
+            + "9ZluoONqouzEl2ausPo21W+yctmIzQ8otMKOkTunNSg+f5bM7phhsYoNy4nkCiIS"
+            + "uXjlVpEnvb9V0t4ih2sAAvqCmGim4PQODJqDDz68Iz0a32kMUIR1ydMqjoHokRdO"
+            + "k/VXgjE7OmJsVVe7Fn4ezdg7hYfnKVCPJxvzh0cgdbCMUUSXOP8foKnJEEoGIQcV"
+            + "+lYgKqNUSJJRrfzG33i58aRwJ29UOVHuhGJ/SqFXqNmTvYQR5/Y8kvMCoTdxQG6c"
+            + "5bWy9jTesrc/OliezEMS9GlepeiNdlHh3couDyn2zyYwE6aBpqp7k3uVQr/7PiAJ"
+            + "6ZDBQkzVX2PGyqFeAoPFE4xg6LLTYH4EydbpZXIDg4zzAgMBAAE=";
+
     private static final int SAMPLE_RATE = 16000;
-    private static final int CHUNK_BYTES = 3200; // 100ms 16bit mono
-    private static final long MAX_WAIT_MS = 9000;
-    private static final long AUTO_SILENCE_MS = 2300;
+    private static final int FRAME_BYTES = 640; // 20ms，16k / 16bit / mono
+    private static final long AUTO_SILENCE_MS = 2200;
+    private static final long MAX_SILENCE_MS = 8500;
+    private static final long MAX_TALK_MS = 60000;
+    private static final long FINAL_WAIT_MS = 12000;
 
     public interface Listener {
         void onLoading(boolean loading);
@@ -46,30 +83,23 @@ public final class LocalAsr {
     }
 
     private static volatile LocalAsr instance;
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build();
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService initExec = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "xl-asr-init");
-        t.setDaemon(true);
-        return t;
-    });
     private final Object lock = new Object();
-
-    private volatile Model model;
-    private volatile boolean ready = false;
-    private volatile boolean loading = false;
-    private volatile String loadError = null;
-    private Thread worker;
-    private Listener pendingListener;
-    private volatile int gen = 0;
-    private volatile boolean stopRequested = false;
-    private volatile boolean cancelled = false;
+    private volatile boolean prepared = false;
     private volatile String lastPartial = "";
-    private volatile boolean autoSilence = true;
+    private volatile int generation = 0;
+    private volatile Session current = null;
 
-    private LocalAsr(Context context) {
-        app = context.getApplicationContext();
+    private LocalAsr(Context c) {
+        app = c.getApplicationContext();
     }
 
     public static LocalAsr get(Context context) {
@@ -81,475 +111,614 @@ public final class LocalAsr {
         return instance;
     }
 
+    /** 内置服务随 App 启动就绪，不需要下载模型或去系统设置开开关。 */
+    public void prepare() {
+        prepared = true;
+    }
+
     public boolean isReady() {
-        return ready && model != null;
+        return true;
     }
 
     public boolean isLoading() {
-        return loading;
+        Session s = current;
+        return s != null && !s.ready;
     }
 
     public String loadError() {
-        return loadError;
+        return null;
     }
 
     public boolean isListening() {
-        synchronized (lock) {
-            return pendingListener != null || (worker != null && worker.isAlive() && !stopRequested);
-        }
+        Session s = current;
+        return s != null && s.active;
     }
 
     public String lastPartial() {
         return lastPartial == null ? "" : lastPartial;
     }
 
-    /** 提前解压模型并加载到内存，第一次点桌宠就不用等。 */
-    public void prepare() {
-        if (ready || loading) return;
-        synchronized (lock) {
-            if (ready || loading) return;
-            loading = true;
+    /**
+     * 开始听写。
+     * @param listener 主线程回调
+     * @param autoSilence true=停顿约 2.2 秒自动出结果；false=按住说话，松开时调 stop()
+     */
+    public void start(final Listener listener, final boolean autoSilence) {
+        if (listener == null) return;
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            main.post(() -> listener.onError("还没有麦克风权限，回小灵允许一次就能语音"));
+            return;
         }
-        initExec.execute(() -> {
-            try {
-                File dir = ensureModelDir();
-                Model m = new Model(dir.getAbsolutePath());
-                model = m;
-                ready = true;
-                loadError = null;
-            } catch (Throwable t) {
-                Log.w(TAG, "load model failed", t);
-                loadError = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-                // 模型目录损坏时清掉，下次启动重新解压
-                try {
-                    File dir = modelDir();
-                    deleteRecursive(new File(dir, ".ready"));
-                } catch (Throwable ignored) {
-                }
-            } finally {
-                loading = false;
+        final int gen;
+        synchronized (lock) {
+            Session old = current;
+            if (old != null) {
+                old.cancelInternal();
             }
+            gen = ++generation;
+            lastPartial = "";
+            Session s = new Session(gen, listener, autoSilence);
+            current = s;
+            s.start();
+        }
+        main.post(() -> {
+            if (!isCurrent(gen)) return;
+            listener.onLoading(true);
+        });
+    }
+
+    /** 结束录音并等待最终识别结果（会回调 onFinal / onError）。 */
+    public void stop() {
+        Session s = current;
+        if (s != null) s.requestStop();
+    }
+
+    /** 放弃这次识别，不再回调。 */
+    public void cancel() {
+        synchronized (lock) {
+            generation++;
+            Session s = current;
+            current = null;
+            if (s != null) s.cancelInternal();
+            lastPartial = "";
+        }
+    }
+
+    private boolean isCurrent(int gen) {
+        Session s = current;
+        return s != null && s.gen == gen && !s.canceled && !s.completed;
+    }
+
+    // ==================== 单次识别会话 ====================
+
+    private static final Object END = new Object();
+
+    private final class Session {
+        final int gen;
+        final Listener listener;
+        final boolean autoSilence;
+        final LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+        volatile boolean canceled = false;
+        volatile boolean completed = false;
+        volatile boolean active = true;
+        volatile boolean ready = false;
+        volatile boolean stopRequested = false;
+        volatile AudioRecord recorder;
+        volatile WebSocket ws;
+        volatile String partial = "";
+        volatile boolean sentAnyAudio = false;
+        Thread recThread;
+        Thread netThread;
+        Runnable finalTimeout;
+
+        Session(int gen, Listener listener, boolean autoSilence) {
+            this.gen = gen;
+            this.listener = listener;
+            this.autoSilence = autoSilence;
+        }
+
+        boolean live() {
+            return !canceled && !completed && current == this;
+        }
+
+        void start() {
+            recThread = new Thread(this::recordLoop, "xl-asr-rec");
+            netThread = new Thread(this::netLoop, "xl-asr-net");
+            recThread.start();
+            netThread.start();
+        }
+
+        void requestStop() {
+            if (!stopRequested) stopRequested = true;
+        }
+
+        void cancelInternal() {
+            canceled = true;
+            active = false;
+            stopRequested = true;
+            cleanup();
+        }
+
+        void cleanup() {
+            Runnable ft = finalTimeout;
+            finalTimeout = null;
+            if (ft != null) main.removeCallbacks(ft);
+            AudioRecord r = recorder;
+            recorder = null;
+            if (r != null) {
+                try { r.stop(); } catch (Exception ignored) {}
+                try { r.release(); } catch (Exception ignored) {}
+            }
+            WebSocket w = ws;
+            ws = null;
+            if (w != null) {
+                try { w.close(1000, "bye"); } catch (Exception ignored) {}
+                try { w.cancel(); } catch (Exception ignored) {}
+            }
+            queue.clear();
+            queue.offer(END);
+        }
+
+        void post(Runnable r) {
             main.post(() -> {
-                Listener l;
-                boolean auto;
-                boolean ok = ready;
-                synchronized (lock) {
-                    l = pendingListener;
-                    auto = autoSilence;
-                    if (l != null) {
-                        pendingListener = null;
-                        if (!ok) gen++;
-                    }
+                if (canceled || completed || current != this) return;
+                r.run();
+            });
+        }
+
+        void emitPartial(String text) {
+            String t = normalizeText(text);
+            if (t.isEmpty()) return;
+            partial = t;
+            if (gen == generation) lastPartial = t;
+            post(() -> listener.onPartial(t));
+        }
+
+        void finishOnce(final String text, final String error) {
+            synchronized (this) {
+                if (completed || canceled) return;
+                completed = true;
+                active = false;
+                if (gen == generation && text != null && !text.trim().isEmpty()) {
+                    lastPartial = text.trim();
                 }
-                if (l == null) return;
-                if (ok) {
-                    begin(l, auto);
+            }
+            cleanup();
+            final String out = text == null ? "" : text.trim();
+            main.post(() -> {
+                if (gen != generation) return;
+                if (current == this) current = null;
+                if (listener == null) return;
+                listener.onLoading(false);
+                if (error != null) {
+                    listener.onError(error);
                 } else {
-                    l.onLoading(false);
-                    l.onError("内置语音包加载失败，重启小灵再试试");
+                    listener.onFinal(out);
                 }
             });
-        });
-    }
+        }
 
-    /**
-     * 开始收音。autoSilence=true 时，说完停顿约 2.3 秒会自动发送；按住说话模式传 false。
-     */
-    public void start(Listener listener, boolean autoSilence) {
-        if (listener == null) return;
-        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            listener.onError("还没有麦克风权限，回小灵允许一次就能语音");
-            return;
-        }
-        boolean needInit = false;
-        synchronized (lock) {
-            if (worker != null && worker.isAlive()) {
-                gen++;
-                stopRequested = true;
-                cancelled = true;
-            }
-            this.autoSilence = autoSilence;
-            gen++;
-            stopRequested = false;
-            cancelled = false;
-            lastPartial = "";
-            if (ready && model != null) {
-                pendingListener = null;
-            } else {
-                pendingListener = listener;
-                needInit = true;
-            }
-        }
-        if (ready && model != null) {
-            begin(listener, autoSilence);
-        } else {
-            listener.onLoading(true);
-            if (needInit) prepare();
-        }
-    }
-
-    /** 结束录音并出最终识别结果（会回调 onFinal / onError）。 */
-    public void stop() {
-        Listener pend = null;
-        synchronized (lock) {
-            if (pendingListener != null) {
-                // 还在加载模型 / 还没开始录音：结束等待并让界面复位，避免卡在「正在识别」
-                pend = pendingListener;
-                pendingListener = null;
-                gen++;
-                stopRequested = true;
-            } else {
-                stopRequested = true;
-            }
-        }
-        if (pend != null) {
-            pend.onLoading(false);
-            pend.onError("内置语音还在准备，稍等一下再点一次");
-        }
-    }
-
-    /** 取消本次录音，不发送任何内容。 */
-    public void cancel() {
-        Listener pend = null;
-        synchronized (lock) {
-            gen++;
-            cancelled = true;
-            stopRequested = true;
-            if (pendingListener != null) {
-                pend = pendingListener;
-                pendingListener = null;
-            }
-        }
-        if (pend != null) pend.onLoading(false);
-    }
-
-    private void begin(Listener listener, boolean autoSilence) {
-        final int myGen;
-        synchronized (lock) {
-            if (worker != null && worker.isAlive()) {
-                // 上一个会话还在收尾：稍等它释放麦克风再开始，避免这次点桌宠被吞掉
-                final int waitGen = gen;
-                main.postDelayed(() -> {
-                    synchronized (lock) {
-                        if (waitGen != gen || cancelled || stopRequested) return;
+        // ---------- 录音线程 ----------
+        void recordLoop() {
+            AudioRecord rec = null;
+            String localError = null;
+            try {
+                int min = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                int bufSize = Math.max(min > 0 ? min * 2 : 6400, FRAME_BYTES * 8);
+                rec = createRecorder(bufSize);
+                if (rec == null || rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                    localError = "麦克风初始化失败，检查权限后再试";
+                    return;
+                }
+                recorder = rec;
+                try {
+                    rec.startRecording();
+                } catch (Exception e) {
+                    localError = "麦克风被占用，稍后再试";
+                    return;
+                }
+                if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    localError = "麦克风启动失败，检查是否被其他应用占用";
+                    return;
+                }
+                byte[] chunk = new byte[FRAME_BYTES];
+                int filled = 0;
+                long started = SystemClock.elapsedRealtime();
+                long lastVoice = 0L;
+                boolean heardVoice = false;
+                int frameNo = 0;
+                while (!canceled && !completed && !stopRequested) {
+                    int n = rec.read(chunk, filled, FRAME_BYTES - filled);
+                    if (n < 0) {
+                        if (!canceled && !stopRequested) localError = "麦克风读取失败，检查是否被其他应用占用";
+                        break;
                     }
-                    begin(listener, autoSilence);
-                }, 90);
-                return;
-            }
-            myGen = gen;
-            lastPartial = "";
-        }
-        listener.onLoading(false);
-        listener.onReady();
-        Thread t = new Thread(() -> recognitionLoop(listener, autoSilence, myGen), "xl-asr-rec");
-        t.setDaemon(true);
-        synchronized (lock) {
-            worker = t;
-        }
-        t.start();
-    }
-
-    private void recognitionLoop(Listener listener, boolean autoSilenceMode, int myGen) {
-        AudioRecord recorder = null;
-        Recognizer recognizer = null;
-        StringBuilder committed = new StringBuilder();
-        String lastCombined = "";
-        boolean deliveredError = false;
-        try {
-            recorder = createRecorder();
-            if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                throw new IOException("麦克风初始化失败");
-            }
-            Model m = model;
-            if (m == null) throw new IOException("模型未就绪");
-            recognizer = new Recognizer(m, (float) SAMPLE_RATE);
-            recorder.startRecording();
-            byte[] pcm = new byte[CHUNK_BYTES];
-            long startAt = System.currentTimeMillis();
-            long lastVoiceAt = startAt;
-            long lastLevelAt = 0;
-            long lastPartialPostAt = 0;
-            boolean hasText = false;
-            boolean anyVoiceBlip = false;
-            while (true) {
-                if (myGen != gen || cancelled) break;
-                if (stopRequested) break;
-                int n = recorder.read(pcm, 0, pcm.length);
-                if (n <= 0) {
-                    if (n == AudioRecord.ERROR_INVALID_OPERATION || n == AudioRecord.ERROR_BAD_VALUE) {
-                        throw new IOException("麦克风读取失败");
+                    if (n == 0) continue;
+                    filled += n;
+                    if (filled < FRAME_BYTES) continue;
+                    byte[] frame = Arrays.copyOf(chunk, FRAME_BYTES);
+                    filled = 0;
+                    long now = SystemClock.elapsedRealtime();
+                    float rms = rmsOf(frame);
+                    final float level = Math.max(0f, Math.min(1f, rms * 7f));
+                    if ((frameNo++ & 1) == 0) {
+                        post(() -> listener.onLevel(level));
                     }
-                    continue;
+                    if (rms > 0.022f) {
+                        heardVoice = true;
+                        lastVoice = now;
+                    }
+                    queue.offer(frame);
+                    if (autoSilence) {
+                        if (heardVoice && now - lastVoice >= AUTO_SILENCE_MS) {
+                            requestStop();
+                            break;
+                        }
+                        if (!heardVoice && now - started >= MAX_SILENCE_MS) {
+                            localError = "没听到声音，检查一下麦克风";
+                            break;
+                        }
+                    }
+                    if (now - started >= MAX_TALK_MS) {
+                        requestStop();
+                        break;
+                    }
                 }
-                long now = System.currentTimeMillis();
-                int samples = n / 2;
-                double sum = 0;
-                for (int i = 0; i + 1 < n; i += 2) {
-                    int v = (short) ((pcm[i] & 0xff) | (pcm[i + 1] << 8));
-                    sum += (double) v * v;
+            } catch (SecurityException se) {
+                localError = "没有麦克风权限，回小灵允许一次就能语音";
+            } catch (Throwable t) {
+                if (!canceled && !stopRequested) {
+                    localError = "麦克风启动失败，稍后再试";
+                    Log.w(TAG, "record loop error", t);
                 }
-                double rms = samples > 0 ? Math.sqrt(sum / samples) : 0;
-                boolean voice = rms > 520;
-                if (voice) {
-                    anyVoiceBlip = true;
-                    lastVoiceAt = now;
+            } finally {
+                AudioRecord r = rec;
+                recorder = null;
+                if (r != null) {
+                    try { r.stop(); } catch (Exception ignored) {}
+                    try { r.release(); } catch (Exception ignored) {}
                 }
-                if (now - lastLevelAt >= 70) {
-                    lastLevelAt = now;
-                    float lvl = (float) Math.max(0, Math.min(1, rms / 6500.0));
-                    if (myGen == gen && !cancelled) {
-                        main.post(() -> {
-                            if (myGen == gen && !cancelled) listener.onLevel(lvl);
+                queue.offer(END);
+            }
+            if (localError != null && !canceled && !completed) {
+                finishOnce(null, localError);
+            }
+        }
+
+        private AudioRecord createRecorder(int bufSize) {
+            int[] sources = new int[]{
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC
+            };
+            for (int src : sources) {
+                AudioRecord r = null;
+                try {
+                    r = new AudioRecord(src, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (r.getState() == AudioRecord.STATE_INITIALIZED) return r;
+                } catch (Throwable ignored) {
+                }
+                if (r != null) {
+                    try { r.release(); } catch (Exception ignored) {}
+                }
+            }
+            return null;
+        }
+
+        // ---------- 网络线程 ----------
+        void netLoop() {
+            boolean opened = false;
+            String lastFail = null;
+            for (int attempt = 0; attempt < 2 && !canceled && !completed; attempt++) {
+                final CountDownLatch openLatch = new CountDownLatch(1);
+                final String[] bodyHolder = new String[1];
+                final Request req;
+                try {
+                    String[] sealed = buildRequest();
+                    bodyHolder[0] = sealed[0];
+                    req = new Request.Builder().url(WS_URL)
+                            .addHeader("X-Srss-Cipher-Key-Type", "1")
+                            .addHeader("X-Srss-Cipher-Key-Sec", sealed[1])
+                            .addHeader("X-Srss-Cipher-Key-Vec", sealed[2])
+                            .build();
+                } catch (Throwable t) {
+                    Log.w(TAG, "seal config failed", t);
+                    lastFail = "语音服务初始化失败，稍后再试";
+                    break;
+                }
+                WebSocketListener l = new WebSocketListener() {
+                    @Override
+                    public void onOpen(WebSocket webSocket, Response response) {
+                        openLatch.countDown();
+                        if (!live()) return;
+                        ready = true;
+                        post(() -> {
+                            listener.onLoading(false);
+                            listener.onReady();
                         });
                     }
-                }
-                boolean endOfUtterance = recognizer.acceptWaveForm(pcm, n);
-                if (endOfUtterance) {
-                    String part = normalizeText(extractText(recognizer.getResult(), "text"));
-                    if (!part.isEmpty()) {
-                        if (committed.length() > 0) committed.append(' ');
-                        committed.append(part);
-                        hasText = true;
-                        lastCombined = committed.toString();
-                        postPartial(listener, myGen, lastCombined);
+
+                    @Override
+                    public void onMessage(WebSocket webSocket, String text) {
+                        onServerText(text);
                     }
-                } else {
-                    String partial = normalizeText(extractText(recognizer.getPartialResult(), "partial"));
-                    if (!partial.isEmpty()) {
-                        hasText = true;
-                        String combined = committed.length() > 0 ? committed + " " + partial : partial;
-                        lastCombined = combined;
-                        if (now - lastPartialPostAt >= 120) {
-                            lastPartialPostAt = now;
-                            postPartial(listener, myGen, combined);
+
+                    @Override
+                    public void onMessage(WebSocket webSocket, ByteString bytes) {
+                        try {
+                            onServerText(bytes.utf8());
+                        } catch (Exception ignored) {
                         }
                     }
-                }
-                if (!hasText && anyVoiceBlip && now - startAt > MAX_WAIT_MS) {
-                    deliveredError = true;
-                    int fgen = myGen;
-                    main.post(() -> {
-                        if (fgen == gen && !cancelled) {
-                            listener.onLoading(false);
-                            listener.onError("没听清，再说一次");
+
+                    @Override
+                    public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                        openLatch.countDown();
+                        Log.w(TAG, "ws failure: " + (t == null ? "null" : t.getMessage()));
+                        if (!live()) return;
+                        if (!ready) return; // 建连阶段失败交给 netLoop 重试
+                        if (stopRequested && partial != null && !partial.trim().isEmpty()) {
+                            finishOnce(partial, null);
+                        } else {
+                            finishOnce(null, "语音服务连接失败，检查网络后再试");
                         }
-                    });
-                    break;
-                }
-                if (!hasText && now - startAt > MAX_WAIT_MS + 2000) {
-                    deliveredError = true;
-                    int fgen = myGen;
-                    main.post(() -> {
-                        if (fgen == gen && !cancelled) {
-                            listener.onLoading(false);
-                            listener.onError("没听到声音，检查一下麦克风");
+                    }
+
+                    @Override
+                    public void onClosing(WebSocket webSocket, int code, String reason) {
+                        try { webSocket.close(1000, null); } catch (Exception ignored) {}
+                    }
+
+                    @Override
+                    public void onClosed(WebSocket webSocket, int code, String reason) {
+                        if (!live()) return;
+                        if (stopRequested && partial != null && !partial.trim().isEmpty()) {
+                            finishOnce(partial, null);
+                        } else if (ready) {
+                            finishOnce(null, "没听清，再说一次");
                         }
-                    });
-                    break;
-                }
-                if (autoSilenceMode && hasText && now - lastVoiceAt >= AUTO_SILENCE_MS) {
-                    break;
-                }
-            }
-            if (myGen != gen || cancelled) return;
-            if (!deliveredError) {
+                    }
+                };
+                WebSocket local = HTTP.newWebSocket(req, l);
+                ws = local;
+                boolean gotOpen = false;
                 try {
-                    String tail = normalizeText(extractText(recognizer.getFinalResult(), "text"));
-                    if (!tail.isEmpty()) {
-                        if (committed.length() > 0) committed.append(' ');
-                        committed.append(tail);
-                    }
-                } catch (Throwable ignored) {
+                    gotOpen = openLatch.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
                 }
-                String finalText = normalizeText(committed.length() > 0 ? committed.toString() : lastCombined);
-                final int fgen = myGen;
-                if (!finalText.isEmpty()) {
-                    main.post(() -> {
-                        if (fgen == gen && !cancelled) {
-                            listener.onLoading(false);
-                            listener.onFinal(finalText);
+                if (!gotOpen || !local.send(bodyHolder[0])) {
+                    try { local.cancel(); } catch (Exception ignored) {}
+                    ws = null;
+                    lastFail = "语音服务连接失败，检查网络后再试";
+                    // 第一次失败稍等再重试一次；音频仍在队列里不会丢
+                    try { Thread.sleep(260); } catch (InterruptedException ignored) {}
+                    continue;
+                }
+                opened = true;
+                try {
+                    streamAudio(local);
+                } catch (Throwable t) {
+                    if (!canceled && !completed) {
+                        Log.w(TAG, "stream error", t);
+                        if (stopRequested && partial != null && !partial.trim().isEmpty()) {
+                            finishOnce(partial, null);
+                        } else {
+                            finishOnce(null, "语音服务异常，稍后再试");
                         }
-                    });
-                } else {
-                    main.post(() -> {
-                        if (fgen == gen && !cancelled) {
-                            listener.onLoading(false);
-                            listener.onError("没听清，再说一次");
-                        }
-                    });
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "recognition failed", t);
-            if (myGen == gen && !cancelled && !deliveredError) {
-                String msg = "语音识别出了点问题：" + (t.getMessage() == null ? "未知错误" : t.getMessage());
-                main.post(() -> {
-                    if (myGen == gen && !cancelled) {
-                        listener.onLoading(false);
-                        listener.onError(msg);
                     }
-                });
-            }
-        } finally {
-            if (recognizer != null) {
-                try {
-                    recognizer.close();
-                } catch (Throwable ignored) {
                 }
+                break;
             }
-            if (recorder != null) {
-                try {
-                    if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                        recorder.stop();
-                    }
-                } catch (Throwable ignored) {
-                }
-                try {
-                    recorder.release();
-                } catch (Throwable ignored) {
-                }
-            }
-            synchronized (lock) {
-                if (worker == Thread.currentThread()) worker = null;
+            if (!opened && !canceled && !completed) {
+                finishOnce(null, lastFail == null ? "语音服务连接失败，检查网络后再试" : lastFail);
             }
         }
-    }
 
-    private void postPartial(Listener listener, int myGen, String text) {
-        if (text == null || text.isEmpty()) return;
-        lastPartial = text;
-        main.post(() -> {
-            if (myGen == gen && !cancelled) listener.onPartial(text);
-        });
-    }
+        void streamAudio(WebSocket local) throws Exception {
+            int sentFrames = 0;
+            while (!canceled && !completed) {
+                Object o = queue.poll(120, TimeUnit.MILLISECONDS);
+                if (o == END) break;
+                if (o instanceof byte[]) {
+                    if (!local.send(ByteString.of((byte[]) o))) {
+                        if (!canceled && !completed) finishOnce(null, "语音服务连接中断，请再试一次");
+                        return;
+                    }
+                    sentFrames++;
+                    sentAnyAudio = true;
+                    continue;
+                }
+                if (stopRequested && recThread != null && !recThread.isAlive()) break;
+            }
+            if (canceled || completed) return;
+            // 采集结束：发 "{}" 告诉服务端音频结束，等待 is_final 定稿
+            try { local.send("{}"); } catch (Exception ignored) {}
+            if (sentFrames == 0 && !sentAnyAudio) {
+                finishOnce(null, "没听到声音，检查一下麦克风");
+                return;
+            }
+            finalTimeout = () -> {
+                if (canceled || completed || current != this) return;
+                if (partial != null && !partial.trim().isEmpty()) finishOnce(partial, null);
+                else finishOnce(null, "没听清，再说一次");
+            };
+            main.postDelayed(finalTimeout, FINAL_WAIT_MS);
+        }
 
-    private AudioRecord createRecorder() {
-        int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        int bufSize = Math.max(min > 0 ? min * 2 : 0, CHUNK_BYTES * 4);
-        int[] sources = new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC};
-        for (int src : sources) {
+        void onServerText(String raw) {
+            if (raw == null || raw.trim().isEmpty() || canceled || completed) return;
             try {
-                AudioRecord rec = new AudioRecord(src, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, bufSize);
-                if (rec.getState() == AudioRecord.STATE_INITIALIZED) return rec;
-                try {
-                    rec.release();
-                } catch (Throwable ignored) {
+                JSONObject obj = new JSONObject(raw);
+                JSONObject err = obj.optJSONObject("error");
+                if (err != null) {
+                    int code = err.optInt("code", -1);
+                    String msg = err.optString("message", "");
+                    Log.w(TAG, "server error " + code + " " + msg);
+                    String friendly = "语音服务开小差了，稍后再试";
+                    if (code == 3 || msg.contains("key")) friendly = "语音服务连接失败，请稍后再试";
+                    finishOnce(null, friendly);
+                    return;
                 }
-            } catch (Throwable ignored) {
+                JSONArray results = obj.optJSONArray("results");
+                if (results == null) return;
+                StringBuilder sb = new StringBuilder();
+                boolean finalResult = false;
+                for (int i = 0; i < results.length(); i++) {
+                    JSONObject r = results.optJSONObject(i);
+                    if (r == null) continue;
+                    JSONArray alts = r.optJSONArray("alternatives");
+                    if (alts != null && alts.length() > 0) {
+                        JSONObject a = alts.optJSONObject(0);
+                        if (a != null) {
+                            String t = a.optString("transcript", "");
+                            if (!t.isEmpty()) sb.append(t);
+                        }
+                    }
+                    if (r.optBoolean("is_final", false)) finalResult = true;
+                }
+                String text = sb.toString().trim();
+                if (!text.isEmpty() && !finalResult) {
+                    emitPartial(text);
+                }
+                if (finalResult) {
+                    finishOnce(text.isEmpty() ? partial : text, null);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "parse response failed: " + raw.substring(0, Math.min(80, raw.length())));
             }
         }
-        return null;
     }
 
-    private static String extractText(String json, String key) {
-        if (json == null) return "";
+    // ==================== 数字信封：RSA-OAEP + AES-CBC ====================
+
+    /** 返回 [加密首帧Base64, 加密密钥Base64, IV Base64]。 */
+    private static String[] buildRequest() throws Exception {
+        String plain = buildConfigJson();
+        KeyGenerator kg = KeyGenerator.getInstance("AES");
+        kg.init(256);
+        SecretKey key = kg.generateKey();
+        byte[] iv = new byte[16];
+        new SecureRandom().nextBytes(iv);
+        Cipher aes = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        aes.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
+        byte[] ct = aes.doFinal(plain.getBytes("UTF-8"));
+
+        PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(
+                new X509EncodedKeySpec(Base64.decode(RSA_PUB_B64, Base64.DEFAULT)));
+        OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1",
+                MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
+        Cipher rsa;
         try {
-            return new JSONObject(json).optString(key, "");
-        } catch (Throwable ignored) {
-            return "";
+            rsa = Cipher.getInstance("RSA/ECB/OAEPPadding");
+            rsa.init(Cipher.ENCRYPT_MODE, pub, spec);
+        } catch (Throwable t) {
+            rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+            rsa.init(Cipher.ENCRYPT_MODE, pub, spec);
         }
+        byte[] wrapped = rsa.doFinal(key.getEncoded());
+        return new String[]{
+                Base64.encodeToString(ct, Base64.NO_WRAP),
+                Base64.encodeToString(wrapped, Base64.NO_WRAP),
+                Base64.encodeToString(iv, Base64.NO_WRAP)
+        };
     }
 
-    // ==================== 模型文件 ====================
-
-    private File modelDir() {
-        return new File(app.getFilesDir(), MODEL_DIR_NAME);
+    private static String hex32() {
+        return UUID.randomUUID().toString().replace("-", "");
     }
 
-    private File ensureModelDir() throws IOException {
-        File dir = modelDir();
-        if (new File(dir, ".ready").exists() && new File(dir, "am/final.mdl").exists()) {
-            return dir;
-        }
-        File tmp = new File(app.getFilesDir(), MODEL_DIR_NAME + ".tmp");
-        deleteRecursive(tmp);
-        if (!tmp.mkdirs()) throw new IOException("无法创建模型目录");
-        copyAssetDir(ASSET_MODEL, tmp);
-        if (!new File(tmp, "am/final.mdl").exists()) throw new IOException("内置语音包不完整");
-        deleteRecursive(dir);
-        if (!tmp.renameTo(dir)) {
-            copyDir(tmp, dir);
-            deleteRecursive(tmp);
-        }
-        File mark = new File(dir, ".ready");
-        //noinspection ResultOfMethodCallIgnored
-        mark.createNewFile();
-        return dir;
+    private static String buildConfigJson() throws Exception {
+        JSONObject root = new JSONObject();
+        JSONObject cfg = new JSONObject();
+        cfg.put("encoding", "LINEAR16");
+        cfg.put("language_code", "zh-cmn-Hans-CN");
+        cfg.put("model", "default");
+        cfg.put("punctuation_mode", "NORMAL_PUNCTUATION");
+        cfg.put("result_form", "WBEST");
+        cfg.put("enable_word_time_offsets", false);
+        cfg.put("enable_ambient_sound_event", false);
+
+        JSONObject meta = new JSONObject();
+        JSONObject client = new JSONObject();
+        client.put("product_category", "sogou_ime");
+        client.put("product_id", "android_trunk");
+        client.put("product_version", "20.21.1");
+        meta.put("client_info", client);
+
+        JSONObject sdk = new JSONObject();
+        sdk.put("sdk_category", "sogou_ime");
+        sdk.put("sdk_id", "android_ime");
+        sdk.put("sdk_version", "46.6.0");
+        meta.put("sdk_info", sdk);
+
+        JSONObject os = new JSONObject();
+        String maker = Build.MANUFACTURER == null ? "unknown" : Build.MANUFACTURER;
+        String model = Build.MODEL == null ? "unknown" : Build.MODEL;
+        String rel = Build.VERSION.RELEASE == null ? "unknown" : Build.VERSION.RELEASE;
+        os.put("os_category", "android-" + maker);
+        os.put("os_id", model);
+        os.put("os_version", rel);
+        meta.put("host_os_info", os);
+
+        JSONObject dev = new JSONObject();
+        dev.put("device_category", "phone");
+        dev.put("device_uuid", hex32());
+        dev.put("device_aid", hex32());
+        dev.put("device_qid", hex32());
+        meta.put("host_device_info", dev);
+
+        JSONObject user = new JSONObject();
+        user.put("user_category", "anonymous");
+        user.put("user_id", "anonymous");
+        meta.put("user_info", user);
+
+        JSONObject audio = new JSONObject();
+        audio.put("audio_id", hex32());
+        audio.put("audio_slice_id", hex32());
+        meta.put("audio_info", audio);
+
+        JSONObject net = new JSONObject();
+        net.put("network_type", "WIFI");
+        meta.put("network_info", net);
+
+        JSONObject rt = new JSONObject();
+        rt.put("consumer_product_id", "com.sohu.inputmethod.sogou");
+        rt.put("consumer_purpose", "voice");
+        rt.put("consumer_input_type", "voice");
+        meta.put("runtime_info", rt);
+
+        cfg.put("metadata", meta);
+        root.put("config", cfg);
+        root.put("interim_results", true);
+        root.put("single_utterance", false);
+        return root.toString();
     }
 
-    private void copyAssetDir(String assetPath, File outDir) throws IOException {
-        AssetManager am = app.getAssets();
-        String[] list = am.list(assetPath);
-        if (list == null || list.length == 0) {
-            // 也可能是文件
-            copyAssetFile(am, assetPath, new File(outDir, new File(assetPath).getName()));
-            return;
+    private static float rmsOf(byte[] pcm) {
+        int n = pcm.length / 2;
+        if (n <= 0) return 0f;
+        double sum = 0;
+        for (int i = 0; i < n; i++) {
+            int lo = pcm[i * 2] & 0xFF;
+            int hi = pcm[i * 2 + 1];
+            short s = (short) ((hi << 8) | lo);
+            sum += (double) s * s;
         }
-        if (!outDir.exists() && !outDir.mkdirs()) throw new IOException("无法创建目录 " + outDir);
-        for (String name : list) {
-            String child = assetPath + "/" + name;
-            String[] sub = am.list(child);
-            if (sub != null && sub.length > 0) {
-                copyAssetDir(child, new File(outDir, name));
-            } else {
-                copyAssetFile(am, child, new File(outDir, name));
-            }
-        }
-    }
-
-    private void copyAssetFile(AssetManager am, String assetPath, File dest) throws IOException {
-        File parent = dest.getParentFile();
-        if (parent != null && !parent.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            parent.mkdirs();
-        }
-        try (InputStream in = am.open(assetPath); OutputStream out = new FileOutputStream(dest)) {
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            out.flush();
-        }
-    }
-
-    private void copyDir(File src, File dst) throws IOException {
-        if (src.isDirectory()) {
-            if (!dst.exists() && !dst.mkdirs()) throw new IOException("mkdirs failed");
-            File[] fs = src.listFiles();
-            if (fs != null) {
-                for (File f : fs) copyDir(f, new File(dst, f.getName()));
-            }
-        } else {
-            try (InputStream in = new java.io.FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            }
-        }
-    }
-
-    private static void deleteRecursive(File f) {
-        if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] fs = f.listFiles();
-            if (fs != null) for (File c : fs) deleteRecursive(c);
-        }
-        //noinspection ResultOfMethodCallIgnored
-        f.delete();
+        return (float) (Math.sqrt(sum / n) / 32768.0);
     }
 
     // ==================== 文字后处理 ====================
 
     /**
-     * Vosk 输出汉字之间带空格，这里把中文空格并起来，英文/数字相邻的空格保留；
-     * 同时纠正桌宠名字与常见应用名同音误识别，并根据疑问词补问号。
+     * 搜狗流式识别自带标点与数字转换；这里再兜底纠正桌宠名字、应用名同音误识别，
+     * 去掉中文之间意外残留的空格，并根据疑问词补问号。
      */
     public static String normalizeText(String raw) {
         if (raw == null) return "";
         String s = raw.trim().replaceAll("\\s+", " ");
         if (s.isEmpty()) return "";
-        // 先处理常见的同音误识别（只在整词/明确场景下替换）
         s = s.replace("小林", "小灵").replace("小玲", "小灵").replace("小铃", "小灵")
                 .replace("小琳", "小灵").replace("小菱", "小灵")
                 .replace("斗音", "抖音").replace("抖因", "抖音").replace("豆音", "抖音")
@@ -563,7 +732,7 @@ public final class LocalAsr {
             if (c == ' ') {
                 char prev = i > 0 ? s.charAt(i - 1) : 0;
                 char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
-                if (isCjk(prev) && isCjk(next)) continue; // 汉字间空格去掉
+                if (isCjk(prev) && isCjk(next)) continue;
                 if (prev == 0 || next == 0) continue;
                 out.append(' ');
             } else {
@@ -571,7 +740,6 @@ public final class LocalAsr {
             }
         }
         String r = out.toString().trim();
-        // Vosk 中文模型偶尔给出单个字之间的英文空格残留（非中英文边界），再压一次
         r = r.replaceAll("(?<=[\\u4e00-\\u9fff]) (?=[\\u4e00-\\u9fff])", "");
         r = r.replace("小林", "小灵").replace("小玲", "小灵").replace("小铃", "小灵")
                 .replace("小琳", "小灵").replace("斗音", "抖音").replace("豆音", "抖音")
@@ -582,8 +750,6 @@ public final class LocalAsr {
             if (!punct) {
                 if (r.matches(".*(吗|呢|什么|怎么|为什么|哪里|哪个|哪儿|谁|多少|几点|几天|几个|能不能|可不可以|是不是|有没有|要不要|好不好|行不行|对吗|好吗).*$")) {
                     r = r + "？";
-                } else if (r.startsWith("请") || r.contains("帮我") || r.startsWith("我想")) {
-                    // 指令类不强加句号，保持自然
                 }
             }
         }

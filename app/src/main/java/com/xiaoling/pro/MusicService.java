@@ -115,7 +115,13 @@ public class MusicService extends Service {
         }
         appVol = v;
         MusicService s = inst;
-        if (s != null) s.applyAppVolume(v);
+        if (s != null) {
+            // ExoPlayer 必须在创建它的主线程访问，AI 动作在后台线程调用时直接 setVolume
+            // 会抛 IllegalStateException（Player is accessed on the wrong thread）。
+            s.handler.post(() -> {
+                if (inst == s) s.applyAppVolume(v);
+            });
+        }
     }
 
     private void applyAppVolume(float v) {
@@ -124,6 +130,7 @@ public class MusicService extends Service {
         try {
             if (player != null && !fadeTasks.containsKey(player)) {
                 float base = player.getVolume() / old;
+                if (Float.isNaN(base) || Float.isInfinite(base)) base = 1f;
                 player.setVolume(clamp01(base * v));
             }
         } catch (Exception ignored) {

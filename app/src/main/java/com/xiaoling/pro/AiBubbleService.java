@@ -1431,7 +1431,7 @@ public class AiBubbleService extends Service {
             @Override
             public void onLoading(boolean loading) {
                 if (destroyed) return;
-                if (loading && listening) setVoiceHint("正在准备内置语音…");
+                if (loading && listening) setVoiceHint("正在准备语音…");
             }
 
             @Override
@@ -1501,7 +1501,7 @@ public class AiBubbleService extends Service {
             listening = true;
             voiceStopping = false;
             setVoiceUi(true);
-            setVoiceHint("正在准备内置语音…");
+            setVoiceHint("正在准备语音…");
             localAsr.start(asrListener, !voiceHoldMode);
         } catch (Exception e) {
             listening = false;

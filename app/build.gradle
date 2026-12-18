@@ -10,8 +10,8 @@ android {
         applicationId "com.xiaoling.pro"
         minSdk 27
         targetSdk 36
-        versionCode 129
-        versionName "12.26.21"
+        versionCode 130
+        versionName "12.26.22"
         // 只保留 arm64：2018 年后的手机基本都是 64 位，省掉 32 位那套 native 库
         ndk {
             abiFilters 'arm64-v8a'
@@ -70,9 +70,7 @@ dependencies {
     implementation 'org.videolan.android:libvlc-all:3.6.5'
 
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    // 内置离线中文语音识别（Vosk 小模型随 APK 打包，不依赖系统语音服务）
-    implementation 'com.alphacephei:vosk-android:0.3.47'
-    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    // 内置语音识别：搜狗 SRSS 流式引擎（WebSocket + 数字信封，不依赖系统语音服务）
     // 二维码：纯 Java 编码，不引 UI 依赖
     implementation 'com.google.zxing:core:3.5.2'
 }

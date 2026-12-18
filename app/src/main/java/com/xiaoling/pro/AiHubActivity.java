@@ -59,7 +59,7 @@ public class AiHubActivity extends AppCompatActivity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private View root, welcomePanel;
+    private View root, welcomePanel, welcomeScroll;
     private TextView offlineTip;
     private ScrollView chatScroll;
     private LinearLayout msgList, suggestBox, quickRow, composer;
@@ -94,7 +94,7 @@ public class AiHubActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_ai_hub);
         edgeToEdge();
-        Backdrop.apply(this);
+        GlassDrawable.BACKDROP = null;
         bind();
         style();
         buildSuggestions();
@@ -133,6 +133,7 @@ public class AiHubActivity extends AppCompatActivity {
         chatScroll = findViewById(R.id.chatScroll);
         msgList = findViewById(R.id.msgList);
         welcomePanel = findViewById(R.id.welcomePanel);
+        welcomeScroll = findViewById(R.id.welcomeScroll);
         suggestBox = findViewById(R.id.suggestBox);
         quickRow = findViewById(R.id.quickRow);
         composer = findViewById(R.id.composer);
@@ -149,18 +150,46 @@ public class AiHubActivity extends AppCompatActivity {
     }
 
     private void style() {
-        // 顶栏玻璃圆钮
-        glassIcon(findViewById(R.id.ivBack), "back", Icons.TEXT, 20);
-        glassIcon(findViewById(R.id.ivHistory), "list", Icons.TEXT, 20);
-        glassIcon(findViewById(R.id.ivSettings), "settings", Icons.TEXT, 20);
-        Icons.set(micBtn, "mic", 0xFFDCE6FF);
+        // 顶栏：一整块悬浮深海玻璃，取代原来散落的圆钮
+        View header = findViewById(R.id.aiHeader);
+        GradientDrawable hb = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xD1192D4C, 0xA6102038});
+        hb.setCornerRadius(dp(25));
+        hb.setStroke(Math.max(1, dp(1)), 0x338FC4FF);
+        header.setBackground(hb);
+        header.setElevation(dp(4));
+        header.setClipToOutline(false);
+
+        glassIcon(findViewById(R.id.ivBack), "back", 0xFFF2F8FF, 19);
+        glassIcon(findViewById(R.id.ivHistory), "list", 0xFFF2F8FF, 19);
+        glassIcon(findViewById(R.id.ivSettings), "settings", 0xFFF2F8FF, 19);
+        Icons.set(micBtn, "mic", 0xFF9FE8FF);
         styleMicIdle();
+        btnSend.setElevation(dp(4));
+
+        View statusRow = findViewById(R.id.statusRow);
+        statusRow.setBackground(rounded(0x1C22D3EE, 0x335EEBFF, 11));
+
+        // 欢迎页：大肥鱼身后的冰青色光晕缓慢呼吸
+        View halo = findViewById(R.id.heroHalo);
+        GradientDrawable haloBg = new GradientDrawable();
+        haloBg.setShape(GradientDrawable.OVAL);
+        haloBg.setColors(new int[]{0x5522D3EE, 0x1F3B82F6, 0x00000000});
+        haloBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        haloBg.setGradientRadius(dp(64));
+        halo.setBackground(haloBg);
+        halo.animate().scaleX(1.06f).scaleY(1.06f)
+                .setDuration(1900)
+                .setRepeatCount(android.view.animation.Animation.INFINITE)
+                .setRepeatMode(android.view.animation.Animation.REVERSE)
+                .start();
 
         headerOrb.setAnimated(false);
         heroOrb.setAnimated(true);
 
-        // 顶部离线提示条
-        offlineTip.setBackground(new GlassDrawable(offlineTip, dp(14)));
+        // 顶部未连接提示条
+        offlineTip.setBackground(rounded(0x26FFB86B, 0x66FFB86B, 16));
+        offlineTip.setPadding(dp(14), dp(11), dp(14), dp(11));
         offlineTip.setOnClickListener(v -> {
             Haptics.tap(this);
             showAuthDialog();
@@ -178,7 +207,25 @@ public class AiHubActivity extends AppCompatActivity {
             showSettings();
         });
 
-        composer.setBackground(new GlassDrawable(composer, dp(26)));
+        // 输入坞：大圆角深蓝玻璃 + 冰青描边
+        GradientDrawable cb = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF7162B49, 0xEE0D1C33});
+        cb.setCornerRadius(dp(30));
+        cb.setStroke(Math.max(1, dp(1)), 0x3D86B8FF);
+        composer.setBackground(cb);
+        composer.setElevation(dp(8));
+        composer.setClipToOutline(false);
+
+        // 语音实时字幕胶囊
+        GradientDrawable vb = new GradientDrawable();
+        vb.setCornerRadius(dp(19));
+        vb.setColors(new int[]{0x3322D3EE, 0x221D4ED8});
+        vb.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        vb.setStroke(Math.max(1, dp(1)), 0x665EEBFF);
+        tvVoiceLive.setBackground(vb);
+        tvVoiceLive.setPadding(dp(14), dp(9), dp(14), dp(9));
+        tvVoiceLive.setElevation(dp(3));
+
         updateSendButton();
         btnSend.setOnClickListener(v -> {
             Haptics.tap(this);
@@ -234,15 +281,19 @@ public class AiHubActivity extends AppCompatActivity {
 
     private void styleMicIdle() {
         if (micBtn == null) return;
-        Icons.set(micBtn, "mic", 0xFFDCE6FF);
-        micBtn.setBackground(micBg(0x1AFFFFFF, 0x26FFFFFF));
+        Icons.set(micBtn, "mic", 0xFF9FE8FF);
+        micBtn.setBackground(micBg(0x1C22D3EE, 0x4D5EEBFF));
         micBtn.setAlpha(1f);
     }
 
     private void styleMicListening() {
         if (micBtn == null) return;
-        Icons.set(micBtn, "mic", 0xFFFFB387);
-        micBtn.setBackground(micBg(0x44FFB387, 0xAAFFB387));
+        Icons.set(micBtn, "mic", 0xFF041B2B);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF7CF0FF, 0xFF38BDF8});
+        g.setShape(GradientDrawable.OVAL);
+        g.setStroke(Math.max(1, dp(1)), 0xFFC7FAFF);
+        micBtn.setBackground(g);
         micBtn.setAlpha(1f);
     }
 
@@ -286,7 +337,11 @@ public class AiHubActivity extends AppCompatActivity {
     }
 
     private void glassIcon(ImageView iv, String icon, int color, int padDp) {
-        iv.setBackground(new GlassDrawable(iv, dp(20)));
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0x1CFFFFFF);
+        g.setStroke(Math.max(1, dp(1)), 0x2BFFFFFF);
+        iv.setBackground(g);
         iv.setPadding(dp(padDp - 10), dp(padDp - 10), dp(padDp - 10), dp(padDp - 10));
         Icons.set(iv, icon, color);
         Icons.press(iv);
@@ -309,6 +364,7 @@ public class AiHubActivity extends AppCompatActivity {
         }
         boolean empty = cur.messages.isEmpty();
         welcomePanel.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (welcomeScroll != null) welcomeScroll.setVisibility(empty ? View.VISIBLE : View.GONE);
         chatScroll.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (!empty) scrollBottom(false);
     }
@@ -327,30 +383,42 @@ public class AiHubActivity extends AppCompatActivity {
         if (!user) {
             AiPetView orb = new AiPetView(this);
             orb.setAnimated(false);
-            int s = dp(28);
+            int s = dp(30);
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(s, s);
-            olp.rightMargin = dp(7);
+            olp.rightMargin = dp(8);
             olp.bottomMargin = dp(2);
+            orb.setBackground(rounded(0x1F5EEBFF, 0x3D7DD3FC, 15));
+            orb.setPadding(dp(1), dp(1), dp(1), dp(1));
             row.addView(orb, olp);
         }
 
         TextView bubble = new TextView(this);
         bubble.setText(text == null ? "" : text);
-        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        bubble.setLineSpacing(dp(4), 1f);
-        bubble.setPadding(dp(14), dp(11), dp(14), dp(11));
-        bubble.setTextColor(user ? 0xFF1B1210 : 0xFFF7F3FF);
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78f));
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        bubble.setLineSpacing(dp(4.5f), 1f);
+        bubble.setPadding(dp(15), dp(11), dp(15), dp(12));
+        bubble.setTextColor(user ? 0xFFFFFFFF : 0xFFF1F7FF);
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.80f));
+        bubble.setMinWidth(dp(54));
 
+        float r = dp(21);
+        float rs = dp(7);
         if (user) {
-            GradientDrawable g = new GradientDrawable();
-            g.setColors(new int[]{0xFFFFBE93, 0xFFFF8E63});
-            float r = dp(20);
-            float rs = dp(6);
+            // 自己：冰蓝→宝石蓝渐变，和整个深海界面同一套色系
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF4F8CFF, 0xFF20B8E8});
             g.setCornerRadii(new float[]{r, r, r, r, rs, rs, r, r});
+            g.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
             bubble.setBackground(g);
+            bubble.setElevation(dp(2));
         } else {
-            bubble.setBackground(new GlassDrawable(bubble, dp(20)));
+            // 小灵：半透明蓝黑玻璃，带一圈很淡的冰蓝高光
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xF21B3050, 0xEB132541});
+            g.setCornerRadii(new float[]{rs, rs, r, r, r, r, r, r});
+            g.setStroke(Math.max(1, dp(1)), 0x337CA8FF);
+            bubble.setBackground(g);
+            bubble.setElevation(dp(1));
         }
         final String copyText = text == null ? "" : text;
         bubble.setOnLongClickListener(v -> {
@@ -403,6 +471,7 @@ public class AiHubActivity extends AppCompatActivity {
 
         etInput.setText("");
         welcomePanel.setVisibility(View.GONE);
+        if (welcomeScroll != null) welcomeScroll.setVisibility(View.GONE);
         chatScroll.setVisibility(View.VISIBLE);
 
         AiChatStore.append(this, "user", t);
@@ -513,19 +582,21 @@ public class AiHubActivity extends AppCompatActivity {
     }
 
     private void updateSendButton() {
-        GradientDrawable g = new GradientDrawable();
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR);
         g.setShape(GradientDrawable.OVAL);
         if (busy) {
-            g.setColors(new int[]{0xFF7B7398, 0xFF4A4868});
+            g.setColors(new int[]{0xFF4A5D7C, 0xFF2B3B55});
+            g.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
             tvSend.setText("■");
-            tvSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            tvSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             btnSend.setAlpha(1f);
         } else {
-            g.setColors(new int[]{0xFF9A8CFF, 0xFF4F8CFF});
+            g.setColors(new int[]{0xFF42D4FF, 0xFF3B82F6});
+            g.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
             tvSend.setText("↑");
             tvSend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
             boolean has = etInput != null && etInput.getText().toString().trim().length() > 0;
-            btnSend.setAlpha(has ? 1f : 0.55f);
+            btnSend.setAlpha(has ? 1f : 0.42f);
         }
         btnSend.setBackground(g);
     }
@@ -535,10 +606,10 @@ public class AiHubActivity extends AppCompatActivity {
     private void buildSuggestions() {
         suggestBox.removeAllViews();
         String[][] items = {
-                {"music", "放首歌", "说个歌名，让小灵帮你放", "fill", "#9A8CFF"},
-                {"list", "生成歌单", "一句话挑 5 首直接播", "playlist", "#7AD9FF"},
-                {"spark", "听歌报告", "看看你最近的听歌口味", "report", "#FFB387"},
-                {"star", "今日推荐", "按口味和天气挑 30 首", "daily", "#FFD37A"}
+                {"music", "放首歌", "说个歌名，让小灵帮你放", "fill", "#5EEBFF"},
+                {"list", "生成歌单", "一句话挑 5 首直接播", "playlist", "#7C9EFF"},
+                {"spark", "听歌报告", "看看你最近的听歌口味", "report", "#B69CFF"},
+                {"star", "今日推荐", "按口味和天气挑 30 首", "daily", "#6EE7B7"}
         };
         LinearLayout row = null;
         for (int i = 0; i < items.length; i++) {
@@ -570,20 +641,33 @@ public class AiHubActivity extends AppCompatActivity {
     private View suggestionTile(String icon, String title, String desc, int accent) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setPadding(dp(14), dp(13), dp(14), dp(13));
+        tile.setPadding(dp(12), dp(12), dp(12), dp(12));
         tile.setMinimumHeight(dp(96));
-        tile.setBackground(new GlassDrawable(tile, dp(20)));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xEB1A3050, 0xDC12243F});
+        bg.setCornerRadius(dp(22));
+        bg.setStroke(Math.max(1, dp(1)), 0x2E7CA8FF);
+        tile.setBackground(bg);
+        tile.setElevation(dp(2));
         tile.setClickable(true);
         Icons.press(tile);
 
+        // 图标放进带同色柔光的小圆角方块里，不再是孤零零一个线稿
         ImageView iv = new ImageView(this);
         Icons.set(iv, icon, accent);
-        tile.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        int rgb = accent & 0x00FFFFFF;
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setCornerRadius(dp(11));
+        ibg.setColor(0x26000000 | rgb);
+        ibg.setStroke(Math.max(1, dp(1)), 0x4D000000 | rgb);
+        iv.setBackground(ibg);
+        iv.setPadding(dp(6), dp(6), dp(6), dp(6));
+        tile.addView(iv, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        t.setTextColor(0xFFFAF8FF);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        t.setTextColor(0xFFF7FAFF);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -594,11 +678,11 @@ public class AiHubActivity extends AppCompatActivity {
         TextView d = new TextView(this);
         d.setText(desc);
         d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        d.setTextColor(0x99FFFFFF);
+        d.setTextColor(0xA6BDD2EC);
         d.setLineSpacing(dp(1.5f), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(4);
+        dlp.topMargin = dp(3);
         d.setLayoutParams(dlp);
         tile.addView(d);
         return tile;
@@ -639,10 +723,15 @@ public class AiHubActivity extends AppCompatActivity {
         for (String[] c : chips) {
             TextView chip = new TextView(this);
             chip.setText(c[0]);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            chip.setTextColor(0xFFE8ECFF);
-            chip.setPadding(dp(13), dp(8), dp(13), dp(8));
-            chip.setBackground(new GlassDrawable(chip, dp(17)));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            chip.setTextColor(0xFFD8E8FF);
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(18));
+            chipBg.setColor(0x1AFFFFFF);
+            chipBg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
+            chip.setBackground(chipBg);
+            chip.setElevation(dp(1));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = dp(8);
@@ -724,7 +813,7 @@ public class AiHubActivity extends AppCompatActivity {
     private void updateStatus() {
         AiAuth.State st = AiAuth.state(this);
         tvStatus.setText(st.label);
-        tvStatusDot.setTextColor(st.connected ? 0xFF7CF7D4 : 0xFFFFB387);
+        tvStatusDot.setTextColor(st.connected ? 0xFF5EEBFF : 0xFFFFC16B);
         if (st.connected) {
             offlineTip.setVisibility(View.GONE);
         } else {
@@ -1001,7 +1090,7 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.CONTEXT));
         box.addView(settingSwitchRow("朗读回复", "用微软晓晓神经女声朗读回复（自然真人感；不通时自动切备用女声，不哑火）",
                 AiSettings.SPEAK));
-        box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置离线中文语音包：点一下直接说话，停顿自动发送或再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗",
+        box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
 
         View div = new View(this);
@@ -1475,7 +1564,7 @@ public class AiHubActivity extends AppCompatActivity {
         asrListener = new LocalAsr.Listener() {
             @Override
             public void onLoading(boolean loading) {
-                if (listening && loading) setVoiceLive("正在准备内置语音…");
+                if (listening && loading) setVoiceLive("正在准备语音…");
             }
 
             @Override
@@ -1541,7 +1630,7 @@ public class AiHubActivity extends AppCompatActivity {
             if (speaker != null) speaker.stop();
             styleMicListening();
             startMicPulse();
-            setVoiceLive("正在准备内置语音…");
+            setVoiceLive("正在准备语音…");
             if (etInput != null) etInput.setHint("正在听你说…");
             localAsr.start(asrListener, true);
         } catch (Exception e) {
@@ -1552,7 +1641,7 @@ public class AiHubActivity extends AppCompatActivity {
         }
     }
 
-    /** 第二次点麦克风：停止收音，内置离线模型会立刻出最终结果并自动发送。 */
+    /** 第二次点麦克风：提前停止收音，语音服务会立刻出最终结果并自动发送。 */
     private void stopVoice() {
         if (!listening) return;
         listening = false;
