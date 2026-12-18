@@ -534,8 +534,7 @@ public class AiHubActivity extends AppCompatActivity {
                 sendText("根据我的最近听歌记录，说说我的听歌口味，并推荐3首歌");
                 break;
             case "daily":
-                DailyRecommend.playAll(this, () -> toast("今天的歌还没挑好，检查网络后再试"));
-                toast("正在按今日推荐为你挑歌…");
+                sendText("按我的听歌口味和现在的天气，给我推荐 5 首歌并直接播放");
                 break;
             default:
                 break;
