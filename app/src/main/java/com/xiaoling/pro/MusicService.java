@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
@@ -96,6 +97,8 @@ public class MusicService extends Service {
 
     /** 服务是否活着（切音质时界面据此决定要不要通知它重载当前曲，避免把服务误拉起） */
     public static volatile boolean alive = false;
+    /** 服务存活时的实时播放状态，避免快照读到停更的本地缓存 */
+    public static volatile boolean livePlaying = false;
     /** 软件内播放音量（0-1），只作用在 ExoPlayer，不碰系统音量 */
     private static volatile float appVol = 1f;
     private static volatile MusicService inst = null;
@@ -536,6 +539,7 @@ public class MusicService extends Service {
                 if (gate != null) gate.markUserPause();
                 pendingPlay = false;
                 if (player != null && player.isPlaying()) player.pause();
+                saveLast();
                 updateNotification();
                 broadcastState();
                 break;
@@ -558,7 +562,14 @@ public class MusicService extends Service {
                         }
                         player.play();
                     }
+                    saveLast();
                 }
+                break;
+            case "RESTART":
+                // 先挂上前台通知，再恢复播放，避免后台启动服务超时被系统判死
+                startForegroundCompat();
+                if (queue.isEmpty()) resumeLast();
+                saveLast();
                 break;
             case "RESUME":
                 if (player != null && !player.isPlaying()) {
@@ -572,6 +583,7 @@ public class MusicService extends Service {
                     }
                     player.play();
                 }
+                saveLast();
                 break;
             case "NEXT":
                 next();
@@ -739,7 +751,7 @@ public class MusicService extends Service {
         SharedPreferences sp = c.getSharedPreferences("play_last", MODE_PRIVATE);
         String queue = sp.getString("queue", "");
         int idx = sp.getInt("index", 0);
-        boolean playing = sp.getBoolean("playing", false);
+        boolean playing = alive ? livePlaying : sp.getBoolean("playing", false);
         String name = "", singer = "";
         if (!queue.isEmpty()) {
             String[] lines = queue.split("\n");
@@ -784,8 +796,31 @@ public class MusicService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // 从最近任务划掉也别停：前台服务继续放，通知栏还能控制
+        // 从最近任务划掉也别停：前台服务继续放，通知栏还能控制；
+        // 同时挂一个闹钟，万一进程被系统杀掉，1.5 秒后把服务拉回来接着放
         saveLast();
+        try {
+            Intent i = new Intent(this, MusicService.class);
+            i.setAction("RESTART");
+            int flag = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flag |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi;
+            if (Build.VERSION.SDK_INT >= 26) {
+                pi = PendingIntent.getForegroundService(this, 0, i, flag);
+            } else {
+                pi = PendingIntent.getService(this, 0, i, flag);
+            }
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am != null) {
+                long at = System.currentTimeMillis() + 1500;
+                if (Build.VERSION.SDK_INT >= 23) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, at, pi);
+                }
+            }
+        } catch (Exception ignored) {
+        }
         super.onTaskRemoved(rootIntent);
     }
 
@@ -1346,6 +1381,7 @@ public class MusicService extends Service {
         i.putExtra("rid", currentRid);
         i.putExtra("singer", currentSinger);
         boolean playing = player != null && player.isPlaying();
+        livePlaying = playing;
         boolean want = pendingPlay || playing
                 || (player != null && player.getPlayWhenReady()
                 && player.getPlaybackState() == Player.STATE_BUFFERING);

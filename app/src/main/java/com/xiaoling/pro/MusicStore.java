@@ -281,7 +281,6 @@ public class MusicStore {
         for (String[] s : songs) {
             if (s == null || s.length < 3 || s[0] == null || s[0].isEmpty()) continue;
             if (seen.add(s[0])) p.songs.add(new String[]{s[0], s[1] == null ? "" : s[1], s[2] == null ? "" : s[2]});
-            if (p.songs.size() >= 20) break;
         }
         if (p.songs.isEmpty()) return null;
         all.add(0, p);

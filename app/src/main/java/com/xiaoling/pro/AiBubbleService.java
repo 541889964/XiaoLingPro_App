@@ -26,7 +26,12 @@ import android.speech.RecognitionListener;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
+import android.app.AlarmManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.pm.ServiceInfo;
+import androidx.core.app.NotificationCompat;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -86,8 +91,6 @@ public class AiBubbleService extends Service {
     // 剪贴板聚焦探针（读取抖音链接用，不显示任何界面）
     private View clipProbeView;
     private boolean clipProbeDone = true;
-    private View volumeProbe;
-    private boolean volumeKeyDown = false;
     private Runnable clipProbeTimeout;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -284,7 +287,7 @@ public class AiBubbleService extends Service {
             }
         });
         addPet();
-        addVolumeProbe();
+        startPetForeground();
         prewarmRecognizer();
     }
 
@@ -861,13 +864,16 @@ public class AiBubbleService extends Service {
                 return;
             }
             String[] snap = MusicService.snapshot(this);
-            if (snap != null && snap.length >= 3 && "1".equals(snap[2])) {
+            boolean playing = snap != null && snap.length >= 3 && "1".equals(snap[2]);
+            if (playing) {
                 Intent i = new Intent(this, MusicService.class);
                 i.setAction("PAUSE");
                 startService(i);
                 musicPausedByVoice = true;
+            } else if (musicPausedByVoice) {
+                // 已经因为 AI 说话停着了（比如先开麦后朗读）：保留“说完续上”的标记
             } else {
-                // 本来就暂停：不要把“用户暂停”记成 AI 朗读暂停，朗读结束也不擅自续上
+                // 本来就暂停（用户亲手停的）：不要把“用户暂停”记成 AI 朗读暂停
                 musicPausedByVoice = false;
             }
         } catch (Exception ignored) {
@@ -921,56 +927,76 @@ public class AiBubbleService extends Service {
 
     // ==================== 轻点桌宠：直接说话（不自动解析剪贴板） ====================
 
-    /**
-     * 全局音量键探针：1dp 透明聚焦层，监听音量上 / 下键，按下切换桌宠显隐（再按一次唤回）。
-     * 说明：悬浮窗没有系统级热键权限，只有这个透明层持有焦点时才能收到音量键；
-     * 切到别的 App 后焦点会被抢走，需要全局长按/音量键快捷操作时应走无障碍服务。
-     */
-    private void addVolumeProbe() {
-        if (wm == null || volumeProbe != null) return;
+    // ==================== 前台保活：划掉任务后尽量把服务拉回来 ====================
+
+    private static final String CHANNEL_PET = "xl_pet";
+    private static final int NOTIFY_PET = 1001;
+
+    private void startPetForeground() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL_PET, "桌宠保活",
+                    NotificationManager.IMPORTANCE_MIN);
+            ch.setDescription("小灵桌宠在后台保持运行，不发声、不弹通知");
+            ch.setShowBadge(false);
+            ch.enableVibration(false);
+            ch.setSound(null, null);
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
         try {
-            View probe = new View(this);
-            probe.setFocusable(true);
-            probe.setFocusableInTouchMode(true);
-            probe.setOnKeyListener((v, keyCode, event) -> {
-                if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                    if (volumeKeyDown) return true; // 长按期间的重复事件忽略
-                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                        volumeKeyDown = true;
-                        setPetHidden(!petHidden);
-                        Haptics.click(AiBubbleService.this);
-                        return true;
-                    }
-                } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                    volumeKeyDown = false;
-                }
-                return false;
-            });
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    PixelFormat.TRANSPARENT);
-            lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = 0;
-            lp.y = 0;
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
-            wm.addView(probe, lp);
-            probe.requestFocus();
-            volumeProbe = probe;
+            Intent pi = new Intent(this, MainActivity.class);
+            pi.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flag = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flag |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent content = PendingIntent.getActivity(this, 0, pi, flag);
+            NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_PET)
+                    .setSmallIcon(R.drawable.ic_note)
+                    .setContentTitle("小灵 Pro")
+                    .setContentText("桌宠正在后台运行")
+                    .setContentIntent(content)
+                    .setOngoing(true)
+                    .setSilent(true)
+                    .setShowWhen(false)
+                    .setPriority(NotificationCompat.PRIORITY_MIN)
+                    .setOnlyAlertOnce(true);
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFY_PET, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFY_PET, b.build());
+            }
         } catch (Exception ignored) {
-            volumeProbe = null;
         }
     }
 
-    private void removeVolumeProbe() {
-        if (volumeProbe != null && wm != null) {
-            try { wm.removeView(volumeProbe); } catch (Exception ignored) {}
+    private void scheduleRestart() {
+        try {
+            Intent i = new Intent(this, AiBubbleService.class);
+            i.setAction("RESTART");
+            int flag = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flag |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi;
+            if (Build.VERSION.SDK_INT >= 26) {
+                pi = PendingIntent.getForegroundService(this, 0, i, flag);
+            } else {
+                pi = PendingIntent.getService(this, 0, i, flag);
+            }
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am != null) {
+                long at = System.currentTimeMillis() + 1500;
+                if (Build.VERSION.SDK_INT >= 23) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, at, pi);
+                }
+            }
+        } catch (Exception ignored) {
         }
-        volumeProbe = null;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        scheduleRestart();
+        super.onTaskRemoved(rootIntent);
     }
 
     private final class ClipProbeView extends View {
@@ -2505,7 +2531,7 @@ public class AiBubbleService extends Service {
         }
         unregisterClipListener();
         cleanupClipProbe();
-        removeVolumeProbe();
+        stopForeground(true);
         hideCaption();
         if (snapAnim != null) {
             snapAnim.cancel();

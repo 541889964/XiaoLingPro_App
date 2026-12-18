@@ -1384,6 +1384,18 @@ public class AiHubActivity extends AppCompatActivity {
                     toast("桌宠大小：" + AiBubbleService.sizeName(this));
                 }));
         box.addView(settingPetHideRow());
+        box.addView(settingLinkRow("音量键显隐桌宠",
+                "点这里去系统无障碍开启「小灵音量键控制」后，任意界面按音量上 / 下键即可隐藏或唤回桌宠（不开启不影响其他功能）",
+                () -> {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        toast("在「已下载的应用 / 已安装的服务」里找到「小灵音量键控制」并打开");
+                        startActivity(i);
+                    } catch (Exception e) {
+                        toast("无法打开无障碍设置，请手动到系统设置里开启");
+                    }
+                }));
 
         View div = new View(this);
         div.setBackgroundColor(0x1AFFFFFF);
@@ -1532,8 +1544,8 @@ public class AiHubActivity extends AppCompatActivity {
 
         TextView d = new TextView(this);
         d.setText(AiBubbleService.isPetHidden(this)
-                ? "已隐藏：桌宠不占屏幕、后台停动画；音量上/下键再按一下、打开开关或说「显示桌宠」即可唤回"
-                : "关闭后桌宠从屏幕隐藏；唤回方式：音量上/下键、打开这个开关，或对小灵说「显示桌宠」");
+                ? "已隐藏：桌宠不占屏幕、后台停动画；打开开关或说「显示桌宠」即可唤回"
+                : "关闭后桌宠从屏幕隐藏；唤回方式：打开这个开关，或对小灵说「显示桌宠」");
         d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         d.setTextColor(0x99FFFFFF);
         d.setLineSpacing(dp(2), 1f);

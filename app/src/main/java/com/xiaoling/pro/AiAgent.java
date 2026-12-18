@@ -387,7 +387,7 @@ public final class AiAgent {
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
                 .append("[SEARCH]关键词[/SEARCH] 用 App 自己的搜索（本机曲库 + 当前音源）搜歌，不自动播放，返回按序号排列的歌名和歌手结果；用户说「搜歌/找歌/查歌/搜索一下/帮我找…的歌」时必须用这个动作，并把系统返回的搜索结果完整转给用户，不要自己编歌名\n")
                 .append("[PLAY_INDEX]2[/PLAY_INDEX] 播放上一次 [SEARCH] 结果的第 2 首（用户说「播放第 2 首/听第 2 个/就要第 3 个」时用）；播放后歌单按搜索结果顺序继续\n")
-                .append("[PLAYLIST]歌单名::歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST] 生成 4~6 首真实存在、贴合要求的歌单，保存到 App 首页「AI 歌单」并直接播放；歌单名可省略\n")
+                .append("[PLAYLIST]歌单名::歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST] 按用户要求生成对应数量的真实存在、贴合要求的歌单（用户没说数量就给 6~8 首，不设上限），保存到 App 首页「AI 歌单」并直接播放；歌单名可省略\n")
                 .append("[PLAYLIST_PLAY]歌单名或 id[/PLAYLIST_PLAY] 播放已保存的 AI 歌单；不带参数则播放最新一张\n")
                 .append("[PLAYLIST_DEL]歌单名或 id[/PLAYLIST_DEL] 删除指定 AI 歌单\n")
                 .append("[PAUSE] [RESUME] [NEXT] [PREV] [FAVORITE] [OPEN_PLAYER]\n")
@@ -1037,7 +1037,6 @@ public final class AiAgent {
             } else {
                 missed.add(kw);
             }
-            if (picked.size() >= 10) break;
         }
         if (picked.isEmpty()) {
             return "歌单里的歌没搜到" + (missed.isEmpty() ? "" : "：" + String.join("、", missed));
