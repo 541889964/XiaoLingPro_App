@@ -205,6 +205,8 @@ public final class AiAgent {
     }
 
     private static volatile long silentReplyUntil = 0L;
+    private static final Object SEARCH_LOCK = new Object();
+    private static List<String[]> lastSearchResults = new ArrayList<>();
 
     /** 听歌/哼歌识曲已自动打开并开始录音：下一段回复不要朗读，免得小灵的声音被麦克风录进去。 */
     public static boolean consumeSilentReply() {
@@ -238,6 +240,8 @@ public final class AiAgent {
                 .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n\n")
                 .append("【动作协议】\n")
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
+                .append("[SEARCH]关键词[/SEARCH] 用 App 自己的搜索（本机曲库 + 当前音源）搜歌，不自动播放，返回按序号排列的歌名和歌手结果；用户说「搜歌/找歌/查歌/搜索一下/帮我找…的歌」时必须用这个动作，并把系统返回的搜索结果完整转给用户，不要自己编歌名\n")
+                .append("[PLAY_INDEX]2[/PLAY_INDEX] 播放上一次 [SEARCH] 结果的第 2 首（用户说「播放第 2 首/听第 2 个/就要第 3 个」时用）；播放后歌单按搜索结果顺序继续\n")
                 .append("[PLAYLIST]歌单名::歌名 歌手|歌名 歌手|歌名 歌手[/PLAYLIST] 生成 4~6 首真实存在、贴合要求的歌单，保存到 App 首页「AI 歌单」并直接播放；歌单名可省略\n")
                 .append("[PLAYLIST_PLAY]歌单名或 id[/PLAYLIST_PLAY] 播放已保存的 AI 歌单；不带参数则播放最新一张\n")
                 .append("[PLAYLIST_DEL]歌单名或 id[/PLAYLIST_DEL] 删除指定 AI 歌单\n")
@@ -370,6 +374,10 @@ public final class AiAgent {
             "\\[PLAYLIST\\]([\\s\\S]*?)\\[/PLAYLIST\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PLAY = Pattern.compile(
             "\\[PLAY\\]([\\s\\S]*?)\\[/PLAY\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SEARCH = Pattern.compile(
+            "\\[SEARCH\\]([\\s\\S]*?)\\[/SEARCH\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_PLAY_INDEX = Pattern.compile(
+            "\\[PLAY_INDEX\\]([\\s\\S]*?)\\[/PLAY_INDEX\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_REMEMBER = Pattern.compile(
             "\\[REMEMBER\\]([\\s\\S]*?)\\[/REMEMBER\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_OPEN = Pattern.compile(
@@ -410,6 +418,16 @@ public final class AiAgent {
         while (m.find()) {
             String inner = cleanArg(m.group(1));
             if (!inner.isEmpty()) out.add(new Action("PLAY", inner));
+        }
+        m = P_SEARCH.matcher(full);
+        while (m.find()) {
+            String inner = cleanArg(m.group(1));
+            if (!inner.isEmpty()) out.add(new Action("SEARCH", inner));
+        }
+        m = P_PLAY_INDEX.matcher(full);
+        while (m.find()) {
+            String inner = cleanArg(m.group(1));
+            if (!inner.isEmpty()) out.add(new Action("PLAY_INDEX", inner));
         }
         m = P_REMEMBER.matcher(full);
         while (m.find()) {
@@ -477,19 +495,23 @@ public final class AiAgent {
         if (raw == null) return "";
         String t = raw;
         t = P_PLAYLIST.matcher(t).replaceAll("");
+        t = P_PLAY_INDEX.matcher(t).replaceAll("");
         t = P_PLAY.matcher(t).replaceAll("");
+        t = P_SEARCH.matcher(t).replaceAll("");
         t = P_REMEMBER.matcher(t).replaceAll("");
         t = P_OPEN.matcher(t).replaceAll("");
         t = P_LYRIC.matcher(t).replaceAll("");
         t = P_ISLAND.matcher(t).replaceAll("");
         t = P_VOLUME.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
-        for (Pattern p : new Pattern[]{P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
+        for (Pattern p : new Pattern[]{P_SEARCH, P_PLAY_INDEX, P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
                 P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_ISLAND_LYRIC, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
             t = p.matcher(t).replaceAll("");
         }
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
-        int cutNew = t.indexOf("[SEEK");
+        int cutNew = t.indexOf("[SEARCH");
+        if (cutNew < 0) cutNew = t.indexOf("[PLAY_INDEX");
+        if (cutNew < 0) cutNew = t.indexOf("[SEEK");
         if (cutNew < 0) cutNew = t.indexOf("[PLAYLIST_PLAY");
         if (cutNew < 0) cutNew = t.indexOf("[PLAYLIST_DEL");
         if (cutNew < 0) cutNew = t.indexOf("[LYRIC_STYLE");
@@ -538,6 +560,12 @@ public final class AiAgent {
             switch (a.type) {
                 case "PLAYLIST":
                     r = executePlaylist(ctx, a.arg, task, l);
+                    break;
+                case "SEARCH":
+                    r = executeSearch(ctx, a.arg, task, l);
+                    break;
+                case "PLAY_INDEX":
+                    r = executePlayIndex(ctx, a.arg);
                     break;
                 case "PLAY":
                     emitStatus(l, task, "正在搜索《" + a.arg + "》…");
@@ -787,6 +815,52 @@ public final class AiAgent {
         }
         int pct = Math.round(target * 100f);
         return "软件内歌曲音量已调到 " + pct + "%（没有动系统音量）";
+    }
+
+    private static String executeSearch(Context ctx, String raw, AiTask task, Listener l) {
+        String kw = cleanArg(raw);
+        if (kw.isEmpty()) return "没听清要搜什么歌，告诉我歌名、歌手或关键词就行";
+        emitStatus(l, task, "正在用 App 搜索《" + kw + "》…");
+        List<String[]> res = search(ctx, kw, task);
+        if (task.isCanceled()) return "已取消搜索";
+        if (res == null || res.isEmpty()) {
+            synchronized (SEARCH_LOCK) { lastSearchResults = new ArrayList<>(); }
+            return "App 里没搜到《" + kw + "》相关的歌，换个关键词或音源再试试";
+        }
+        synchronized (SEARCH_LOCK) {
+            lastSearchResults = new ArrayList<>(res);
+        }
+        try { MusicStore.addKeyword(ctx, kw); } catch (Exception ignored) {}
+        int n = Math.min(res.size(), 8);
+        StringBuilder sb = new StringBuilder();
+        sb.append("App 已用《").append(kw).append("》搜到 ").append(res.size())
+                .append(" 首歌（本机曲库 + 当前音源），前 ").append(n).append(" 首是：\n");
+        for (int i = 0; i < n; i++) {
+            String[] row = res.get(i);
+            if (row == null || row.length < 2) continue;
+            String name = row[1] == null || row[1].isEmpty() ? "未知歌曲" : row[1].trim();
+            String singer = row.length > 2 && row[2] != null ? row[2].trim() : "";
+            sb.append(i + 1).append(". 《").append(name).append("》");
+            if (!singer.isEmpty()) sb.append(" - ").append(singer);
+            sb.append('\n');
+        }
+        sb.append("要听哪首直接说「播放第几首」或歌名。");
+        return sb.toString();
+    }
+
+    private static String executePlayIndex(Context ctx, String arg) {
+        String digits = cleanArg(arg).replaceAll("[^0-9]", "");
+        int which;
+        try { which = Integer.parseInt(digits); }
+        catch (Exception e) { return "要播放上次搜索结果的第几首？说个数字就行"; }
+        List<String[]> res;
+        synchronized (SEARCH_LOCK) { res = new ArrayList<>(lastSearchResults); }
+        if (res.isEmpty()) return "还没有上次搜索结果，先告诉我你想搜什么歌";
+        if (which < 1 || which > res.size()) return "上次只搜到 " + res.size() + " 首，可选 1 到 " + res.size();
+        String[] pick = res.get(which - 1);
+        playQueueAt(ctx, res, which - 1);
+        String singer = pick.length > 2 && pick[2] != null && !pick[2].isEmpty() ? " - " + pick[2] : "";
+        return "正在播放上次搜索结果的第 " + which + " 首：《" + pick[1] + "》" + singer;
     }
 
     private static String executePlay(Context ctx, String kw, AiTask task, Listener l) {
@@ -1243,18 +1317,23 @@ public final class AiAgent {
     }
 
     private static void playQueue(Context ctx, List<String[]> list) {
+        playQueueAt(ctx, list, 0);
+    }
+
+    private static void playQueueAt(Context ctx, List<String[]> list, int startIndex) {
         if (list == null || list.isEmpty()) return;
         try {
             ArrayList<String> queue = new ArrayList<>();
             for (String[] s : list) {
                 queue.add(s[0] + "\u0001" + s[1] + "\u0001" + s[2]);
             }
+            int start = Math.max(0, Math.min(startIndex, list.size() - 1));
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("PLAY_QUEUE");
             i.putStringArrayListExtra("queue", queue);
-            i.putExtra("index", 0);
+            i.putExtra("index", start);
             ctx.startService(i);
-            String[] top = list.get(0);
+            String[] top = list.get(start);
             AiMemory.recordSong(ctx, top[0], top[1], top[2]);
         } catch (Exception ignored) {
         }
