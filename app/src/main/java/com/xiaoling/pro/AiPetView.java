@@ -508,9 +508,9 @@ public class AiPetView extends View {
             float e = k * k * (3f - 2f * k);
             rot += e * 360f * peekDir;
             liftY -= (float) Math.sin(k * Math.PI) * size * 0.085f;
-            float sq = (float) Math.sin(k * Math.PI) * 0.06f;
-            scaleX *= 1f - sq * 0.55f;
-            scaleY *= 1f + sq;
+            float spinSq = (float) Math.sin(k * Math.PI) * 0.06f;
+            scaleX *= 1f - spinSq * 0.55f;
+            scaleY *= 1f + spinSq;
         }
         if (waveT < 0.95f) {
             float k = waveT / 0.95f;

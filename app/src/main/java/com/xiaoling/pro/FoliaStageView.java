@@ -1015,17 +1015,17 @@ public class FoliaStageView extends View implements SensorEventListener {
         float remain = Math.min(0.048f, fdt / 1000f);
         final float springK = 430f, springDamp = 37f;
         while (remain > 0.0001f) {
-            float h = Math.min(0.012f, remain);
-            remain -= h;
+            float step = Math.min(0.012f, remain);
+            remain -= step;
             float axx = (tgtX - curX) * springK - velX * springDamp;
             float ayy = (tgtY - curY) * springK - velY * springDamp;
             float arr = (tgtR - curR) * 320f - velR * 34f;
-            velX += axx * h;
-            velY += ayy * h;
-            velR += arr * h;
-            curX += velX * h;
-            curY += velY * h;
-            curR += velR * h;
+            velX += axx * step;
+            velY += ayy * step;
+            velR += arr * step;
+            curX += velX * step;
+            curY += velY * step;
+            curR += velR * step;
         }
         if (Math.abs(tgtX - curX) < 0.0012f && Math.abs(velX) < 0.012f) { curX = tgtX; velX = 0f; }
         if (Math.abs(tgtY - curY) < 0.0012f && Math.abs(velY) < 0.012f) { curY = tgtY; velY = 0f; }

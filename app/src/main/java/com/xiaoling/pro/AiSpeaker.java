@@ -59,6 +59,8 @@ public final class AiSpeaker {
     private boolean ttsReady = false;
     private String pendingLocal = null;
     private String pendingLocalText = null;
+    private int pendingLocalBase = 0;
+    private int pendingLocalChars = 0;
 
     private MediaPlayer player;
     private File playingFile;
@@ -148,6 +150,11 @@ public final class AiSpeaker {
                     if (pendingLocal != null && active && !destroyed) {
                         String p = pendingLocal;
                         String full = pendingLocalText;
+                        chunkBase = pendingLocalBase;
+                        chunkChars = pendingLocalChars;
+                        chunkStart = SystemClock.uptimeMillis();
+                        localToken = generation;
+                        localActive = true;
                         pendingLocal = null;
                         pendingLocalText = null;
                         speakLocalNow(p, full);
