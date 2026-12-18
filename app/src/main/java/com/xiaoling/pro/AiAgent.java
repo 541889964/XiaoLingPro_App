@@ -209,6 +209,11 @@ public final class AiAgent {
     private static List<String[]> lastSearchResults = new ArrayList<>();
 
     /** 听歌/哼歌识曲已自动打开并开始录音：下一段回复不要朗读，免得小灵的声音被麦克风录进去。 */
+    /** 供流式语音提前判断：本轮是否禁朗读（识曲自动开录时避免把小灵声音录进去）。 */
+    public static boolean isSilentReply() {
+        return silentReplyUntil > android.os.SystemClock.uptimeMillis();
+    }
+
     public static boolean consumeSilentReply() {
         if (silentReplyUntil > android.os.SystemClock.uptimeMillis()) {
             silentReplyUntil = 0L;

@@ -119,6 +119,10 @@ public class AiBubbleService extends Service {
 
     // 拟人女声朗读
     private AiSpeaker speaker;
+    // 流式语音：模型刚吐完第一句就先读，不用等整段答案生成完
+    private String streamVoicePrefix = "";
+    private boolean voicePlayerActive = false;
+    private String pendingVoiceRest = "";
     private boolean musicPausedByVoice = false;
     private boolean speechCaptionShowing = false;
     private String speechCaptionText = "";
@@ -163,6 +167,7 @@ public class AiBubbleService extends Service {
         speaker.setListener(new AiSpeaker.Listener() {
             @Override public void onSpeakStart(String text, String voice) {
                 if (destroyed) return;
+                voicePlayerActive = true;
                 speechCaptionText = text == null ? "" : text;
                 speechCaptionShowing = true;
                 pauseMusicForVoice();
@@ -185,14 +190,27 @@ public class AiBubbleService extends Service {
 
             @Override public void onSpeakEnd(String text, boolean interrupted) {
                 if (destroyed) return;
+                voicePlayerActive = false;
+                if (interrupted) {
+                    pendingVoiceRest = "";
+                    speechCaptionShowing = false;
+                    ui.removeCallbacks(speakingOffRunnable);
+                    if (pet != null) pet.setSpeaking(false);
+                    if (avatar != null) avatar.setSpeaking(false);
+                    // 被新一轮说话/取消打断：不收起当前聆听字幕，也不抢着恢复音乐
+                    return;
+                }
+                if (!pendingVoiceRest.isEmpty() && speaker != null) {
+                    String rest = pendingVoiceRest;
+                    pendingVoiceRest = "";
+                    voicePlayerActive = true;
+                    speaker.speak(rest);
+                    return;
+                }
                 speechCaptionShowing = false;
                 ui.removeCallbacks(speakingOffRunnable);
                 if (pet != null) pet.setSpeaking(false);
                 if (avatar != null) avatar.setSpeaking(false);
-                if (interrupted) {
-                    // 被新一轮说话/取消打断：不收起当前聆听字幕，也不抢着恢复音乐
-                    return;
-                }
                 if (pet != null) pet.reactHeart();
                 if (!panelOpen && captionAttached) {
                     // 全文停留 1.1 秒再淡出，保证最后一句有时间看完
@@ -1137,6 +1155,23 @@ public class AiBubbleService extends Service {
         if (avatar != null) avatar.setSpeaking(on);
     }
 
+    /** 取出第一句完整的话（遇到句末标点），用于流式抢先朗读。 */
+    private String firstSentence(String text) {
+        String t = text == null ? "" : text.trim();
+        if (t.length() < 2) return "";
+        int cut = -1;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '\n') {
+                cut = i + 1;
+                break;
+            }
+        }
+        if (cut < 2) return "";
+        String s = t.substring(0, cut).trim();
+        return s.length() >= 2 ? s : "";
+    }
+
     private String previewText(String s, int max) {
         String t = s == null ? "" : s.replace('\n', ' ').trim();
         if (t.length() <= max) return t;
@@ -1158,6 +1193,9 @@ public class AiBubbleService extends Service {
         if (listening) cancelListening();
         pauseMusicForVoice();
         if (speaker != null) speaker.stop();
+        streamVoicePrefix = "";
+        pendingVoiceRest = "";
+        voicePlayerActive = false;
         setPetSpeaking(false);
 
         String convId = AiChatStore.current(this).convId;
@@ -1202,6 +1240,18 @@ public class AiBubbleService extends Service {
                             String live = textSoFar.trim();
                             if (!live.isEmpty()) showCaption(live, 0);
                         }
+                        // 边生成边读：第一句完整了就立刻开口，剩余内容生成完再接着读
+                        if (speaker != null && streamVoicePrefix.isEmpty() && !AiAgent.isSilentReply()) {
+                            String plain = AiSpeaker.displayText(textSoFar);
+                            String first = firstSentence(plain);
+                            if (!first.isEmpty()) {
+                                streamVoicePrefix = first;
+                                pauseMusicForVoice();
+                                setPetSpeaking(true);
+                                voicePlayerActive = true;
+                                speaker.speak(first);
+                            }
+                        }
                     }
 
                     @Override
@@ -1226,6 +1276,10 @@ public class AiBubbleService extends Service {
                         boolean silentTurn = AiAgent.consumeSilentReply();
                         String spoken = AiSpeaker.displayText(out);
                         if (silentTurn) {
+                            if (speaker != null) speaker.stop();
+                            streamVoicePrefix = "";
+                            pendingVoiceRest = "";
+                            voicePlayerActive = false;
                             setPetSpeaking(false);
                             hideCaption();
                         } else if (spoken.isEmpty()) {
@@ -1234,7 +1288,26 @@ public class AiBubbleService extends Service {
                         } else if (speaker != null) {
                             pauseMusicForVoice();
                             setPetSpeaking(true);
-                            speaker.speak(out);
+                            String rest = "";
+                            boolean prefixMatched = !streamVoicePrefix.isEmpty() && spoken.startsWith(streamVoicePrefix);
+                            if (prefixMatched) {
+                                rest = spoken.substring(streamVoicePrefix.length()).trim();
+                                while (!rest.isEmpty() && "，,。.！!？?；;、 ".indexOf(rest.charAt(0)) >= 0) {
+                                    rest = rest.substring(1).trim();
+                                }
+                            }
+                            streamVoicePrefix = "";
+                            if (prefixMatched && rest.isEmpty()) {
+                                // 首句就是全文，且已经读过了
+                            } else if (prefixMatched && voicePlayerActive) {
+                                // 首句还没读完：等它自然读完再无缝接剩余内容
+                                pendingVoiceRest = rest;
+                            } else {
+                                if (prefixMatched && voicePlayerActive) speaker.stop();
+                                pendingVoiceRest = "";
+                                voicePlayerActive = true;
+                                speaker.speak(prefixMatched ? rest : out);
+                            }
                         } else {
                             setPetSpeaking(false);
                             if (!panelOpen && !destroyed) showCaption("🐳 " + previewText(spoken, 300), 6000);
@@ -1244,6 +1317,10 @@ public class AiBubbleService extends Service {
                     @Override
                     public void onError(String msg) {
                         AiAgent.clearSilentReply();
+                        streamVoicePrefix = "";
+                        pendingVoiceRest = "";
+                        if (voicePlayerActive && speaker != null) speaker.stop();
+                        voicePlayerActive = false;
                         if (currentTask == null) return;
                         stopTyping();
                         if (streamingBubble != null) streamingBubble.setText("⚠ " + msg);
@@ -1267,6 +1344,9 @@ public class AiBubbleService extends Service {
         if (currentTask != null) currentTask.cancel();
         currentTask = null;
         if (speaker != null) speaker.stop();
+        streamVoicePrefix = "";
+        pendingVoiceRest = "";
+        voicePlayerActive = false;
         ui.removeCallbacks(speakingOffRunnable);
         busy = false;
         stopTyping();
