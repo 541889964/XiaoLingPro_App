@@ -25,6 +25,7 @@ public final class AiSettings {
             case WEB:
             case CONTEXT:
             case SPEAK:
+            case BUBBLE:
                 def = true;
                 break;
             default:

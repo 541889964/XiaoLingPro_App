@@ -999,7 +999,7 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.CONTEXT));
         box.addView(settingSwitchRow("朗读回复", "用拟人女声朗读回复（在线真人女声，断网自动切本机女声）",
                 AiSettings.SPEAK));
-        box.addView(settingSwitchRow("可爱悬浮桌宠", "在所有应用上层显示小灵鲸鱼桌宠，点一下直接悬浮聊天，长按直接说话",
+        box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启：点一下直接说话，说完再点一下或按住松开发送；拖动会撒娇、歪头、Q弹落地，不打开聊天窗",
                 AiSettings.BUBBLE));
 
         View div = new View(this);
@@ -1725,16 +1725,8 @@ public class AiHubActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateStatus();
-        if (AiSettings.on(this, AiSettings.BUBBLE)) {
-            if (!Settings.canDrawOverlays(this)) {
-                AiSettings.set(this, AiSettings.BUBBLE, false);
-            } else if (!AiBubbleService.isRunning()) {
-                try {
-                    startService(new Intent(this, AiBubbleService.class));
-                } catch (Exception ignored) {
-                }
-            }
-        }
+        // 默认自动开启桌宠和语音：缺少权限时只做一次自动引导，不会再把开关偷偷关掉
+        PetBootstrap.onForeground(this);
     }
 
     @Override

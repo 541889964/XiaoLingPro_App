@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -12,12 +13,20 @@ import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.Random;
+
 /**
  * 小灵桌宠「大肥鱼」。
  *
  * 形象直接使用社区开源桌宠「大肥鱼桌宠」官方站的透明底角色图（hcxy.party/icon.png，
  * 原型「溟月」@上善无形，DeepSeek 版设计 @ZipZipPipe，CC BY-NC-SA 4.0 非官方二创）。
- * 这里不做任何重画/换脸，只叠加呼吸浮动、轻摇摆、聆听声波、思考气泡这些动效。
+ * 这里不做任何重画/换脸，只在原图上叠加一套完整的桌宠动作：
+ * - 待机：呼吸、浮动、轻摇摆，偶尔自己蹦一下、冒爱心/音符；
+ * - 被拖动：整只被拎起来，按甩动速度倾斜、拉长，拖出速度残影，还会说话「飞咯～ / 放我下来嘛」；
+ * - 放下：先压扁再Q弹回弹，落地扬起小灰尘；甩得太猛会转圈圈冒金星；
+ * - 聆听：外扩声波、身体前倾、底下跟着麦克风音量跳动的音柱；
+ * - 思考：头顶吐泡泡；朗读：两侧声波张开、身体跟着语气轻轻弹跳。
  */
 public class AiPetView extends View {
 
@@ -27,14 +36,52 @@ public class AiPetView extends View {
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bubbleDot = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fxPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path fxPath = new Path();
     private final RectF dst = new RectF();
     private final RectF shadow = new RectF();
+    private final RectF oval = new RectF();
 
     private boolean animated = true;
     private boolean listening = false;
     private boolean thinking = false;
+    private boolean speaking = false;
+    private boolean dragging = false;
+
+    private float pressTarget = 0f;
+    private float press = 0f;
+    private float voiceLevel = 0f;
+    private float dragTilt = 0f;
+    private float dragScale = 0f;
+    private float velX = 0f;
+    private float velY = 0f;
+    private float phase = 0f;
+    private long lastFrame = 0L;
     private long born = SystemClock.uptimeMillis();
-    private long lastFrame = 0;
+
+    private float landT = 10f;
+    private float happyT = 10f;
+    private float dizzyT = 0f;
+    private float hopT = 10f;
+    private float wiggleT = 10f;
+    private float idleTimer = 4.2f;
+    private float lastImpact = 0f;
+
+    private static final int P_DUST = 0;
+    private static final int P_STAR = 1;
+    private static final int P_HEART = 2;
+    private static final int P_SPARK = 3;
+    private static final int P_NOTE = 4;
+    private static final int P_SWEAT = 5;
+
+    private static final class Particle {
+        float x, y, vx, vy, life, max, size, rot, rotV;
+        int type, color;
+    }
+
+    private final ArrayList<Particle> parts = new ArrayList<>();
+    private final Random rnd = new Random();
 
     public AiPetView(Context c) {
         super(c);
@@ -50,11 +97,18 @@ public class AiPetView extends View {
         setWillNotDraw(false);
         ringPaint.setStyle(Paint.Style.STROKE);
         ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setFakeBoldText(true);
         try {
-            art = BitmapFactory.decodeResource(getResources(), R.drawable.dafeiyu_pet);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inScaled = false;          // nodpi 素材按原分辨率解码，不让系统再按屏幕密度重采样
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            art = BitmapFactory.decodeResource(getResources(), R.drawable.dafeiyu_pet, opts);
         } catch (Exception ignored) {
         }
     }
+
+    // ==================== 对外状态接口 ====================
 
     public void setAnimated(boolean a) {
         if (animated != a) {
@@ -66,6 +120,7 @@ public class AiPetView extends View {
     public void setListening(boolean v) {
         if (listening != v) {
             listening = v;
+            if (!v) voiceLevel = 0f;
             invalidate();
         }
     }
@@ -73,84 +128,590 @@ public class AiPetView extends View {
     public void setThinking(boolean v) {
         if (thinking != v) {
             thinking = v;
+            if (v) idleTimer = Math.max(idleTimer, 2.5f);
             invalidate();
         }
     }
+
+    public void setSpeaking(boolean v) {
+        if (speaking != v) {
+            speaking = v;
+            invalidate();
+        }
+    }
+
+    /** 麦克风实时音量（0~1），让身体的回应跟说话声大小同步。 */
+    public void setVoiceLevel(float level) {
+        float v = Math.max(0f, Math.min(1f, level));
+        if (Math.abs(v - voiceLevel) > 0.015f) {
+            voiceLevel = v;
+            if (listening) invalidate();
+        }
+    }
+
+    /** 手指按住时的 Q 弹压缩。 */
+    public void setPressedState(boolean pressed) {
+        pressTarget = pressed ? 1f : 0f;
+        invalidate();
+    }
+
+    /** 开始拖动：整只被「拎起来」。 */
+    public void startDrag() {
+        dragging = true;
+        landT = 10f;
+        happyT = 10f;
+        dizzyT = 0f;
+        velX = 0f;
+        velY = 0f;
+        invalidate();
+    }
+
+    /** 拖动过程中由手指速度驱动倾角、拉伸和残影（单位 px/s）。 */
+    public void setDragVelocity(float vxPerSec, float vyPerSec) {
+        velX = vxPerSec;
+        velY = vyPerSec;
+        if (dragging) invalidate();
+    }
+
+    /** 松手落地：根据甩动力度决定回弹和转圈圈。 */
+    public void endDrag(float vxPerSec, float vyPerSec) {
+        dragging = false;
+        velX = vxPerSec;
+        velY = vyPerSec;
+        float speed = (float) Math.hypot(vxPerSec, vyPerSec);
+        lastImpact = Math.min(1f, speed / 2600f);
+        landT = 0f;
+        happyT = 10f;
+        int w = getWidth();
+        int h = getHeight();
+        if (w > 0 && h > 0) {
+            float baseY = h * 0.82f;
+            int dust = 4 + (int) (lastImpact * 4f);
+            for (int i = 0; i < dust; i++) {
+                Particle p = newParticle(P_DUST, w * 0.5f + rnd.nextFloat() * w * 0.25f - w * 0.125f,
+                        baseY + rnd.nextFloat() * h * 0.04f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * (0.9f + lastImpact);
+                p.vy = -rnd.nextFloat() * h * 0.35f - h * 0.05f;
+                p.max = 0.34f + rnd.nextFloat() * 0.22f;
+                p.life = p.max;
+                p.size = w * (0.026f + rnd.nextFloat() * 0.022f);
+                p.color = 0xE8FFFFFF;
+            }
+            if (speed > 1500f) {
+                dizzyT = Math.min(1.6f, 0.85f + speed / 5200f);
+                for (int i = 0; i < 5; i++) {
+                    Particle p = newParticle(P_STAR, w * 0.5f, h * 0.30f);
+                    float a = (float) (rnd.nextFloat() * Math.PI * 2);
+                    p.vx = (float) Math.cos(a) * w * 0.85f;
+                    p.vy = (float) Math.sin(a) * h * 0.5f - h * 0.15f;
+                    p.max = 0.55f + rnd.nextFloat() * 0.35f;
+                    p.life = p.max;
+                    p.size = w * (0.034f + rnd.nextFloat() * 0.022f);
+                    p.color = 0xFFFFD36E;
+                    p.rotV = (rnd.nextFloat() - 0.5f) * 9f;
+                }
+            } else {
+                Particle heart = newParticle(P_HEART, w * 0.5f, h * 0.30f);
+                heart.vy = -h * 0.16f;
+                heart.max = 0.75f;
+                heart.life = heart.max;
+                heart.size = w * 0.055f;
+                heart.color = 0xFFFF8FA8;
+            }
+        }
+        invalidate();
+    }
+
+    /** 点一下/开始聆听时的小开心反馈。 */
+    public void playTapBounce() {
+        happyT = 0f;
+        hopT = 0f;
+        int w = getWidth();
+        int h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 4; i++) {
+                Particle p = newParticle(i % 2 == 0 ? P_SPARK : P_HEART,
+                        w * (0.30f + rnd.nextFloat() * 0.40f),
+                        h * (0.20f + rnd.nextFloat() * 0.25f));
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.55f;
+                p.vy = -h * (0.10f + rnd.nextFloat() * 0.16f);
+                p.max = 0.45f + rnd.nextFloat() * 0.25f;
+                p.life = p.max;
+                p.size = w * (0.030f + rnd.nextFloat() * 0.022f);
+                p.color = i % 2 == 0 ? 0xFFFFE08A : 0xFFFF9BB2;
+            }
+        }
+        invalidate();
+    }
+
+    // ==================== 绘制 ====================
 
     @Override
     protected void onDraw(Canvas c) {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
+
         long now = SystemClock.uptimeMillis();
-        float t = (now - born) / 1000f;
+        float dt = lastFrame == 0L ? 0.016f : Math.max(0.001f, Math.min(0.05f, (now - lastFrame) / 1000f));
+        lastFrame = now;
+        phase += dt;
 
-        float cx = w * 0.5f;
-        float cy = h * 0.5f;
         float size = Math.min(w, h);
-        float bob = animated ? (float) Math.sin(t * 1.9f) * size * 0.022f : 0f;
-        float sway = animated ? (float) Math.sin(t * 1.25f) * 2.2f : 0f;
-        float breathe = animated ? 1f + (float) Math.sin(t * 1.9f + 0.6f) * 0.014f : 1f;
+        float density = getResources().getDisplayMetrics().density;
+        boolean big = size >= density * 58f;
+        float cx = w * 0.5f;
+        float cy = h * 0.52f;
 
-        // 底部柔和投影
-        shadow.set(cx - size * 0.25f, cy + size * 0.35f, cx + size * 0.25f, cy + size * 0.47f);
-        glowPaint.setShader(new RadialGradient(cx, shadow.centerY(), size * 0.28f,
-                new int[]{0x33000000, 0x00000000}, null, Shader.TileMode.CLAMP));
-        c.drawOval(shadow, glowPaint);
-        glowPaint.setShader(null);
+        // 动画进度
+        press = approach(press, pressTarget, dt * 9f);
+        float speed = (float) Math.hypot(velX, velY);
+        float targetTilt = dragging ? clamp(velX / 95f, -24f, 24f) : 0f;
+        float targetStretch = dragging ? clamp(speed / 6200f, 0f, 0.13f) : 0f;
+        dragTilt = approach(dragTilt, targetTilt, dt * 9f);
+        dragScale = approach(dragScale, targetStretch, dt * 10f);
+        if (!dragging) {
+            velX *= Math.max(0f, 1f - dt * 5.5f);
+            velY *= Math.max(0f, 1f - dt * 5.5f);
+        }
+        if (landT < 10f) landT += dt;
+        if (happyT < 10f) happyT += dt;
+        if (dizzyT > 0f) dizzyT = Math.max(0f, dizzyT - dt);
+        if (hopT < 10f) hopT += dt;
+        if (wiggleT < 10f) wiggleT += dt;
 
-        // 聆听声波：外扩圆环 + 光晕
-        if (listening) {
-            float pulse = (t * 0.9f) % 1f;
-            for (int i = 0; i < 2; i++) {
-                float p = (pulse + i * 0.5f) % 1f;
-                float r = size * (0.30f + 0.20f * p);
-                ringPaint.setStrokeWidth(Math.max(1.5f, size * 0.012f));
-                ringPaint.setColor(withAlpha(0xFFFFD36E, (int) (150 * (1f - p))));
-                c.drawCircle(cx, cy - size * 0.02f, r, ringPaint);
+        // 待机时偶尔自己做个小动作：蹦一下、歪头、冒音符/爱心
+        if (animated && !dragging && !listening && !thinking && !speaking && landT > 1f) {
+            idleTimer -= dt;
+            if (idleTimer <= 0f) {
+                idleTimer = 3.4f + rnd.nextFloat() * 3.4f;
+                int pick = rnd.nextInt(4);
+                if (pick == 0) {
+                    hopT = 0f;
+                } else if (pick == 1) {
+                    wiggleT = 0f;
+                } else {
+                    Particle p = newParticle(pick == 2 ? P_NOTE : P_HEART,
+                            cx + (rnd.nextFloat() - 0.5f) * size * 0.28f,
+                            cy - size * 0.26f);
+                    p.vy = -size * 0.17f;
+                    p.vx = (rnd.nextFloat() - 0.5f) * size * 0.10f;
+                    p.max = 1.0f + rnd.nextFloat() * 0.35f;
+                    p.life = p.max;
+                    p.size = size * 0.055f;
+                    p.color = pick == 2 ? 0xFF9BC8FF : 0xFFFF9BB2;
+                }
             }
-            glowPaint.setShader(new RadialGradient(cx, cy - size * 0.02f, size * 0.42f,
-                    new int[]{0x55FFC45C, 0x00000000}, null, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy - size * 0.02f, size * 0.42f, glowPaint);
+        }
+
+        // 基础待机曲线
+        float t = (now - born) / 1000f;
+        float bob = animated ? (float) Math.sin(t * 1.9f) * size * 0.020f : 0f;
+        float sway = animated ? (float) Math.sin(t * 1.25f) * 2.1f : 0f;
+        float breathe = animated ? 1f + (float) Math.sin(t * 1.9f + 0.6f) * 0.013f : 1f;
+        float liftY = 0f;
+        float scaleX = breathe;
+        float scaleY = breathe;
+        float rot = sway;
+
+        // 被按住：轻轻压扁
+        float sq = press * 0.07f;
+        scaleX *= 1f + sq * 0.55f;
+        scaleY *= 1f - sq;
+
+        // 开心小跳
+        if (happyT < 0.55f) {
+            float k = happyT / 0.55f;
+            liftY -= (float) Math.sin(k * Math.PI) * size * 0.075f;
+            float s = (float) Math.sin(k * Math.PI) * 0.055f;
+            scaleX *= 1f + s;
+            scaleY *= 1f + s;
+            rot += (float) Math.sin(k * Math.PI * 2f) * 5f;
+        } else if (hopT < 0.52f) {
+            float k = hopT / 0.52f;
+            liftY -= (float) Math.sin(k * Math.PI) * size * 0.075f;
+            float s = (float) Math.sin(k * Math.PI) * 0.05f;
+            scaleX *= 1f + s;
+            scaleY *= 1f + s;
+        }
+        if (wiggleT < 0.7f) {
+            float k = wiggleT / 0.7f;
+            rot += (float) Math.sin(k * Math.PI * 3f) * (1f - k) * 7f;
+        }
+
+        // 拖动：拎起来 + 拉伸 + 抖抖 + 惯性歪头
+        if (dragging) {
+            liftY -= size * 0.045f;
+            float wob = (float) Math.sin(phase * 15f) * 2.2f * clamp(speed / 1400f, 0.25f, 1f);
+            rot += dragTilt + wob;
+            float grow = 1.075f + dragScale;
+            scaleX *= grow * (1f - dragScale * 0.35f);
+            scaleY *= grow * (1f + dragScale * 0.75f);
+        }
+
+        // 落地：先压扁，再 Q 弹回弹
+        if (landT < 0.72f) {
+            float k = landT / 0.72f;
+            float damp = (float) Math.exp(-k * 4.2f);
+            float bounce = (float) Math.sin(k * Math.PI * 3f) * damp;
+            float amount = 0.15f + lastImpact * 0.10f;
+            scaleX *= 1f + amount * 0.55f - bounce * amount * 0.45f;
+            scaleY *= 1f - amount * bounce;
+            liftY -= Math.max(0f, bounce) * size * 0.045f;
+            rot += bounce * 4f * (0.4f + lastImpact);
+        }
+
+        // 聆听：身体前倾 + 随音量鼓一下
+        if (listening) {
+            rot += (float) Math.sin(phase * 2.4f) * 2.2f - 2.0f;
+            float amp = 0.025f + voiceLevel * 0.055f;
+            float pulse = (float) Math.sin(phase * 7.5f);
+            scaleX *= 1f + amp * pulse * 0.45f;
+            scaleY *= 1f + amp * pulse;
+            liftY -= voiceLevel * size * 0.02f;
+        }
+
+        // 思考：慢慢歪头
+        if (thinking) {
+            rot += (float) Math.sin(phase * 1.7f) * 4.5f;
+            scaleX *= 1f + (float) Math.sin(phase * 2.6f) * 0.012f;
+            scaleY *= 1f + (float) Math.sin(phase * 2.6f + 0.8f) * 0.012f;
+        }
+
+        // 朗读：跟着语气轻弹
+        if (speaking) {
+            float s = (float) Math.abs(Math.sin(phase * 8.5f)) * 0.032f;
+            scaleX *= 1f + s * 0.55f;
+            scaleY *= 1f + s;
+            rot += (float) Math.sin(phase * 4.2f) * 1.8f;
+            liftY -= s * size * 0.22f;
+        }
+
+        // 聆听光晕
+        if (listening) {
+            float pulse = (phase * 0.95f) % 1f;
+            for (int i = 0; i < 3; i++) {
+                float p = (pulse + i / 3f) % 1f;
+                float r = size * (0.29f + 0.20f * p);
+                ringPaint.setStrokeWidth(Math.max(1.4f, size * 0.011f));
+                ringPaint.setColor(withAlpha(0xFFFFD36E, (int) ((1f - p) * (155f + voiceLevel * 70f))));
+                c.drawCircle(cx, cy - size * 0.015f, r, ringPaint);
+            }
+            glowPaint.setShader(new RadialGradient(cx, cy - size * 0.02f, size * 0.44f,
+                    new int[]{withAlpha(0xFFFFC45C, (int) (80 + voiceLevel * 70f)), 0x00000000},
+                    null, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy - size * 0.02f, size * 0.44f, glowPaint);
+            glowPaint.setShader(null);
+        } else if (dragging || speaking) {
+            int col = dragging ? 0xFF9BD8FF : 0xFF9BC8FF;
+            glowPaint.setShader(new RadialGradient(cx, cy, size * 0.42f,
+                    new int[]{withAlpha(col, 46), 0x00000000}, null, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, size * 0.42f, glowPaint);
             glowPaint.setShader(null);
         }
 
+        // 底部柔和投影：被拎起来/跳起来时变小变淡
+        float liftRatio = clamp(-liftY / (size * 0.35f), 0f, 1f);
+        float shadowW = size * 0.245f * (1f - liftRatio * 0.30f) * (1f - dragScale * 0.2f);
+        float shadowY = cy + size * 0.402f;
+        float shadowX = cx - velX * 0.006f * (dragging ? 1f : 0.2f);
+        shadowX = clamp(shadowX, cx - size * 0.08f, cx + size * 0.08f);
+        shadow.set(shadowX - shadowW, shadowY - size * 0.048f, shadowX + shadowW, shadowY + size * 0.048f);
+        glowPaint.setShader(new RadialGradient(shadowX, shadowY, shadowW,
+                new int[]{withAlpha(0x000000, (int) (92 * (1f - liftRatio * 0.5f))), 0x00000000},
+                null, Shader.TileMode.CLAMP));
+        c.drawOval(shadow, glowPaint);
+        glowPaint.setShader(null);
+
+        // 拖动时的速度残影线
+        if (dragging && speed > 380f) {
+            float sf = clamp(speed / 2200f, 0.2f, 1f);
+            float dir = velX >= 0f ? 1f : -1f;
+            fxPaint.setStyle(Paint.Style.STROKE);
+            fxPaint.setStrokeCap(Paint.Cap.ROUND);
+            for (int i = 0; i < 4; i++) {
+                float ly = cy - size * 0.20f + i * size * 0.13f + (float) Math.sin(phase * 16f + i) * 2f;
+                float len = size * (0.17f + 0.14f * sf) * (1f - i * 0.12f);
+                float startX = cx - dir * (size * 0.29f + len * 0.35f);
+                fxPaint.setStrokeWidth(Math.max(1.2f, size * 0.012f));
+                fxPaint.setColor(withAlpha(0xFFBFE6FF, (int) (125 * sf * (1f - i * 0.16f))));
+                c.drawLine(startX, ly, startX - dir * len, ly, fxPaint);
+            }
+            fxPaint.setStyle(Paint.Style.FILL);
+        }
+
+        // 角色本体
         if (art != null && !art.isRecycled()) {
-            float avail = size * 0.94f;
+            float ratio = big ? 0.78f : 0.94f;
+            float avail = size * ratio;
             float bw = art.getWidth(), bh = art.getHeight();
-            float scale = Math.min(avail / bw, avail / bh);
-            float dw = bw * scale, dh = bh * scale;
+            float sc = Math.min(avail / bw, avail / bh);
+            float dw = bw * sc, dh = bh * sc;
             float left = cx - dw * 0.5f;
-            float top = cy - dh * 0.5f + bob;
+            float top = cy - dh * 0.5f + bob + liftY;
             dst.set(left, top, left + dw, top + dh);
 
             int save = c.save();
-            c.rotate(sway, cx, cy + bob);
-            c.scale(breathe, breathe, cx, cy + bob);
-            // 角色自带透明底，直接绘制；加一点暖白外发光让深色背景也有层次
-            bmpPaint.setShadowLayer(0, 0, 0, 0);
+            c.rotate(rot, cx, cy + liftY);
+            c.scale(scaleX, scaleY, cx, cy + liftY);
             c.drawBitmap(art, null, dst, bmpPaint);
             c.restoreToCount(save);
+        }
+
+        // 拖动时头上的小台词气泡
+        if (dragging) {
+            String say = speed > 900f ? "飞咯～" : "放我下来嘛…";
+            drawSfxBubble(c, say, cx, cy - size * 0.41f + (float) Math.sin(phase * 13f) * 1.2f, size);
+            // 出汗的小水珠
+            if (speed > 600f && parts.size() < 22) {
+                Particle p = newParticle(P_SWEAT, cx + size * 0.26f, cy - size * 0.20f);
+                p.vx = -velX * 0.10f + (rnd.nextFloat() - 0.5f) * size * 0.2f;
+                p.vy = -size * (0.12f + rnd.nextFloat() * 0.12f);
+                p.max = 0.38f;
+                p.life = p.max;
+                p.size = size * 0.026f;
+                p.color = 0xFF8FD3FF;
+            }
+        }
+
+        // 聆听时底部跳动的音柱
+        if (listening) {
+            int bars = 5;
+            float baseY = cy + size * 0.405f;
+            float bw = size * 0.032f;
+            float gap = size * 0.020f;
+            float startX = cx - (bars * bw + (bars - 1) * gap) * 0.5f;
+            for (int i = 0; i < bars; i++) {
+                float ph = phase * (8.5f + i * 0.7f) + i * 1.31f;
+                float a = 0.35f + 0.65f * (float) Math.abs(Math.sin(ph));
+                float v = (0.35f + voiceLevel * 1.5f) * a;
+                float bh = size * (0.026f + 0.085f * Math.min(1f, v));
+                fxPaint.setColor(withAlpha(i % 2 == 0 ? 0xFFFFD36E : 0xFFFFA66A, 230));
+                c.drawRoundRect(startX + i * (bw + gap), baseY - bh, startX + i * (bw + gap) + bw,
+                        baseY, bw * 0.5f, bw * 0.5f, fxPaint);
+            }
         }
 
         // 思考气泡
         if (thinking) {
             for (int i = 0; i < 3; i++) {
-                float ph = (t * 1.6f + i * 0.22f) % 1f;
-                float r = size * (0.026f + 0.02f * ph);
-                float bx = cx + size * (0.23f + i * 0.065f);
-                float by = cy - size * (0.30f + i * 0.065f + 0.03f * ph);
-                bubblePaint.setColor(withAlpha(0xFFFFFFFF, (int) (215 * (1f - ph * 0.65f))));
+                float ph = (phase * 1.45f + i * 0.24f) % 1f;
+                float r = size * (0.024f + 0.021f * ph);
+                float bx = cx + size * (0.22f + i * 0.068f);
+                float by = cy - size * (0.29f + i * 0.068f + 0.032f * ph);
+                bubblePaint.setColor(withAlpha(0xFFFFFFFF, (int) (218 * (1f - ph * 0.62f))));
                 c.drawCircle(bx, by, r, bubblePaint);
-                bubbleDot.setColor(withAlpha(0xFFFFC45C, (int) (180 * (1f - ph * 0.65f))));
-                c.drawCircle(bx, by, r * 0.36f, bubbleDot);
+                bubbleDot.setColor(withAlpha(i == 1 ? 0xFFFFA66A : 0xFFFFC45C, (int) (190 * (1f - ph * 0.62f))));
+                c.drawCircle(bx, by, r * 0.38f, bubbleDot);
             }
         }
 
-        if (animated || listening || thinking) {
-            lastFrame = now;
-            postInvalidateOnAnimation();
+        // 朗读声波弧线
+        if (speaking) {
+            for (int side = 0; side < 2; side++) {
+                for (int i = 0; i < 3; i++) {
+                    float ph = (phase * 1.8f + i * 0.28f) % 1f;
+                    float r = size * (0.31f + i * 0.055f + ph * 0.015f);
+                    ringPaint.setStrokeWidth(Math.max(1.3f, size * 0.0105f));
+                    ringPaint.setColor(withAlpha(0xFF8FCCFF, (int) (150 * (1f - ph * 0.7f))));
+                    oval.set(cx - r, cy - r, cx + r, cy + r);
+                    if (side == 0) c.drawArc(oval, 148f, 64f, false, ringPaint);
+                    else c.drawArc(oval, -32f, 64f, false, ringPaint);
+                }
+            }
         }
+
+        // 转圈圈冒金星
+        if (dizzyT > 0f) {
+            float a = Math.min(1f, dizzyT / 0.35f);
+            for (int i = 0; i < 3; i++) {
+                float ang = phase * 5.2f + i * 2.094f;
+                float rx = cx + (float) Math.cos(ang) * size * 0.19f;
+                float ry = cy - size * 0.31f + (float) Math.sin(ang) * size * 0.055f;
+                drawStar(c, rx, ry, size * 0.045f, ang * 1.3f, withAlpha(0xFFFFD36E, (int) (245 * a)));
+            }
+        }
+
+        // 粒子（灰尘、星星、爱心、音符、汗珠、闪光）
+        drawParticles(c, dt, size);
+
+        // 是否需要下一帧
+        boolean busyAnim = animated || listening || thinking || speaking || dragging
+                || press > 0.01f || pressTarget > 0.01f
+                || landT < 0.85f || happyT < 0.7f || dizzyT > 0.01f || hopT < 0.58f || wiggleT < 0.75f
+                || !parts.isEmpty();
+        if (busyAnim) postInvalidateOnAnimation();
+    }
+
+    private void drawParticles(Canvas c, float dt, float size) {
+        if (parts.isEmpty()) return;
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            Particle p = parts.get(i);
+            p.life -= dt;
+            if (p.life <= 0f) {
+                parts.remove(i);
+                continue;
+            }
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += size * 0.52f * dt;
+            p.vx *= Math.max(0f, 1f - dt * 1.6f);
+            p.rot += p.rotV * dt;
+            float k = Math.max(0f, Math.min(1f, p.life / p.max));
+            int alpha = (int) (255 * Math.min(1f, k * 2.2f));
+            int col = withAlpha(p.color, alpha);
+            fxPaint.setColor(col);
+            switch (p.type) {
+                case P_DUST:
+                    c.drawCircle(p.x, p.y, p.size * (1.15f - k * 0.55f), fxPaint);
+                    break;
+                case P_STAR:
+                    drawStar(c, p.x, p.y, p.size * (0.65f + k * 0.35f), p.rot, col);
+                    break;
+                case P_HEART:
+                    drawHeart(c, p.x, p.y, p.size * (0.7f + k * 0.3f), p.rot, col);
+                    break;
+                case P_SPARK:
+                    drawSparkle(c, p.x, p.y, p.size * (0.7f + k * 0.3f), p.rot, col);
+                    break;
+                case P_NOTE:
+                    drawNote(c, p.x, p.y, p.size, p.rot, col);
+                    break;
+                default:
+                    // 汗珠：上尖下圆的水滴
+                    fxPaint.setColor(col);
+                    c.drawCircle(p.x, p.y + p.size * 0.35f, p.size * 0.72f, fxPaint);
+                    fxPath.reset();
+                    fxPath.moveTo(p.x, p.y - p.size * 0.95f);
+                    fxPath.lineTo(p.x - p.size * 0.62f, p.y + p.size * 0.35f);
+                    fxPath.lineTo(p.x + p.size * 0.62f, p.y + p.size * 0.35f);
+                    fxPath.close();
+                    c.drawPath(fxPath, fxPaint);
+                    break;
+            }
+        }
+    }
+
+    private Particle newParticle(int type, float x, float y) {
+        Particle p = new Particle();
+        p.type = type;
+        p.x = x;
+        p.y = y;
+        p.life = 1f;
+        p.max = 1f;
+        p.size = 4f;
+        parts.add(p);
+        if (parts.size() > 42) parts.remove(0);
+        return p;
+    }
+
+    private void drawSfxBubble(Canvas c, String text, float cx, float top, float size) {
+        float ts = size * 0.128f;
+        textPaint.setTextSize(ts);
+        float tw = textPaint.measureText(text);
+        float padH = size * 0.075f;
+        float padV = size * 0.042f;
+        float bw = Math.min(getWidth() - size * 0.04f, tw + padH * 2f);
+        float bh = ts + padV * 2f;
+        float left = clamp(cx - bw * 0.5f, size * 0.02f, getWidth() - bw - size * 0.02f);
+        float right = left + bw;
+        float btm = top + bh;
+        bubblePaint.setColor(0xF4FFFFFF);
+        c.drawRoundRect(left, top, right, btm, bh * 0.5f, bh * 0.5f, bubblePaint);
+        // 小尾巴
+        fxPath.reset();
+        float tx = clamp(cx, left + bh * 0.5f, right - bh * 0.5f);
+        fxPath.moveTo(tx - bh * 0.18f, btm - 1f);
+        fxPath.lineTo(tx + bh * 0.16f, btm - 1f);
+        fxPath.lineTo(tx + bh * 0.02f, btm + bh * 0.26f);
+        fxPath.close();
+        c.drawPath(fxPath, bubblePaint);
+        textPaint.setColor(0xFF1A2338);
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        float baseline = top + (bh - (fm.descent - fm.ascent)) * 0.5f - fm.ascent;
+        c.drawText(text, (left + right) * 0.5f, baseline, textPaint);
+    }
+
+    private void drawStar(Canvas c, float x, float y, float r, float rot, int color) {
+        fxPath.reset();
+        for (int i = 0; i < 10; i++) {
+            float rad = (i % 2 == 0) ? r : r * 0.44f;
+            double a = Math.toRadians(rot - 90f + i * 36f);
+            float px = x + (float) Math.cos(a) * rad;
+            float py = y + (float) Math.sin(a) * rad;
+            if (i == 0) fxPath.moveTo(px, py);
+            else fxPath.lineTo(px, py);
+        }
+        fxPath.close();
+        fxPaint.setColor(color);
+        c.drawPath(fxPath, fxPaint);
+    }
+
+    private void drawSparkle(Canvas c, float x, float y, float r, float rot, int color) {
+        fxPaint.setColor(color);
+        fxPaint.setStyle(Paint.Style.STROKE);
+        fxPaint.setStrokeCap(Paint.Cap.ROUND);
+        fxPaint.setStrokeWidth(Math.max(1.3f, r * 0.28f));
+        c.save();
+        c.rotate(rot * 0.4f, x, y);
+        c.drawLine(x - r, y, x + r, y, fxPaint);
+        c.drawLine(x, y - r, x, y + r, fxPaint);
+        c.drawLine(x - r * 0.48f, y - r * 0.48f, x + r * 0.48f, y + r * 0.48f, fxPaint);
+        c.drawLine(x - r * 0.48f, y + r * 0.48f, x + r * 0.48f, y - r * 0.48f, fxPaint);
+        c.restore();
+        fxPaint.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawHeart(Canvas c, float x, float y, float r, float rot, int color) {
+        c.save();
+        c.rotate(rot * 0.5f, x, y);
+        fxPaint.setColor(color);
+        c.drawCircle(x - r * 0.42f, y - r * 0.22f, r * 0.52f, fxPaint);
+        c.drawCircle(x + r * 0.42f, y - r * 0.22f, r * 0.52f, fxPaint);
+        fxPath.reset();
+        fxPath.moveTo(x - r * 0.92f, y + r * 0.02f);
+        fxPath.lineTo(x, y + r * 1.02f);
+        fxPath.lineTo(x + r * 0.92f, y + r * 0.02f);
+        fxPath.lineTo(x, y - r * 0.16f);
+        fxPath.close();
+        c.drawPath(fxPath, fxPaint);
+        c.restore();
+    }
+
+    private void drawNote(Canvas c, float x, float y, float r, float rot, int color) {
+        c.save();
+        c.rotate(rot * 0.4f, x, y);
+        fxPaint.setColor(color);
+        fxPaint.setStyle(Paint.Style.STROKE);
+        fxPaint.setStrokeCap(Paint.Cap.ROUND);
+        fxPaint.setStrokeWidth(Math.max(1.4f, r * 0.18f));
+        float stemX = x + r * 0.42f;
+        float topY = y - r * 1.05f;
+        c.drawLine(stemX, y, stemX, topY, fxPaint);
+        fxPaint.setStyle(Paint.Style.FILL);
+        c.save();
+        c.rotate(-22f, x, y);
+        c.drawOval(x - r * 0.62f, y - r * 0.24f, x + r * 0.22f, y + r * 0.34f, fxPaint);
+        c.restore();
+        fxPath.reset();
+        fxPath.moveTo(stemX, topY);
+        fxPath.cubicTo(stemX + r * 0.55f, topY + r * 0.05f, stemX + r * 0.75f, topY + r * 0.35f,
+                stemX + r * 0.50f, topY + r * 0.62f);
+        fxPath.cubicTo(stemX + r * 0.55f, topY + r * 0.35f, stemX + r * 0.32f, topY + r * 0.24f,
+                stemX, topY + r * 0.22f);
+        fxPath.close();
+        c.drawPath(fxPath, fxPaint);
+        c.restore();
+    }
+
+    private static float approach(float cur, float target, float k) {
+        float d = target - cur;
+        if (Math.abs(d) <= 0.0005f) return target;
+        return cur + d * Math.max(0f, Math.min(1f, k));
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
     }
 
     private static int withAlpha(int color, int alpha) {

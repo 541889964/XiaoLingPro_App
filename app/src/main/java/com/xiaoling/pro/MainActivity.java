@@ -4498,6 +4498,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        PetBootstrap.onForeground(this);
         adaptTypes();
         bindAvatar();
         if (tab == TAB_ME && meBuilt) buildMe();
