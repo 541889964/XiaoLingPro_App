@@ -451,6 +451,14 @@ public class MainActivity extends AppCompatActivity {
     // ==================== 音乐主页 ====================
     /** 天气卡 + 每日推荐 + 独家算法 + 歌单 + 榜单 + 快捷入口 */
     private void bindHomeHero() {
+        // AI 助手入口：首页首屏显眼位置，点开即对话
+        View aiCard = findViewById(R.id.aiCard);
+        if (aiCard != null) {
+            aiCard.setOnClickListener(v -> {
+                Haptics.tap(this);
+                startActivity(new Intent(this, AiHubActivity.class));
+            });
+        }
         // 时间感应：问候、副标题、强调色都跟着当前时段走
         bindTimeSense();
         TimeSense.watch(() -> {

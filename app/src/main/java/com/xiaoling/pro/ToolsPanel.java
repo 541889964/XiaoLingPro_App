@@ -83,6 +83,7 @@ public final class ToolsPanel {
         box.setPadding(side, 0, side, 0);
 
         box.addView(header(a));
+        box.addView(aiBanner(a));
 
         int gap = Icons.dp(a, 6);
         LinearLayout row = null;
@@ -116,6 +117,52 @@ public final class ToolsPanel {
         tail.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Icons.dp(a, 96)));
         box.addView(tail);
+    }
+
+    /** 工具页顶部 AI 助手横幅入口，不占两列卡片的位置 */
+    private static View aiBanner(final Activity a) {
+        LinearLayout card = new LinearLayout(a);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(new GlassDrawable(card, Icons.dp(a, 22)));
+        card.setPadding(Icons.dp(a, 14), Icons.dp(a, 12), Icons.dp(a, 14), Icons.dp(a, 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Icons.dp(a, 4);
+        card.setLayoutParams(lp);
+        card.setClickable(true);
+        Icons.press(card);
+
+        ImageView ic = new ImageView(a);
+        ic.setImageResource(R.drawable.icon_ai);
+        ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        card.addView(ic, new LinearLayout.LayoutParams(Icons.dp(a, 42), Icons.dp(a, 42)));
+
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Icons.dp(a, 12);
+        col.setLayoutParams(clp);
+        TextView title = Icons.label(a, "AI 助手", 16f, 0xFFF7F2ED);
+        Icons.bold(title);
+        col.addView(title);
+        TextView sub = Icons.label(a, "会聊天、懂你，也能一句话帮你放歌", 11f, 0x99FFFFFF);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(a, 4);
+        sub.setLayoutParams(slp);
+        col.addView(sub);
+        card.addView(col);
+
+        TextView go = Icons.label(a, "进入 ›", 12f, 0xFFFFB387);
+        card.addView(go);
+
+        card.setOnClickListener(v -> {
+            Haptics.tap(a);
+            a.startActivity(new Intent(a, AiHubActivity.class));
+        });
+        return card;
     }
 
     /** 顶栏跟首页 pageHead 同款：大标题 + 小字 + 右边一颗玻璃分享钮 */
