@@ -85,7 +85,7 @@ public class AiHubActivity extends AppCompatActivity {
     private boolean micPulseUp = false;
 
     private AlertDialog sheetDialog;
-    private LinearLayout voiceSpeedRow;
+    private View voiceSpeedRow;
     private boolean voiceStarted;
     private String voicePrefix = "";
 

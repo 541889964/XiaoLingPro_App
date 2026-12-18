@@ -527,7 +527,8 @@ public final class AiSpeaker {
                     }
                 }
                 if (f != null && f.exists() && f.length() > 1200 && myGen == generation) {
-                    main.post(() -> prepareNextPlayer(myGen, nextIdx, f));
+                    final File ready = f;
+                    main.post(() -> prepareNextPlayer(myGen, nextIdx, ready));
                 }
             }
         });

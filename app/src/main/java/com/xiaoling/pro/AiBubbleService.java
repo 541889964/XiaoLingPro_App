@@ -322,7 +322,7 @@ public class AiBubbleService extends Service {
                         screenInteractive = true;
                     } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
                         screenInteractive = false;
-                    } else if (Intent.ACTION_POWER_SAVE_MODE_CHANGED.equals(act)) {
+                    } else if (android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(act)) {
                         try {
                             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
                             if (pm != null) powerSaveMode = pm.isPowerSaveMode();
@@ -335,7 +335,7 @@ public class AiBubbleService extends Service {
             IntentFilter pf = new IntentFilter();
             pf.addAction(Intent.ACTION_SCREEN_ON);
             pf.addAction(Intent.ACTION_SCREEN_OFF);
-            pf.addAction(Intent.ACTION_POWER_SAVE_MODE_CHANGED);
+            pf.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(petPowerReceiver, pf, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(petPowerReceiver, pf);
         } catch (Throwable ignored) {
