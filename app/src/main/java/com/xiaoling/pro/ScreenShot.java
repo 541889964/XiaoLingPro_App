@@ -26,12 +26,22 @@ public final class ScreenShot {
         if (text == null) return false;
         String t = text.trim().toLowerCase();
         if (t.isEmpty()) return false;
+        boolean meta = t.contains("不要截图") || t.contains("别截图") || t.contains("不要截屏") || t.contains("别截屏")
+                || t.contains("怎么截图") || t.contains("怎么截屏") || t.contains("截图功能") || t.contains("截屏功能")
+                || t.contains("你会截图") || t.contains("能截图吗") || t.contains("可以截图吗");
+        if (meta && !(t.contains("帮我") || t.contains("给我") || t.contains("现在") || t.contains("试一下"))) return false;
         if (t.contains("截图") || t.contains("截屏") || t.contains("截个图") || t.contains("截张图")
+                || t.contains("截下来") || t.contains("截一下") || t.contains("截个屏")
                 || t.contains("screenshot") || t.contains("screen shot")) return true;
-        boolean look = t.contains("看") || t.contains("瞧") || t.contains("识别") || t.contains("读一下") || t.contains("这是什么");
+        boolean look = t.contains("看") || t.contains("瞧") || t.contains("识别") || t.contains("读一下") || t.contains("读取")
+                || t.contains("这是什么") || t.contains("是什么") || t.contains("是啥") || t.contains("有什么");
         boolean screen = t.contains("屏幕") || t.contains("当前界面") || t.contains("当前页面")
                 || t.contains("这个界面") || t.contains("这个页面") || t.contains("我现在在") || t.contains("我这边显示");
-        return look && screen;
+        if (look && screen) return true;
+        // “我现在在哪个页面 / 我屏幕里在放什么”这类说法也能认出是在让我看屏幕
+        if (t.contains("我现在") && (t.contains("页面") || t.contains("界面") || t.contains("屏幕"))
+                && (t.contains("什么") || t.contains("哪") || t.contains("啥"))) return true;
+        return false;
     }
 
     /** 打开透明截屏授权页。截屏结果通过 ACTION_SHOT_READY / ACTION_SHOT_FAILED 广播返回。 */

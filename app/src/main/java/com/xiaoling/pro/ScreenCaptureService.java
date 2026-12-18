@@ -100,8 +100,8 @@ public class ScreenCaptureService extends Service {
                 return START_NOT_STICKY;
             }
             projection.registerCallback(projectionCallback, handler);
-            // 等系统授权弹窗收起、底下页面稳定 350ms 再开始镜像截帧
-            handler.postDelayed(this::startMirror, 350);
+            // 等系统授权弹窗收起、底下页面稳定 600ms 再开始镜像截帧
+            handler.postDelayed(this::startMirror, 600);
             handler.postDelayed(() -> {
                 if (!done) fail("截图超时了，请再试一次");
             }, 9000);
