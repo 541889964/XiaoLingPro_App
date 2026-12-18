@@ -24,10 +24,12 @@ public final class PetCaptionView extends View {
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
 
-    private final float padL, padT, padR, padB;
-    private final float corner;
-    private final float maxH;
-    private final float lineH;
+    private final float d;
+    private float scale = 1f;
+    private float padL, padT, padR, padB;
+    private float corner;
+    private float maxH;
+    private float lineH;
 
     private String text = "";
     private String layoutText = "";
@@ -42,32 +44,48 @@ public final class PetCaptionView extends View {
 
     public PetCaptionView(Context ctx) {
         super(ctx);
-        float d = ctx.getResources().getDisplayMetrics().density;
-        padL = 14f * d;
-        padT = 9f * d;
-        padR = 14f * d;
-        padB = 10f * d;
-        corner = 18f * d;
-        maxH = 126f * d;
-        lineH = 20f * d;
-        float sp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13.5f,
-                ctx.getResources().getDisplayMetrics());
-        ink.setTextSize(sp);
+        d = ctx.getResources().getDisplayMetrics().density;
         ink.setColor(0xFFC9D6F4);
         android.graphics.Typeface tf = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL);
         ink.setTypeface(tf);
-        lit.setTextSize(sp);
         lit.setColor(0xFFFFFFFF);
         // 与普通层使用同一字型/字号，保证高亮裁切位置和排版完全重合；立体感交给柔光和阴影
         lit.setTypeface(tf);
-        lit.setShadowLayer(2.2f * d, 0f, 0.6f * d, 0x778AD8FF);
         bg.setStyle(Paint.Style.FILL);
         edge.setStyle(Paint.Style.STROKE);
-        edge.setStrokeWidth(Math.max(1f, d));
         edge.setColor(0x5CFFFFFF);
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        applyScale();
         setElevation(8f * d);
         setClickable(true);
+    }
+
+    /** 气泡与文字整体缩放（0.82 小 / 1.0 标准 / 1.25 大 / 1.55 特大），外部设置里可实时切换。 */
+    public void setBubbleScale(float sc) {
+        float v = Math.max(0.6f, Math.min(2.0f, sc));
+        if (Math.abs(v - scale) < 0.01f) return;
+        scale = v;
+        applyScale();
+        layoutWidth = -1;
+        layoutText = "";
+        requestLayout();
+        invalidate();
+    }
+
+    private void applyScale() {
+        padL = 14f * d * scale;
+        padT = 9f * d * scale;
+        padR = 14f * d * scale;
+        padB = 10f * d * scale;
+        corner = 18f * d * scale;
+        maxH = 126f * d * scale;
+        lineH = 20f * d * scale;
+        float sp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13.5f * scale,
+                getResources().getDisplayMetrics());
+        ink.setTextSize(sp);
+        lit.setTextSize(sp);
+        lit.setShadowLayer(2.2f * d * scale, 0f, 0.6f * d * scale, 0x778AD8FF);
+        edge.setStrokeWidth(Math.max(1f, d * Math.max(1f, scale)));
     }
 
     public void setCaption(String full, int spokenChars, int totalChars) {
@@ -108,7 +126,7 @@ public final class PetCaptionView extends View {
             litLayout = null;
             return;
         }
-        float extra = 2f * getResources().getDisplayMetrics().density;
+        float extra = 2f * d * scale;
         layout = StaticLayout.Builder.obtain(text, 0, text.length(), ink, inner)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)

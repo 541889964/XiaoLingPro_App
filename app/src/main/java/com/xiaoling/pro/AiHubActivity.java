@@ -73,7 +73,6 @@ public class AiHubActivity extends AppCompatActivity {
     private AiPetView headerOrb, heroOrb;
     private AiAuroraView aurora;
 
-    private AiSpeaker speaker;
     private LocalAsr localAsr;
     private LocalAsr.Listener asrListener;
     private boolean listening = false;
@@ -87,9 +86,8 @@ public class AiHubActivity extends AppCompatActivity {
     private boolean micPulseUp = false;
 
     private AlertDialog sheetDialog;
-    private View voiceSpeedRow;
-    private boolean voiceStarted;
-    private String voicePrefix = "";
+    private View captionSizeRow;
+    private View petPlayRow;
 
     private boolean busy = false;
     private AiTask currentTask;
@@ -115,7 +113,6 @@ public class AiHubActivity extends AppCompatActivity {
         renderMessages();
         updateStatus();
         ui.post(this::askMicIfRequested);
-        speaker = new AiSpeaker(this);
         localAsr = LocalAsr.get(this);
         localAsr.prepare();
         registerShotReceiver();
@@ -445,13 +442,16 @@ public class AiHubActivity extends AppCompatActivity {
             row.addView(orb, olp);
         }
 
+        float cs = AiSettings.captionScale(this);
         TextView bubble = new TextView(this);
         bubble.setText(text == null ? "" : text);
-        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        bubble.setLineSpacing(dp(4.5f), 1f);
-        bubble.setPadding(dp(15), dp(11), dp(15), dp(12));
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * cs);
+        bubble.setLineSpacing(dp(4.5f) * cs, 1f);
+        bubble.setPadding(Math.round(dp(15) * cs), Math.round(dp(11) * cs),
+                Math.round(dp(15) * cs), Math.round(dp(12) * cs));
         bubble.setTextColor(user ? 0xFFFFFFFF : 0xFFF1F7FF);
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.80f));
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels
+                * Math.min(0.92f, 0.80f * Math.max(1f, cs))));
         bubble.setMinWidth(dp(54));
 
         float r = dp(21);
@@ -558,10 +558,8 @@ public class AiHubActivity extends AppCompatActivity {
                 return;
             }
             if (listening) cancelListening();
-            if (speaker != null) speaker.stop();
             busy = true;
             updateSendButton();
-            final boolean speakResult = voiceTurn || AiSettings.on(this, AiSettings.SPEAK);
             voiceTurn = false;
             DouyinBgmSaver.save(this, t + "\n" + link, new DouyinBgmSaver.Callback() {
                 @Override public void onStage(String stage) {
@@ -579,7 +577,6 @@ public class AiHubActivity extends AppCompatActivity {
                     updateSendButton();
                     scrollBottom(true);
                     toast("背景音乐已保存");
-                    if (speakResult) speak("背景音乐《" + title + "》已经保存好了");
                 }
                 @Override public void onError(String msg) {
                     if (isFinishing() || isDestroyed()) return;
@@ -611,9 +608,6 @@ public class AiHubActivity extends AppCompatActivity {
         scrollBottom(true);
 
         if (listening) cancelListening();
-        if (speaker != null) speaker.stop();
-        voiceStarted = false;
-        voicePrefix = "";
         busy = true;
         updateSendButton();
         startTyping();
@@ -633,14 +627,6 @@ public class AiHubActivity extends AppCompatActivity {
                         if (typing) stopTyping();
                         typingBubble.setText(textSoFar);
                         scrollBottom(true);
-                        if (shouldSpeakNow() && !voiceStarted) {
-                            String first = firstSpokenSentence(textSoFar);
-                            if (!first.isEmpty()) {
-                                voiceStarted = true;
-                                voicePrefix = first;
-                                speak(first);
-                            }
-                        }
                     }
 
                     @Override
@@ -659,19 +645,7 @@ public class AiHubActivity extends AppCompatActivity {
                         currentTask = null;
                         updateSendButton();
                         scrollBottom(true);
-                        boolean shouldSpeak = voiceTurn || AiSettings.on(AiHubActivity.this, AiSettings.SPEAK);
                         voiceTurn = false;
-                        if (shouldSpeak) {
-                            String cleanedOut = AiSpeaker.displayText(out);
-                            if (voiceStarted && cleanedOut.startsWith(voicePrefix)) {
-                                String rest = cleanedOut.substring(voicePrefix.length()).trim();
-                                if (!rest.isEmpty()) speakQueued(rest);
-                            } else {
-                                speakQueued(cleanedOut);
-                            }
-                        }
-                        voiceStarted = false;
-                        voicePrefix = "";
                     }
 
                     @Override
@@ -683,8 +657,6 @@ public class AiHubActivity extends AppCompatActivity {
                         busy = false;
                         currentTask = null;
                         voiceTurn = false;
-                        voiceStarted = false;
-                        voicePrefix = "";
                         updateSendButton();
                         scrollBottom(true);
                     }
@@ -705,9 +677,6 @@ public class AiHubActivity extends AppCompatActivity {
         if (welcomeScroll != null) welcomeScroll.setVisibility(View.GONE);
         chatScroll.setVisibility(View.VISIBLE);
         if (listening) cancelListening();
-        if (speaker != null) speaker.stop();
-        voiceStarted = false;
-        voicePrefix = "";
         AiChatStore.append(this, "user", prompt);
         addBubble("user", prompt);
         final TextView placeholder = addBubble("assistant", "📷 正在截取当前屏幕，系统弹窗点「允许 / 开始录制」就行…");
@@ -773,11 +742,7 @@ public class AiHubActivity extends AppCompatActivity {
                         busy = false;
                         updateSendButton();
                         scrollBottom(true);
-                        boolean shouldSpeak = voiceTurn || AiSettings.on(AiHubActivity.this, AiSettings.SPEAK);
                         voiceTurn = false;
-                        voiceStarted = false;
-                        voicePrefix = "";
-                        if (shouldSpeak) speakQueued(out);
                     }
 
                     @Override
@@ -790,8 +755,6 @@ public class AiHubActivity extends AppCompatActivity {
                         currentTask = null;
                         busy = false;
                         voiceTurn = false;
-                        voiceStarted = false;
-                        voicePrefix = "";
                         updateSendButton();
                         scrollBottom(true);
                     }
@@ -823,7 +786,6 @@ public class AiHubActivity extends AppCompatActivity {
         if (shotFlowActive) AiBubbleService.restoreOverlaysAfterShot();
         shotFlowActive = false;
         shotBubble = null;
-        if (speaker != null) speaker.stop();
         voiceTurn = false;
         busy = false;
         stopTyping();
@@ -1362,6 +1324,21 @@ public class AiHubActivity extends AppCompatActivity {
 
     // ==================== 设置 ====================
 
+    private String captionSizeDesc() {
+        return "当前：" + AiSettings.captionSizeName(this) + "（点击切换 小 / 标准 / 大 / 特大，桌宠气泡和聊天文字一起变）";
+    }
+
+    private void refreshLinkDesc(View row, String desc) {
+        if (row == null) return;
+        try {
+            ViewGroup r = (ViewGroup) row;
+            LinearLayout col = (LinearLayout) r.getChildAt(0);
+            TextView d = col == null ? null : (TextView) col.getChildAt(1);
+            if (d != null) d.setText(desc);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void showSettings() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1371,18 +1348,30 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.WEB));
         box.addView(settingSwitchRow("读取播放上下文", "让 AI 知道你正在听什么、最近喜欢什么",
                 AiSettings.CONTEXT));
-        box.addView(settingSwitchRow("朗读回复", "用夏茉参考神经女声朗读回复（自然真人感；不通时自动切备用女声，不哑火）",
-                AiSettings.SPEAK));
-        voiceSpeedRow = settingLinkRow("朗读语速", voiceSpeedDesc(), this::cycleVoiceSpeed);
-        box.addView(voiceSpeedRow);
-        box.addView(settingLinkRow("原声音色克隆", voiceCloneDesc(), this::showCloneKeyDialog));
         box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
-        box.addView(settingLinkRow("桌宠大小", "当前：" + AiBubbleService.sizeName(this) + "（点击循环 小 / 中 / 大）",
+        box.addView(settingLinkRow("桌宠大小", "当前：" + AiBubbleService.sizeName(this) + "（点击循环 小 / 中 / 大 / 特大）",
                 () -> {
                     AiBubbleService.cycleSizeStatic(this);
                     toast("桌宠大小：" + AiBubbleService.sizeName(this));
                 }));
+        petPlayRow = settingLinkRow("逗桌宠玩",
+                "桌宠心情：" + AiBubbleService.petMoodName(this) + " · 点一下随机做个动作（也可以在聊天里说「跳个舞 / 翻个滚 / 卖个萌 / 摸摸头」）",
+                () -> {
+                    AiBubbleService.requestPetAction(this, "random");
+                    toast("桌宠心情：" + AiBubbleService.petMoodName(this));
+                    refreshLinkDesc(petPlayRow, "桌宠心情：" + AiBubbleService.petMoodName(this)
+                            + " · 点一下随机做个动作（也可以在聊天里说「跳个舞 / 翻个滚 / 卖个萌 / 摸摸头」）");
+                });
+        box.addView(petPlayRow);
+        captionSizeRow = settingLinkRow("文字气泡大小", captionSizeDesc(), () -> {
+            AiSettings.cycleCaptionSize(this);
+            toast("文字气泡大小：" + AiSettings.captionSizeName(this));
+            AiBubbleService.requestCaptionScaleRefresh(this);
+            refreshLinkDesc(captionSizeRow, captionSizeDesc());
+        });
+        captionSizeRow.setTag("caption_size_row");
+        box.addView(captionSizeRow);
         box.addView(settingPetHideRow());
         box.addView(settingLinkRow("音量键显隐桌宠",
                 "点这里去系统无障碍开启「小灵音量键控制」后，任意界面按音量上 / 下键即可隐藏或唤回桌宠（不开启不影响其他功能）",
@@ -1442,87 +1431,6 @@ public class AiHubActivity extends AppCompatActivity {
         sheetDialog = dlg;
     }
 
-    private String voiceCloneDesc() {
-        if (VoiceCloneTts.hasKey(this)) {
-            return "已接入克隆服务 · 用你给的夏茉原声逐句复刻（点这里换密钥）";
-        }
-        return "公共克隆链路已开启 · 按夏茉原声逐句合成，无需密钥；失败自动回退神经女声";
-    }
-
-    /** 语音克隆密钥：填一次就永久生效，所有朗读都走克隆音色。 */
-    private void showCloneKeyDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), dp(4));
-
-        TextView tip = new TextView(this);
-        tip.setText("默认走公共克隆链路：内置夏茉参考样本，无需密钥逐句合成；公共演示空间可能休眠或限流，合成失败会自动回退神经女声。"
-                + "这里可粘贴专属克隆服务（MiMo 开放平台）API Key 做备用链路。");
-        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        tip.setTextColor(0xB3FFFFFF);
-        tip.setLineSpacing(dp(4), 1f);
-        box.addView(tip);
-
-        EditText input = new EditText(this);
-        input.setHint("粘贴 API Key");
-        input.setTextColor(0xFFFFFFFF);
-        input.setHintTextColor(0x66FFFFFF);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        input.setSingleLine(true);
-        input.setText(VoiceCloneTts.usingOwnKey(this)
-                ? getSharedPreferences("xl_tts", MODE_PRIVATE).getString("mimo_key", "") : "");
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(10);
-        input.setLayoutParams(ilp);
-        box.addView(input);
-
-        AlertDialog dlg = new AlertDialog.Builder(this, R.style.GlassDialog)
-                .setTitle("原声音色克隆")
-                .setView(box)
-                .setPositiveButton("保存", (d, w) -> {
-                    String k = input.getText() == null ? "" : input.getText().toString().trim();
-                    VoiceCloneTts.setKey(this, k);
-                    toast(k.isEmpty() ? "已清空克隆密钥，回到神经女声" : "已保存，下一句就用克隆音色");
-                    if (speaker != null) speaker.stop();
-                })
-                .setNeutralButton("测试一句", (d, w) -> {
-                    String k = input.getText() == null ? "" : input.getText().toString().trim();
-                    VoiceCloneTts.setKey(this, k);
-                    testCloneVoice();
-                })
-                .setNegativeButton("取消", null)
-                .create();
-        dlg.show();
-    }
-
-    /** 现场合成一句并播放，直接听克隆像不像，不用等对话。 */
-    private void testCloneVoice() {
-        if (!VoiceCloneTts.hasKey(this)) {
-            toast("先粘贴 API Key");
-            return;
-        }
-        toast("正在用你的原声合成，几秒后出声…");
-        new Thread(() -> {
-            File f = VoiceCloneTts.synthesize(this, "这句话是用你给我的原声说的，听得出来吗？",
-                    "像朋友聊天一样自然，带一点笑意，句尾轻轻收住。", AiSettings.voiceSpeed(this));
-            runOnUiThread(() -> {
-                if (f == null) {
-                    toast("克隆没成功：检查密钥、网络，或额度是否用完");
-                    return;
-                }
-                try {
-                    MediaPlayer mp = new MediaPlayer();
-                    mp.setDataSource(f.getAbsolutePath());
-                    mp.prepare();
-                    mp.start();
-                } catch (Exception e) {
-                    toast("音频播放失败，再试一次");
-                }
-            });
-        }, "clone-test").start();
-    }
-
     private View settingPetHideRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1572,28 +1480,6 @@ public class AiHubActivity extends AppCompatActivity {
         row.setClickable(true);
         row.setOnClickListener(v -> sw.toggle());
         return row;
-    }
-
-    private String voiceSpeedDesc() {
-        int v = AiSettings.voiceSpeed(this);
-        String name = v < 0 ? "慢" : (v > 0 ? "快" : "标准");
-        return "当前：" + name + "（点击切换 慢 / 标准 / 快）";
-    }
-
-    private void cycleVoiceSpeed() {
-        int v = AiSettings.voiceSpeed(this);
-        int n = v == 0 ? -15 : (v == -15 ? 15 : 0);
-        AiSettings.setVoiceSpeed(this, n);
-        toast("朗读语速：" + (n < 0 ? "慢" : (n > 0 ? "快" : "标准")));
-        if (voiceSpeedRow != null) {
-            try {
-                ViewGroup row = (ViewGroup) voiceSpeedRow;
-                LinearLayout col = (LinearLayout) row.getChildAt(0);
-                TextView d = col == null ? null : (TextView) col.getChildAt(1);
-                if (d != null) d.setText(voiceSpeedDesc());
-            } catch (Exception ignored) {
-            }
-        }
     }
 
     private View settingSwitchRow(String title, String desc, String key) {
@@ -1666,7 +1552,6 @@ public class AiHubActivity extends AppCompatActivity {
                 }
             } else {
                 AiSettings.set(this, key, checked);
-                if (AiSettings.SPEAK.equals(key) && checked) toast("回复会自动朗读");
             }
         });
         row.addView(sw);
@@ -2085,7 +1970,6 @@ public class AiHubActivity extends AppCompatActivity {
             voiceTurn = false;
             voiceStopping = false;
             listening = true;
-            if (speaker != null) speaker.stop();
             styleMicListening();
             startMicPulse();
             setVoiceLive("正在准备语音…");
@@ -2164,34 +2048,6 @@ public class AiHubActivity extends AppCompatActivity {
         }
     }
 
-    private boolean shouldSpeakNow() {
-        return voiceTurn || AiSettings.on(this, AiSettings.SPEAK);
-    }
-
-    private String firstSpokenSentence(String raw) {
-        String text = AiSpeaker.displayText(raw);
-        if (text.length() < 10) return "";
-        int end = -1;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (i >= 9 && (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';')) {
-                end = i;
-                break;
-            }
-        }
-        return end < 0 ? "" : text.substring(0, end + 1).trim();
-    }
-
-    private void speak(String text) {
-        if (speaker == null || text == null || text.trim().isEmpty()) return;
-        speaker.speak(text);
-    }
-
-    private void speakQueued(String text) {
-        if (speaker == null || text == null || text.trim().isEmpty()) return;
-        speaker.speakQueued(text);
-    }
-
     @Override
     protected void onStop() {
         super.onStop();
@@ -2201,7 +2057,6 @@ public class AiHubActivity extends AppCompatActivity {
         // 生成中的“正在思考…”三点动画也停掉，避免切到游戏后还在后台每 360ms 改 UI
         stopTyping();
         if (listening) cancelListening();
-        if (speaker != null) speaker.stop();
     }
 
     @Override
@@ -2231,10 +2086,6 @@ public class AiHubActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
         asrListener = null;
-        if (speaker != null) {
-            speaker.shutdown();
-            speaker = null;
-        }
         dismissSheet();
         if (shotReceiver != null) {
             try {

@@ -136,20 +136,9 @@ public class AiBubbleService extends Service {
     private boolean suppressResult = false;
     private boolean voiceHoldMode = false;
     private boolean voiceStopping = false;
-    private final Runnable speakingOffRunnable = () -> {
-        if (pet != null) pet.setSpeaking(false);
-        if (avatar != null) avatar.setSpeaking(false);
-    };
-
-    // 拟人女声朗读
-    private AiSpeaker speaker;
-    // 流式语音：模型刚吐完第一句就先读，不用等整段答案生成完
-    private String streamVoicePrefix = "";
-    private boolean voicePlayerActive = false;
-    private String pendingVoiceRest = "";
+    // 仅保留用户语音输入（识别用户说话）；AI 不再朗读回复
     private static volatile boolean musicPausedByVoice = false;
     private boolean speechCaptionShowing = false;
-    private String speechCaptionText = "";
     private boolean clipProbeForParse = false;
 
     // 剪贴板抖音链接 → 后台识曲并播放
@@ -164,6 +153,8 @@ public class AiBubbleService extends Service {
     // 桌宠触摸状态
     private boolean dragMoved = false;
     private boolean longFired = false;
+    private boolean petDoubleTap = false;
+    private long petLastTapUp = 0L;
 
     public static boolean isRunning() {
         return running;
@@ -223,69 +214,6 @@ public class AiBubbleService extends Service {
         sInstance = this;
         registerShotReceiver();
         initPetPowerState();
-        speaker = new AiSpeaker(this);
-        speaker.setListener(new AiSpeaker.Listener() {
-            @Override public void onSpeakStart(String text, String voice) {
-                if (destroyed) return;
-                voicePlayerActive = true;
-                speechCaptionText = text == null ? "" : text;
-                speechCaptionShowing = true;
-                pauseMusicForVoice();
-                if (pet != null) {
-                    pet.setThinking(false);
-                    pet.setSpeaking(true);
-                    pet.reactTalk();
-                }
-                if (avatar != null) avatar.setSpeaking(true);
-                if (!panelOpen) showSpeechCaption(speechCaptionText, 0, Math.max(1, speechCaptionText.length()));
-            }
-
-            @Override public void onSpeakProgress(String text, int spokenChars, int totalChars) {
-                if (destroyed || !speechCaptionShowing) return;
-                if (panelOpen) return;
-                if (captionView != null && captionAttached) {
-                    captionView.setProgressByRatio(spokenChars, totalChars);
-                }
-            }
-
-            @Override public void onSpeakEnd(String text, boolean interrupted) {
-                if (destroyed) return;
-                voicePlayerActive = false;
-                if (interrupted) {
-                    pendingVoiceRest = "";
-                    speechCaptionShowing = false;
-                    ui.removeCallbacks(speakingOffRunnable);
-                    if (pet != null) pet.setSpeaking(false);
-                    if (avatar != null) avatar.setSpeaking(false);
-                    // 被新一轮说话/取消打断：不收起当前聆听字幕，也不抢着恢复音乐
-                    return;
-                }
-                if (!pendingVoiceRest.isEmpty() && speaker != null) {
-                    String rest = pendingVoiceRest;
-                    pendingVoiceRest = "";
-                    voicePlayerActive = true;
-                    speaker.speak(rest);
-                    return;
-                }
-                speechCaptionShowing = false;
-                ui.removeCallbacks(speakingOffRunnable);
-                if (pet != null) pet.setSpeaking(false);
-                if (avatar != null) avatar.setSpeaking(false);
-                if (pet != null) pet.reactHeart();
-                if (!panelOpen && captionAttached) {
-                    // 全文停留 1.1 秒再淡出，保证最后一句有时间看完
-                    if (captionHideRunnable != null) ui.removeCallbacks(captionHideRunnable);
-                    captionHideRunnable = () -> {
-                        captionHideRunnable = null;
-                        hideCaption();
-                    };
-                    ui.postDelayed(captionHideRunnable, 1100);
-                }
-                ui.postDelayed(() -> {
-                    if (!destroyed && !listening && !busy && !linkBusy) resumeMusicIfPaused();
-                }, 520);
-            }
-        });
         addPet();
         startPetForeground();
         prewarmRecognizer();
@@ -328,6 +256,11 @@ public class AiBubbleService extends Service {
                     String act = intent.getAction();
                     if (Intent.ACTION_SCREEN_ON.equals(act)) {
                         screenInteractive = true;
+                        if (!petHidden && pet != null) {
+                            ui.post(() -> {
+                                if (!destroyed && pet != null && !petHidden && !draggingPet()) pet.reactWave();
+                            });
+                        }
                     } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
                         screenInteractive = false;
                     } else if (android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(act)) {
@@ -349,6 +282,10 @@ public class AiBubbleService extends Service {
         } catch (Throwable ignored) {
             petPowerReceiver = null;
         }
+    }
+
+    private boolean draggingPet() {
+        return dragMoved || petHoldStarted || petDoubleTap;
     }
 
     private void unregisterPetPowerReceivers() {
@@ -440,7 +377,9 @@ public class AiBubbleService extends Service {
                         petLastMoveTime = SystemClock.uptimeMillis();
                         dragMoved = false;
                         petHoldStarted = false;
-                        petStopOnRelease = listening;
+                        long nowDown = SystemClock.uptimeMillis();
+                        petDoubleTap = listening && !voiceHoldMode && nowDown - petLastTapUp < 360L;
+                        petStopOnRelease = listening && !petDoubleTap;
                         v.animate().cancel();
                         v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).start();
                         pet.setPressedState(true);
@@ -458,6 +397,7 @@ public class AiBubbleService extends Service {
                             float slop = dp(9);
                             if (Math.hypot(dx, dy) > slop) {
                                 dragMoved = true;
+                                petDoubleTap = false;
                                 petStopOnRelease = false;
                                 ui.removeCallbacks(petHoldRunnable);
                                 if (listening) cancelListening();
@@ -499,6 +439,19 @@ public class AiBubbleService extends Service {
                         v.animate().cancel();
                         v.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
                         boolean canceled = e.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                        if (canceled) petDoubleTap = false;
+                        if (petDoubleTap && !canceled) {
+                            // 双击桌宠：摸摸头，取消刚开始的收音，不发出去
+                            petDoubleTap = false;
+                            petLastTapUp = 0L;
+                            petHoldStarted = false;
+                            petStopOnRelease = false;
+                            if (listening) cancelListening();
+                            Haptics.hold(AiBubbleService.this);
+                            performPetAction("pat");
+                            toast("摸摸头～");
+                            return true;
+                        }
                         if (dragMoved) {
                             dragMoved = false;
                             petHoldStarted = false;
@@ -532,6 +485,7 @@ public class AiBubbleService extends Service {
                         // 轻点：先快速看剪贴板有没有抖音链接，没有就直接开口说话
                         Haptics.click(AiBubbleService.this);
                         pet.playTapBounce();
+                        petLastTapUp = SystemClock.uptimeMillis();
                         probeClipboardThenVoice();
                         return true;
                     }
@@ -635,13 +589,14 @@ public class AiBubbleService extends Service {
     private int sizeIndex() {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         int v = sp.getInt("pet_size", 1);
-        return v < 0 ? 0 : (v > 2 ? 2 : v);
+        return v < 0 ? 0 : (v > 3 ? 3 : v);
     }
 
     private float sizeFactor() {
         switch (sizeIndex()) {
             case 0: return 0.72f;
-            case 2: return 1.32f;
+            case 2: return 1.28f;
+            case 3: return 1.58f;
             default: return 1.0f;
         }
     }
@@ -652,7 +607,7 @@ public class AiBubbleService extends Service {
 
     /** 切换桌宠尺寸档位（0 小 / 1 中 / 2 大），保存后实时生效。 */
     public void cyclePetSize() {
-        int next = (sizeIndex() + 1) % 3;
+        int next = (sizeIndex() + 1) % 4;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pet_size", next).apply();
         applyPetSize();
     }
@@ -719,7 +674,7 @@ public class AiBubbleService extends Service {
     public static void cycleSizeStatic(Context c) {
         if (c == null) return;
         SharedPreferences sp = c.getSharedPreferences(PREFS, MODE_PRIVATE);
-        int next = (sp.getInt("pet_size", 1) + 1) % 3;
+        int next = (Math.max(0, Math.min(3, sp.getInt("pet_size", 1))) + 1) % 4;
         sp.edit().putInt("pet_size", next).apply();
         AiBubbleService s = sInstance;
         if (s != null) s.ui.post(() -> s.applyPetSize());
@@ -731,22 +686,152 @@ public class AiBubbleService extends Service {
         switch (v) {
             case 0: return "小";
             case 2: return "大";
+            case 3: return "特大";
             default: return "中";
         }
     }
 
+    /** 指定档位设置桌宠大小（0 小 / 1 中 / 2 大 / 3 特大）。 */
+    public void setPetSizeIndex(int idx) {
+        int v = Math.max(0, Math.min(3, idx));
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pet_size", v).apply();
+        applyPetSize();
+    }
+
+    public static void requestPetSize(Context c, int idx) {
+        if (c == null) return;
+        int v = Math.max(0, Math.min(3, idx));
+        c.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("pet_size", v).apply();
+        AiBubbleService s = sInstance;
+        if (s != null) s.ui.post(() -> s.applyPetSize());
+    }
+
+    // ==================== 桌宠动作 / 心情 ====================
+
+    private static final String KEY_PET_MOOD = "pet_mood";
+
+    public static int petMood(Context c) {
+        if (c == null) return 60;
+        return Math.max(0, Math.min(100, c.getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_PET_MOOD, 60)));
+    }
+
+    public static String petMoodName(Context c) {
+        int m = petMood(c);
+        if (m >= 85) return "超开心";
+        if (m >= 60) return "开心";
+        if (m >= 35) return "还不错";
+        return "有点闷";
+    }
+
+    private void bumpPetMood(int delta) {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            int m = Math.max(0, Math.min(100, sp.getInt(KEY_PET_MOOD, 60) + delta));
+            sp.edit().putInt(KEY_PET_MOOD, m).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 让桌宠立刻做指定动作：dance/roll/shy/angry/surprise/look/bow/eat/kiss/pat/heart/wave/
+     * spin/stretch/sleepy/hop/random，也支持 hide/show 和 size:small|medium|large|xlarge。
+     */
+    public void performPetAction(final String action) {
+        if (destroyed || pet == null) return;
+        ui.post(() -> {
+            if (destroyed || pet == null) return;
+            String k = action == null ? "" : action.trim().toLowerCase(java.util.Locale.ROOT);
+            if (k.startsWith("size")) {
+                if (k.contains("small") || k.contains("little") || k.contains("小")) setPetSizeIndex(0);
+                else if (k.contains("xlarge") || k.contains("xl") || k.contains("特大") || k.contains("超大")) setPetSizeIndex(3);
+                else if (k.contains("large") || k.contains("big") || k.contains("大")) setPetSizeIndex(2);
+                else setPetSizeIndex(1);
+                bumpPetMood(2);
+                return;
+            }
+            if (k.equals("hide") || k.contains("隐藏") || k.contains("藏起来")) {
+                setPetHidden(true);
+                return;
+            }
+            if (k.equals("show") || k.contains("显示") || k.contains("出来") || k.contains("回来")) {
+                setPetHidden(false);
+                bumpPetMood(2);
+                return;
+            }
+            if (!k.isEmpty() && k.contains("小") && k.contains("大")) k = "random";
+            if (petHidden) setPetHidden(false);
+            Runnable run;
+            if (k.contains("hop") || k.contains("jump") || k.contains("蹦") || k.contains("跳一下")) run = pet::reactHop;
+            else if (k.contains("dance") || k.contains("舞") || k.contains("跳")) run = pet::reactDance;
+            else if (k.contains("roll") || k.contains("翻滚") || k.contains("打滚")) run = pet::reactRoll;
+            else if (k.contains("shy") || k.contains("害羞") || k.contains("脸红") || k.contains("卖萌") || k.contains("撒娇")) run = pet::reactShy;
+            else if (k.contains("angry") || k.contains("生气") || k.contains("哼")) run = pet::reactAngry;
+            else if (k.contains("surprise") || k.contains("吓") || k.contains("惊讶") || k.contains("吃惊")) run = pet::reactSurprise;
+            else if (k.contains("look") || k.contains("张望") || k.contains("看看")) run = pet::reactLook;
+            else if (k.contains("bow") || k.contains("鞠躬") || k.contains("点头") || k.contains("谢谢")) run = pet::reactBow;
+            else if (k.contains("eat") || k.contains("吃") || k.contains("喂")) run = pet::reactEat;
+            else if (k.contains("kiss") || k.contains("亲") || k.contains("么么")) run = pet::reactKiss;
+            else if (k.contains("pat") || k.contains("摸")) run = pet::reactPat;
+            else if (k.contains("heart") || k.contains("爱心") || k.contains("比心")) run = pet::reactHeart;
+            else if (k.contains("wave") || k.contains("挥手") || k.contains("招手")) run = pet::reactWave;
+            else if (k.contains("spin") || k.contains("转圈")) run = pet::reactSpin;
+            else if (k.contains("stretch") || k.contains("懒腰")) run = pet::reactStretch;
+            else if (k.contains("sleep") || k.contains("睡") || k.contains("瞌睡")) run = pet::reactSleepy;
+            else {
+                // random 或没听懂的关键词：随机抽一个动作
+                int pick = new java.util.Random().nextInt(16);
+                switch (pick) {
+                    case 0: run = pet::reactDance; break;
+                    case 1: run = pet::reactRoll; break;
+                    case 2: run = pet::reactShy; break;
+                    case 3: run = pet::reactAngry; break;
+                    case 4: run = pet::reactSurprise; break;
+                    case 5: run = pet::reactLook; break;
+                    case 6: run = pet::reactBow; break;
+                    case 7: run = pet::reactEat; break;
+                    case 8: run = pet::reactKiss; break;
+                    case 9: run = pet::reactPat; break;
+                    case 10: run = pet::reactHeart; break;
+                    case 11: run = pet::reactWave; break;
+                    case 12: run = pet::reactSpin; break;
+                    case 13: run = pet::reactStretch; break;
+                    case 14: run = pet::reactHop; break;
+                    default: run = pet::reactTalk; break;
+                }
+            }
+            run.run();
+            bumpPetMood(2);
+        });
+    }
+
+    public static void requestPetAction(Context c, String action) {
+        if (c == null) return;
+        AiBubbleService s = sInstance;
+        if (s != null) s.performPetAction(action);
+    }
+
     // ==================== 桌宠悬浮字幕气泡 ====================
+
+    private float captionScale() {
+        return AiSettings.captionScale(this);
+    }
+
+    private int calcCaptionWidth() {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        return Math.min(sw - dp(20), Math.round(dp(304) * captionScale()));
+    }
 
     private void ensureCaption() {
         if (captionView != null) return;
-        captionWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(20), dp(304));
+        captionWidth = calcCaptionWidth();
         PetCaptionView tv = new PetCaptionView(this);
+        tv.setBubbleScale(captionScale());
         tv.setOnClickListener(v -> {
             Haptics.tap(this);
             hideCaption();
             openPanel();
         });
-        tv.setContentDescription("小灵语音字幕，点一下展开完整聊天");
+        tv.setContentDescription("小灵文字气泡，点一下展开完整聊天");
         captionView = tv;
         captionLp = new WindowManager.LayoutParams(captionWidth, ViewGroup.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -828,6 +913,28 @@ public class AiBubbleService extends Service {
             }
         }
         captionAttached = false;
+    }
+
+    /** 设置里切了气泡大小：浮层气泡实时缩放、变宽，不打断当前显示。 */
+    private void applyCaptionScale() {
+        captionWidth = calcCaptionWidth();
+        if (captionView != null) captionView.setBubbleScale(captionScale());
+        if (captionLp != null) captionLp.width = captionWidth;
+        if (captionAttached && captionView != null && wm != null) {
+            try {
+                wm.updateViewLayout(captionView, captionLp);
+            } catch (Exception ignored) {
+            }
+        }
+        updateCaptionPosition();
+    }
+
+    public static void requestCaptionScaleRefresh(Context c) {
+        if (c == null) return;
+        AiBubbleService s = sInstance;
+        if (s != null) s.ui.post(() -> {
+            if (!s.destroyed) s.applyCaptionScale();
+        });
     }
 
     private void updateCaptionPosition() {
@@ -923,6 +1030,13 @@ public class AiBubbleService extends Service {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /** 一轮对话/看图结束后，如果音乐是因为开麦被暂停的，稍等片刻自动续上（用户说暂停则不续）。 */
+    private void scheduleResumeMusic() {
+        ui.postDelayed(() -> {
+            if (!destroyed && !listening && !busy && !linkBusy) resumeMusicIfPaused();
+        }, 520);
     }
 
     // ==================== 轻点桌宠：直接说话（不自动解析剪贴板） ====================
@@ -1123,7 +1237,6 @@ public class AiBubbleService extends Service {
     private void handleExplicitLinkRequest(String raw) {
         if (busy) cancelGeneration();
         if (listening) cancelListening();
-        if (speaker != null) speaker.stop();
         setPetSpeaking(false);
         String linkText = douyinLinkFrom(raw) != null ? raw : null;
         if (linkText != null) {
@@ -1167,7 +1280,6 @@ public class AiBubbleService extends Service {
         musicPausedByVoice = false;
         userPausedMusic = false;
         pauseMusicForVoice();
-        if (speaker != null) speaker.stop();
         if (pet != null) pet.setSpeaking(false);
         voiceHoldMode = holdMode;
         startVoice();
@@ -1183,7 +1295,6 @@ public class AiBubbleService extends Service {
         }
         hideCaption();
         if (listening) cancelListening();
-        if (speaker != null) speaker.stop();
         try {
             View root = LayoutInflater.from(this).inflate(R.layout.overlay_ai_chat, null);
             panelRoot = root;
@@ -1394,8 +1505,6 @@ public class AiBubbleService extends Service {
             currentTask.cancel();
             currentTask = null;
         }
-        if (speaker != null) speaker.stop();
-        ui.removeCallbacks(speakingOffRunnable);
         if (pet != null) pet.setSpeaking(false);
         busy = false;
         voiceHoldMode = false;
@@ -1505,13 +1614,15 @@ public class AiBubbleService extends Service {
             row.addView(pv, plp);
         }
 
+        float cs = captionScale();
         TextView bubble = new TextView(ctx);
         bubble.setText(text == null ? "" : text);
-        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        bubble.setLineSpacing(dp(3), 1f);
-        bubble.setPadding(dp(13), dp(9), dp(13), dp(10));
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * cs);
+        bubble.setLineSpacing(dp(3) * cs, 1f);
+        bubble.setPadding(Math.round(dp(13) * cs), Math.round(dp(9) * cs),
+                Math.round(dp(13) * cs), Math.round(dp(10) * cs));
         bubble.setTextColor(user ? 0xFF1B1210 : 0xFFF7F3FF);
-        bubble.setMaxWidth((int) Math.min(dp(360), getResources().getDisplayMetrics().widthPixels * 0.66f));
+        bubble.setMaxWidth((int) Math.min(getResources().getDisplayMetrics().widthPixels * 0.76f, dp(360) * Math.max(1f, cs)));
 
         if (user) {
             GradientDrawable g = new GradientDrawable();
@@ -1591,9 +1702,6 @@ public class AiBubbleService extends Service {
     }
 
     private void setPetSpeaking(boolean on) {
-        if (on) {
-            ui.removeCallbacks(speakingOffRunnable);
-        }
         if (pet != null) pet.setSpeaking(on);
         if (avatar != null) avatar.setSpeaking(on);
     }
@@ -1628,8 +1736,6 @@ public class AiBubbleService extends Service {
         }
         String t = raw == null ? "" : raw.trim();
         if (t.isEmpty()) return;
-        musicPausedByVoice = false;
-        userPausedMusic = false;
         // 明确说“解析链接”或直接发来抖音链接时才解析；平时不擅自动剪贴板
         if (wantsParseLink(t) || (douyinLinkFrom(t) != null && (t.contains("解析") || t.contains("播放") || t.contains("下载")))) {
             handleExplicitLinkRequest(t);
@@ -1641,11 +1747,6 @@ public class AiBubbleService extends Service {
             return;
         }
         if (listening) cancelListening();
-        pauseMusicForVoice();
-        if (speaker != null) speaker.stop();
-        streamVoicePrefix = "";
-        pendingVoiceRest = "";
-        voicePlayerActive = false;
         setPetSpeaking(false);
 
         String convId = AiChatStore.current(this).convId;
@@ -1690,18 +1791,6 @@ public class AiBubbleService extends Service {
                             String live = textSoFar.trim();
                             if (!live.isEmpty()) showCaption(live, 0);
                         }
-                        // 边生成边读：第一句完整了就立刻开口，剩余内容生成完再接着读
-                        if (speaker != null && streamVoicePrefix.isEmpty() && !AiAgent.isSilentReply()) {
-                            String plain = AiSpeaker.displayText(textSoFar);
-                            String first = firstSentence(plain);
-                            if (!first.isEmpty()) {
-                                streamVoicePrefix = first;
-                                pauseMusicForVoice();
-                                setPetSpeaking(true);
-                                voicePlayerActive = true;
-                                speaker.speak(first);
-                            }
-                        }
                     }
 
                     @Override
@@ -1722,55 +1811,21 @@ public class AiBubbleService extends Service {
                         updateMicUi();
                         updateStatusIdle();
                         scrollBottom(true);
-                        // 听歌/哼歌识曲已自动开录：本轮不朗读，避免麦克风把小灵的声音录进去
                         boolean silentTurn = AiAgent.consumeSilentReply();
-                        String spoken = AiSpeaker.displayText(out);
+                        setPetSpeaking(false);
+                        if (pet != null) pet.reactHeart();
+                        // 听歌/哼歌识曲自动开录时收起字幕，免得挡住识曲界面
                         if (silentTurn) {
-                            if (speaker != null) speaker.stop();
-                            streamVoicePrefix = "";
-                            pendingVoiceRest = "";
-                            voicePlayerActive = false;
-                            setPetSpeaking(false);
                             hideCaption();
-                        } else if (spoken.isEmpty()) {
-                            if (!panelOpen && !destroyed) showCaption("🐳 已经帮你办好啦～", 1700);
-                            setPetSpeaking(false);
-                        } else if (speaker != null) {
-                            pauseMusicForVoice();
-                            setPetSpeaking(true);
-                            String rest = "";
-                            boolean prefixMatched = !streamVoicePrefix.isEmpty() && spoken.startsWith(streamVoicePrefix);
-                            if (prefixMatched) {
-                                rest = spoken.substring(streamVoicePrefix.length()).trim();
-                                while (!rest.isEmpty() && "，,。.！!？?；;、 ".indexOf(rest.charAt(0)) >= 0) {
-                                    rest = rest.substring(1).trim();
-                                }
-                            }
-                            streamVoicePrefix = "";
-                            if (prefixMatched && rest.isEmpty()) {
-                                // 首句就是全文，且已经读过了
-                            } else if (prefixMatched && voicePlayerActive) {
-                                // 首句还没读完：等它自然读完再无缝接剩余内容
-                                pendingVoiceRest = rest;
-                            } else {
-                                if (prefixMatched && voicePlayerActive) speaker.stop();
-                                pendingVoiceRest = "";
-                                voicePlayerActive = true;
-                                speaker.speak(prefixMatched ? rest : out);
-                            }
-                        } else {
-                            setPetSpeaking(false);
-                            if (!panelOpen && !destroyed) showCaption("🐳 " + previewText(spoken, 300), 6000);
+                        } else if (!panelOpen && !destroyed && !out.isEmpty()) {
+                            showCaption("🐳 " + previewText(out, 300), 6000);
                         }
+                        scheduleResumeMusic();
                     }
 
                     @Override
                     public void onError(String msg) {
                         AiAgent.clearSilentReply();
-                        streamVoicePrefix = "";
-                        pendingVoiceRest = "";
-                        if (voicePlayerActive && speaker != null) speaker.stop();
-                        voicePlayerActive = false;
                         if (currentTask == null) return;
                         stopTyping();
                         if (streamingBubble != null) streamingBubble.setText("⚠ " + msg);
@@ -1785,6 +1840,7 @@ public class AiBubbleService extends Service {
                         if (!panelOpen && !destroyed) {
                             showCaption("⚠ " + (msg == null || msg.isEmpty() ? "小灵开小差了，再说一次试试" : msg), 6500);
                         }
+                        scheduleResumeMusic();
                     }
                 });
     }
@@ -1851,11 +1907,6 @@ public class AiBubbleService extends Service {
 
     private void handleScreenshotRequest(String t) {
         if (listening) cancelListening();
-        pauseMusicForVoice();
-        if (speaker != null) speaker.stop();
-        streamVoicePrefix = "";
-        pendingVoiceRest = "";
-        voicePlayerActive = false;
         setPetSpeaking(false);
         AiChatStore.append(this, "user", t);
         if (panelOpen) {
@@ -1934,31 +1985,18 @@ public class AiBubbleService extends Service {
                         updateStatusIdle();
                         scrollBottom(true);
                         AiAgent.clearSilentReply();
-                        String spoken = AiSpeaker.displayText(out);
-                        if (spoken.isEmpty()) {
-                            setPetSpeaking(false);
-                            if (!panelOpen && !destroyed) showCaption("🐳 已经看完啦～", 1700);
-                        } else if (speaker != null) {
-                            pauseMusicForVoice();
-                            setPetSpeaking(true);
-                            streamVoicePrefix = "";
-                            pendingVoiceRest = "";
-                            voicePlayerActive = true;
-                            speaker.speak(out);
-                        } else {
-                            setPetSpeaking(false);
-                            if (!panelOpen && !destroyed) showCaption("🐳 " + previewText(spoken, 300), 6000);
+                        setPetSpeaking(false);
+                        if (pet != null) pet.reactHeart();
+                        if (!panelOpen && !destroyed) {
+                            showCaption("🐳 " + previewText(out, 300), 6000);
                         }
+                        scheduleResumeMusic();
                     }
 
                     @Override
                     public void onError(String msg) {
                         if (currentTask == null) return;
                         AiAgent.clearSilentReply();
-                        streamVoicePrefix = "";
-                        pendingVoiceRest = "";
-                        voicePlayerActive = false;
-                        if (speaker != null) speaker.stop();
                         stopTyping();
                         if (streamingBubble != null && panelOpen) streamingBubble.setText("⚠ " + msg);
                         streamingBubble = null;
@@ -1994,6 +2032,7 @@ public class AiBubbleService extends Service {
         updateStatusIdle();
         scrollBottom(true);
         if (!panelOpen && !destroyed) showCaption("⚠ " + msg, 6500);
+        scheduleResumeMusic();
     }
 
     private void cancelGeneration() {
@@ -2002,11 +2041,6 @@ public class AiBubbleService extends Service {
         currentTask = null;
         if (shotFlowActive) restoreShotOverlays();
         shotFlowActive = false;
-        if (speaker != null) speaker.stop();
-        streamVoicePrefix = "";
-        pendingVoiceRest = "";
-        voicePlayerActive = false;
-        ui.removeCallbacks(speakingOffRunnable);
         busy = false;
         stopTyping();
         if (streamingBubble != null) {
@@ -2018,6 +2052,7 @@ public class AiBubbleService extends Service {
         updateMicUi();
         updateStatusIdle();
         if (!panelOpen && !destroyed) showCaption("已停下", 1200);
+        scheduleResumeMusic();
     }
 
     private void startTyping() {
@@ -2108,7 +2143,6 @@ public class AiBubbleService extends Service {
         clipboardLinkHandled = true;
         if (listening) cancelListening();
         if (busy) cancelGeneration();
-        if (speaker != null) speaker.stop();
         if (panelOpen && msgList != null) {
             addBubble(true, "解析抖音链接，只保存背景音乐");
             linkBubble = addBubble(false, "正在解析抖音链接，提取背景音乐文件…");
@@ -2137,11 +2171,13 @@ public class AiBubbleService extends Service {
             @Override public void onDone(String title, String path) {
                 if (destroyed) return;
                 finishDouyinBgmSaved(title, path);
+                scheduleResumeMusic();
             }
 
             @Override public void onError(String msg) {
                 if (destroyed) return;
                 failDouyinLink(msg == null || msg.isEmpty() ? "没找到这条抖音的背景音乐" : msg);
+                scheduleResumeMusic();
             }
         });
     }
@@ -2379,9 +2415,7 @@ public class AiBubbleService extends Service {
         };
         try {
             pauseMusicForVoice();
-            if (speaker != null) speaker.stop();
-            ui.removeCallbacks(speakingOffRunnable);
-            if (pet != null) pet.setSpeaking(false);
+                    if (pet != null) pet.setSpeaking(false);
             if (avatar != null) avatar.setSpeaking(false);
             listening = true;
             voiceStopping = false;
@@ -2440,6 +2474,7 @@ public class AiBubbleService extends Service {
         setVoiceUi(false);
         if (!panelOpen) hideCaption();
         updateMicUi();
+        if (had && !busy) scheduleResumeMusic();
     }
 
     private void destroyRecognizer() {
@@ -2539,15 +2574,9 @@ public class AiBubbleService extends Service {
             snapAnim = null;
         }
         ui.removeCallbacksAndMessages(null);
-        ui.removeCallbacks(speakingOffRunnable);
         if (currentTask != null) {
             currentTask.cancel();
             currentTask = null;
-        }
-        if (speaker != null) {
-            speaker.setListener(null);
-            speaker.shutdown();
-            speaker = null;
         }
         destroyRecognizer();
         stopTyping();

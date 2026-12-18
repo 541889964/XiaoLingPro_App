@@ -46,4 +46,33 @@ public final class AiSettings {
     public static void setVoiceSpeed(Context c, int v) {
         sp(c).edit().putInt("voice_speed", Math.max(-20, Math.min(20, v))).apply();
     }
+
+    // ===== 文字气泡大小（桌宠悬浮气泡 + 聊天消息气泡统一按这个缩放） =====
+    public static int captionSizeIndex(Context c) {
+        int v = sp(c).getInt("caption_size", 1);
+        return v < 0 ? 0 : (v > 3 ? 3 : v);
+    }
+
+    public static float captionScale(Context c) {
+        switch (captionSizeIndex(c)) {
+            case 0: return 0.82f;
+            case 2: return 1.25f;
+            case 3: return 1.55f;
+            default: return 1.0f;
+        }
+    }
+
+    public static String captionSizeName(Context c) {
+        switch (captionSizeIndex(c)) {
+            case 0: return "小";
+            case 2: return "大";
+            case 3: return "特大";
+            default: return "标准";
+        }
+    }
+
+    public static void cycleCaptionSize(Context c) {
+        int next = (captionSizeIndex(c) + 1) % 4;
+        sp(c).edit().putInt("caption_size", next).apply();
+    }
 }

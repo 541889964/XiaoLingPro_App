@@ -50,7 +50,7 @@ public class AiPetView extends View {
     private boolean framePosted = false;
     /** 交互动画保持 60fps 顺滑；待机呼吸/摇摆 30fps 足够，原先后台 60fps 不停重绘是大头，切去别的 App 直接 0fps。 */
     private static final int ACTIVE_FPS = 60;
-    private static final int IDLE_FPS = 30;
+    private static final int IDLE_FPS = 24;
     private final Runnable frameTick = new Runnable() {
         @Override
         public void run() {
@@ -93,7 +93,18 @@ public class AiPetView extends View {
     private float peekT = 10f;
     private float singT = 10f;
     private float sleepyT = 0f;
+    private float danceT = 10f;
+    private float rollT = 10f;
+    private float shyT = 10f;
+    private float angryT = 10f;
+    private float surpriseT = 10f;
+    private float lookT = 10f;
+    private float bowT = 10f;
+    private float eatT = 10f;
+    private float kissT = 10f;
+    private float patT = 10f;
     private float peekDir = 1f;
+    private float cachedDensity = 0f;
     private float idleTimer = 4.2f;
     private float lastImpact = 0f;
     private float blinkTimer = 2.8f;
@@ -130,6 +141,7 @@ public class AiPetView extends View {
         ringPaint.setStrokeCap(Paint.Cap.ROUND);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setFakeBoldText(true);
+        cachedDensity = getResources().getDisplayMetrics().density;
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inScaled = false;          // nodpi 素材按原分辨率解码，不让系统再按屏幕密度重采样
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -172,6 +184,9 @@ public class AiPetView extends View {
         if (listening && poseListen != null) return poseListen;
         if (thinking && poseThink != null) return poseThink;
         if (speaking && poseHeart != null) return poseHeart;
+        if (angryT < 1.2f && poseSulk != null) return poseSulk;
+        if ((shyT < 1.3f || patT < 1.3f || kissT < 1.2f || eatT < 1.8f) && poseHeart != null) return poseHeart;
+        if ((danceT < 2.0f || rollT < 1.05f || surpriseT < 0.75f) && poseHappy != null) return poseHappy;
         if (waveT < 0.95f && poseWave != null) return poseWave;
         if (heartT < 1.0f && poseHeart != null) return poseHeart;
         if (sleepyT > 0.2f || stretchT < 0.9f || singT < 1.1f) {
@@ -217,6 +232,8 @@ public class AiPetView extends View {
                 landT = 10f; happyT = 10f; dizzyT = 0f; hopT = 10f; wiggleT = 10f;
                 spinT = 10f; waveT = 10f; heartT = 10f; stretchT = 10f; peekT = 10f;
                 singT = 10f; sleepyT = 0f; blinkHold = 0f;
+                danceT = 10f; rollT = 10f; shyT = 10f; angryT = 10f; surpriseT = 10f;
+                lookT = 10f; bowT = 10f; eatT = 10f; kissT = 10f; patT = 10f;
                 parts.clear();
                 framePosted = false;
                 removeCallbacks(frameTick);
@@ -472,6 +489,191 @@ public class AiPetView extends View {
     public void reactDizzy() { dizzyT = Math.max(dizzyT, 1.5f); invalidate(); }
     public void reactSleepy() { sleepyT = 2.4f; invalidate(); }
 
+    /** 跳舞：左右摇摆 + 弹跳 + 音符星星。 */
+    public void reactDance() {
+        danceT = 0f; happyT = 10f; waveT = 10f; singT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 5; i++) {
+                Particle p = newParticle(i % 2 == 0 ? P_NOTE : P_STAR,
+                        w * (0.28f + rnd.nextFloat() * 0.44f), h * 0.34f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.45f;
+                p.vy = -h * (0.10f + rnd.nextFloat() * 0.12f);
+                p.max = 0.8f + rnd.nextFloat() * 0.4f;
+                p.life = p.max;
+                p.size = w * 0.044f;
+                p.color = i % 2 == 0 ? 0xFF9BD8FF : 0xFFFFC46B;
+                p.rotV = (rnd.nextFloat() - 0.5f) * 4f;
+            }
+        }
+        invalidate();
+    }
+
+    /** 翻滚：原地侧滚一圈再 Q 弹落稳。 */
+    public void reactRoll() {
+        rollT = 0f; happyT = 10f; spinT = 10f; peekDir = peekDir >= 0f ? 1f : -1f;
+        if (rnd.nextBoolean()) peekDir = -peekDir;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 5; i++) {
+                Particle p = newParticle(P_DUST, w * (0.28f + rnd.nextFloat() * 0.44f), h * 0.80f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.8f;
+                p.vy = -h * (0.06f + rnd.nextFloat() * 0.10f);
+                p.max = 0.38f + rnd.nextFloat() * 0.22f;
+                p.life = p.max;
+                p.size = w * (0.026f + rnd.nextFloat() * 0.016f);
+                p.color = 0xE8FFFFFF;
+            }
+        }
+        invalidate();
+    }
+
+    /** 害羞捂脸：缩一下身子、脸红、冒小爱心。 */
+    public void reactShy() {
+        shyT = 0f; happyT = 10f; heartT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 3; i++) {
+                Particle p = newParticle(P_HEART, w * (0.38f + rnd.nextFloat() * 0.24f), h * 0.36f);
+                p.vy = -h * (0.08f + rnd.nextFloat() * 0.08f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.22f;
+                p.max = 0.8f + rnd.nextFloat() * 0.25f;
+                p.life = p.max;
+                p.size = w * 0.040f;
+                p.color = 0xFFFF9BB2;
+            }
+        }
+        invalidate();
+    }
+
+    /** 生气：鼓起来左右抖，冒蒸汽。 */
+    public void reactAngry() {
+        angryT = 0f; happyT = 10f; dizzyT = 0f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 4; i++) {
+                Particle p = newParticle(P_DUST, w * (0.38f + rnd.nextFloat() * 0.24f), h * 0.30f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.5f;
+                p.vy = -h * (0.08f + rnd.nextFloat() * 0.10f);
+                p.max = 0.45f + rnd.nextFloat() * 0.2f;
+                p.life = p.max;
+                p.size = w * 0.036f;
+                p.color = 0xFFFFB08A;
+            }
+        }
+        invalidate();
+    }
+
+    /** 吓一跳：猛地拉长蹦起，冒感叹号和星星。 */
+    public void reactSurprise() {
+        surpriseT = 0f; happyT = 10f; hopT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 4; i++) {
+                Particle p = newParticle(P_STAR, w * 0.5f, h * 0.34f);
+                double a = -Math.PI / 2 + (i - 1.5f) * 0.55f;
+                p.vx = (float) Math.cos(a) * w * 0.55f;
+                p.vy = (float) Math.sin(a) * h * 0.45f;
+                p.max = 0.5f + rnd.nextFloat() * 0.2f;
+                p.life = p.max;
+                p.size = w * 0.036f;
+                p.color = 0xFFFFE08A;
+                p.rotV = (rnd.nextFloat() - 0.5f) * 7f;
+            }
+        }
+        invalidate();
+    }
+
+    /** 左右张望：歪头看两边，好奇。 */
+    public void reactLook() { lookT = 0f; invalidate(); }
+
+    /** 点头鞠躬道谢。 */
+    public void reactBow() {
+        bowT = 0f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            Particle p = newParticle(P_SPARK, w * 0.5f, h * 0.30f);
+            p.vy = -h * 0.10f;
+            p.max = 0.6f;
+            p.life = p.max;
+            p.size = w * 0.04f;
+            p.color = 0xFFFFE08A;
+        }
+        invalidate();
+    }
+
+    /** 吃东西：一口一口嚼，掉小碎屑。 */
+    public void reactEat() {
+        eatT = 0f; happyT = 10f; singT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 4; i++) {
+                Particle p = newParticle(P_DUST, w * (0.42f + rnd.nextFloat() * 0.16f), h * 0.42f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.35f;
+                p.vy = -h * (0.06f + rnd.nextFloat() * 0.09f);
+                p.max = 0.5f + rnd.nextFloat() * 0.2f;
+                p.life = p.max;
+                p.size = w * 0.022f;
+                p.color = 0xFFFFD08A;
+            }
+        }
+        invalidate();
+    }
+
+    /** 飞吻：抛出一串爱心。 */
+    public void reactKiss() {
+        kissT = 0f; heartT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 5; i++) {
+                Particle p = newParticle(i == 0 ? P_SPARK : P_HEART,
+                        w * 0.52f, h * (0.36f + rnd.nextFloat() * 0.08f));
+                p.vx = w * (0.22f + rnd.nextFloat() * 0.26f);
+                p.vy = -h * (0.14f + rnd.nextFloat() * 0.18f);
+                p.max = 0.75f + rnd.nextFloat() * 0.35f;
+                p.life = p.max;
+                p.size = w * (0.036f + rnd.nextFloat() * 0.016f);
+                p.color = i == 0 ? 0xFFFFE08A : 0xFFFF8FA8;
+                p.rotV = (rnd.nextFloat() - 0.5f) * 2.2f;
+            }
+        }
+        invalidate();
+    }
+
+    /** 摸摸头：舒服地眯眼抖一抖，冒爱心。 */
+    public void reactPat() {
+        patT = 0f; happyT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            for (int i = 0; i < 4; i++) {
+                Particle p = newParticle(i == 0 ? P_SPARK : P_HEART,
+                        w * (0.34f + rnd.nextFloat() * 0.32f), h * 0.30f);
+                p.vy = -h * (0.09f + rnd.nextFloat() * 0.08f);
+                p.vx = (rnd.nextFloat() - 0.5f) * w * 0.25f;
+                p.max = 0.8f;
+                p.life = p.max;
+                p.size = w * 0.038f;
+                p.color = i == 0 ? 0xFFFFE08A : 0xFFFF9BB2;
+            }
+        }
+        invalidate();
+    }
+
+    /** 原地开心跳一下。 */
+    public void reactHop() {
+        hopT = 0f; happyT = 10f;
+        int w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0) {
+            Particle p = newParticle(P_SPARK, w * 0.5f, h * 0.32f);
+            p.vy = -h * 0.10f;
+            p.max = 0.5f;
+            p.life = p.max;
+            p.size = w * 0.036f;
+            p.color = 0xFFFFE08A;
+        }
+        invalidate();
+    }
+
     // ==================== 绘制 ====================
 
     @Override
@@ -487,7 +689,7 @@ public class AiPetView extends View {
         boolean idleMotion = animated && idleAllowed;
 
         float size = Math.min(w, h);
-        float density = getResources().getDisplayMetrics().density;
+        float density = cachedDensity > 0f ? cachedDensity : getResources().getDisplayMetrics().density;
         boolean big = size >= density * 58f;
         float cx = w * 0.5f;
         float cy = h * 0.52f;
@@ -514,6 +716,16 @@ public class AiPetView extends View {
         if (stretchT < 10f) stretchT += dt;
         if (peekT < 10f) peekT += dt;
         if (singT < 10f) singT += dt;
+        if (danceT < 10f) danceT += dt;
+        if (rollT < 10f) rollT += dt;
+        if (shyT < 10f) shyT += dt;
+        if (angryT < 10f) angryT += dt;
+        if (surpriseT < 10f) surpriseT += dt;
+        if (lookT < 10f) lookT += dt;
+        if (bowT < 10f) bowT += dt;
+        if (eatT < 10f) eatT += dt;
+        if (kissT < 10f) kissT += dt;
+        if (patT < 10f) patT += dt;
         if (sleepyT > 0f) sleepyT = Math.max(0f, sleepyT - dt);
         if (blinkHold > 0f) {
             blinkHold -= dt;
@@ -530,7 +742,7 @@ public class AiPetView extends View {
             idleTimer -= dt;
             if (idleTimer <= 0f) {
                 idleTimer = 2.8f + rnd.nextFloat() * 2.8f;
-                int pick = rnd.nextInt(10);
+                int pick = rnd.nextInt(16);
                 if (pick == 0) {
                     hopT = 0f;
                 } else if (pick == 1) {
@@ -545,13 +757,23 @@ public class AiPetView extends View {
                 } else if (pick == 5) {
                     spinT = 0f;
                 } else if (pick == 6) {
-                    heartT = 0f;
                     reactHeart();
                 } else if (pick == 7) {
-                    singT = 0f;
                     reactTalk();
                 } else if (pick == 8) {
                     sleepyT = 2.4f;
+                } else if (pick == 9) {
+                    reactDance();
+                } else if (pick == 10) {
+                    reactRoll();
+                } else if (pick == 11) {
+                    reactLook();
+                } else if (pick == 12) {
+                    reactShy();
+                } else if (pick == 13) {
+                    reactBow();
+                } else if (pick == 14) {
+                    reactEat();
                 } else {
                     Particle p = newParticle(rnd.nextBoolean() ? P_NOTE : P_HEART,
                             cx + (rnd.nextFloat() - 0.5f) * size * 0.28f,
@@ -647,6 +869,98 @@ public class AiPetView extends View {
             float k = singT / 1.35f;
             rot += (float) Math.sin(k * Math.PI * 4f) * 5f;
             liftY -= (float) Math.abs(Math.sin(k * Math.PI * 2f)) * size * 0.03f;
+        }
+        if (danceT < 2.0f) {
+            // 跳舞：左右摇摆 + 上下弹跳 + 轻微扭身
+            float k = danceT / 2.0f;
+            float fade = (float) Math.sin(Math.min(1f, k * 1.15f) * Math.PI);
+            rot += (float) Math.sin(k * Math.PI * 8f) * 11f * fade;
+            liftY -= (float) Math.abs(Math.sin(k * Math.PI * 6f)) * size * 0.075f * fade;
+            float beat = (float) Math.abs(Math.sin(k * Math.PI * 6f));
+            scaleX *= 1f + beat * 0.05f * fade;
+            scaleY *= 1f - beat * 0.035f * fade + (float) Math.sin(k * Math.PI * 12f) * 0.02f * fade;
+        }
+        if (rollT < 1.05f) {
+            // 翻滚：侧向滚一圈，落稳时压扁
+            float k = rollT / 1.05f;
+            float e = k * k * (3f - 2f * k);
+            rot += e * 360f * peekDir;
+            float b = (float) Math.sin(k * Math.PI);
+            liftY -= b * size * 0.055f;
+            peekShift += peekDir * b * size * 0.10f;
+            scaleX *= 1f - b * 0.05f;
+            scaleY *= 1f + b * 0.03f;
+        }
+        if (shyT < 1.3f) {
+            // 害羞：缩身子、偷偷扭两下
+            float k = shyT / 1.3f;
+            float b = (float) Math.sin(k * Math.PI);
+            scaleX *= 1f - b * 0.05f;
+            scaleY *= 1f - b * 0.07f;
+            rot += (float) Math.sin(k * Math.PI * 5f) * 5f * b;
+            liftY += b * size * 0.012f;
+        }
+        if (angryT < 1.2f) {
+            // 生气：鼓起来高频发抖
+            float k = angryT / 1.2f;
+            float b = (float) Math.sin(k * Math.PI);
+            scaleX *= 1f + b * 0.07f;
+            scaleY *= 1f + b * 0.045f;
+            rot += (float) Math.sin(phase * 42f) * 3.2f * b;
+            peekShift += (float) Math.sin(phase * 38f) * size * 0.018f * b;
+        }
+        if (surpriseT < 0.75f) {
+            // 吓一跳：先猛地拉长，再快速弹回
+            float k = surpriseT / 0.75f;
+            float b = (float) Math.sin(k * Math.PI);
+            scaleY *= 1f + b * 0.15f;
+            scaleX *= 1f - b * 0.07f;
+            liftY -= b * size * 0.11f;
+            rot += (float) Math.sin(k * Math.PI * 2f) * 3f;
+        }
+        if (lookT < 1.5f) {
+            // 左右张望：歪头看两边
+            float k = lookT / 1.5f;
+            float fade = (float) Math.sin(k * Math.PI);
+            rot += (float) Math.sin(k * Math.PI * 3f) * 9f * fade;
+            peekShift += (float) Math.sin(k * Math.PI * 3f) * size * 0.03f * fade;
+        }
+        if (bowT < 0.95f) {
+            // 鞠躬：身体前倾压低再起来
+            float k = bowT / 0.95f;
+            float b = (float) Math.sin(k * Math.PI);
+            liftY += b * size * 0.045f;
+            scaleY *= 1f - b * 0.10f;
+            scaleX *= 1f + b * 0.03f;
+            rot += b * 5f;
+        }
+        if (eatT < 1.8f) {
+            // 吃东西：一口一口嚼，开心地小跳
+            float k = eatT / 1.8f;
+            float fade = (float) Math.sin(k * Math.PI);
+            float chew = (float) Math.abs(Math.sin(k * Math.PI * 12f));
+            scaleY *= 1f + chew * 0.045f * fade;
+            scaleX *= 1f - chew * 0.025f * fade;
+            liftY -= (float) Math.abs(Math.sin(k * Math.PI * 6f)) * size * 0.028f * fade;
+            rot += (float) Math.sin(k * Math.PI * 6f) * 3f * fade;
+        }
+        if (kissT < 1.2f) {
+            // 飞吻：身体朝右前方凑一下
+            float k = kissT / 1.2f;
+            float b = (float) Math.sin(k * Math.PI);
+            rot += b * 9f;
+            peekShift += b * size * 0.04f;
+            scaleX *= 1f + b * 0.03f;
+            scaleY *= 1f - b * 0.02f;
+        }
+        if (patT < 1.3f) {
+            // 摸摸头：舒服地眯眼，轻轻晃
+            float k = patT / 1.3f;
+            float b = (float) Math.sin(k * Math.PI);
+            scaleX *= 1f + b * 0.04f;
+            scaleY *= 1f - b * 0.05f;
+            rot += (float) Math.sin(k * Math.PI * 4f) * 4f * b;
+            liftY += b * size * 0.018f;
         }
         if (sleepyT > 0f) {
             // 打瞌睡：慢慢点头，脑袋一点一点
@@ -826,13 +1140,32 @@ public class AiPetView extends View {
 
         // 动作小台词气泡：哼歌 / 伸懒腰 / 打瞌睡
         if (!dragging && !listening && !thinking && !speaking) {
-            if (singT < 1.0f) {
-                drawSfxBubble(c, singT < 0.5f ? "啦啦啦～♪" : "好好听～", cx, cy - size * 0.41f, size);
-            } else if (stretchT < 0.75f) {
-                drawSfxBubble(c, "伸个懒腰～", cx, cy - size * 0.41f, size);
-            } else if (sleepyT > 0.6f) {
-                drawSfxBubble(c, "呼…呼…", cx, cy - size * 0.41f, size);
-            }
+            String say = null;
+            if (danceT < 0.95f) say = "跳舞时间～♪";
+            else if (rollT < 0.85f) say = "翻滚吧～";
+            else if (shyT < 0.9f) say = "别看我啦…";
+            else if (angryT < 0.8f) say = "哼！";
+            else if (surpriseT < 0.7f) say = "哇！";
+            else if (lookT < 0.8f) say = "嗯？";
+            else if (bowT < 0.75f) say = "谢谢主人～";
+            else if (eatT < 0.95f) say = "啊呜啊呜～";
+            else if (kissT < 0.8f) say = "么么哒～";
+            else if (patT < 0.85f) say = "好舒服～";
+            else if (singT < 1.0f) say = singT < 0.5f ? "啦啦啦～♪" : "好好听～";
+            else if (stretchT < 0.75f) say = "伸个懒腰～";
+            else if (sleepyT > 0.6f) say = "呼…呼…";
+            if (say != null) drawSfxBubble(c, say, cx, cy - size * 0.41f, size);
+        }
+        // 害羞 / 摸头的腮红
+        if (shyT < 1.3f || patT < 1.3f) {
+            float k = shyT < 1.3f ? shyT / 1.3f : patT / 1.3f;
+            float a = (float) Math.sin(k * Math.PI);
+            int blush = withAlpha(0xFFFF7E9C, (int) (150 * a));
+            bubblePaint.setColor(blush);
+            float brx = size * 0.052f, bry = size * 0.026f;
+            float by = cy + size * 0.015f;
+            c.drawOval(cx - size * 0.135f - brx, by - bry, cx - size * 0.135f + brx, by + bry, bubblePaint);
+            c.drawOval(cx + size * 0.135f - brx, by - bry, cx + size * 0.135f + brx, by + bry, bubblePaint);
         }
         if (sleepyT > 0.4f && parts.size() < 18) {
             Particle p = newParticle(P_SPARK, cx + size * 0.18f, cy - size * 0.26f);
@@ -911,6 +1244,9 @@ public class AiPetView extends View {
                 || landT < 0.85f || happyT < 0.7f || dizzyT > 0.01f || hopT < 0.58f
                 || wiggleT < 0.75f || spinT < 0.86f || waveT < 0.98f || heartT < 1.03f
                 || stretchT < 0.98f || peekT < 1.02f || singT < 1.38f || sleepyT > 0.02f
+                || danceT < 2.05f || rollT < 1.10f || shyT < 1.35f || angryT < 1.25f
+                || surpriseT < 0.80f || lookT < 1.55f || bowT < 1.0f || eatT < 1.85f
+                || kissT < 1.25f || patT < 1.35f
                 || !parts.isEmpty();
         boolean idleActive = idleMotion && !dragging && !listening && !thinking && !speaking;
         if (fxActive) scheduleNextFrame(ACTIVE_FPS);

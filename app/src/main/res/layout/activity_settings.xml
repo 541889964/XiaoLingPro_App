@@ -470,7 +470,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:gravity="center"
-            android:text="小灵 Pro v12.26.36\n解码内核 libVLC · 音乐引擎 ExoPlayer\n桌宠「大肥鱼」素材来自 hcxy.party 开源桌宠（@上善无形 / @ZipZipPipe，CC BY-NC-SA 4.0，非官方二创）"
+            android:text="小灵 Pro v12.26.37\n解码内核 libVLC · 音乐引擎 ExoPlayer\n桌宠「大肥鱼」素材来自 hcxy.party 开源桌宠（@上善无形 / @ZipZipPipe，CC BY-NC-SA 4.0，非官方二创）"
             android:textColor="#66FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>
