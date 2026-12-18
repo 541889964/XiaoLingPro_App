@@ -30,7 +30,7 @@ import java.util.concurrent.Executors;
 
 /**
  * 小灵专用的拟人女声朗读器：
- * 1. 首选微软 Edge 神经女声「晓晓」（zh-CN-XiaoxiaoNeural，24kHz/48kbps MP3），自然度接近真人；
+ * 1. 首选微软 Edge 神经女声「夏茉参考声线」（24kHz/48kbps MP3），自然度接近真人；
  *    语速/音高在服务端 SSML 里轻微调整，绝不在本机二次变调，避免机器味；
  * 2. Edge 不可达时自动回退百度「度小美」在线女声，再不行才用系统中文女声兜底；
  * 3. 合成结果按句缓存到本机，同一句话再次朗读零延迟；播放当前句时后台预取下一句，几乎没有句间空白；
@@ -66,9 +66,15 @@ public final class AiSpeaker {
     private MediaPlayer player;
     private File playingFile;
     private volatile int generation = 0;
-    private volatile String voiceName = "晓晓·神经女声";
+    private volatile String voiceName = "夏茉参考女声";
     private volatile long edgeDownUntil = 0L;
     private volatile VoiceProfile profile;
+    private int userSpeed = 0;
+    private MediaPlayer nextPlayer;
+    private File nextFile;
+    private int nextIdx = -1;
+    private boolean nextPrepared = false;
+    private String pendingOnline = null;
     private boolean destroyed = false;
 
     /** 供桌宠悬浮字幕同步滚动 / 说完再收起。 */
@@ -98,8 +104,23 @@ public final class AiSpeaker {
             progressPosted = false;
             if (!active || destroyed) return;
             long now = SystemClock.uptimeMillis();
-            if (chunkDuration > 0L && chunkChars > 0) {
-                float frac = Math.min(1f, Math.max(0f, (now - chunkStart) / (float) chunkDuration));
+            long pos = 0L;
+            int dur = 0;
+            try {
+                if (player != null) {
+                    pos = player.getCurrentPosition();
+                    dur = player.getDuration();
+                }
+            } catch (Exception ignored) {
+            }
+            if (dur <= 0) dur = (int) chunkDuration;
+            if (dur > 0 && chunkChars > 0) {
+                float frac;
+                if (pos >= 0) {
+                    frac = Math.min(1f, Math.max(0f, pos / (float) dur));
+                } else {
+                    frac = Math.min(1f, Math.max(0f, (now - chunkStart) / (float) chunkDuration));
+                }
                 int spoken = chunkBase + Math.round(frac * chunkChars);
                 notifyProgress(spoken);
                 if (localActive && pendingLocal == null && now - chunkStart >= chunkDuration) {
@@ -139,7 +160,9 @@ public final class AiSpeaker {
 
     public AiSpeaker(Context ctx) {
         app = ctx.getApplicationContext();
+        VoiceProfile.ensureBuiltIn(app);
         profile = VoiceProfile.get(app);
+        userSpeed = AiSettings.voiceSpeed(app);
         cacheDir = new File(app.getCacheDir(), "xl_voice");
         try {
             if (!cacheDir.exists()) cacheDir.mkdirs();
@@ -198,7 +221,10 @@ public final class AiSpeaker {
     /** 朗读一段文字（会先打断上一段）。 */
     public void speak(String text) {
         if (destroyed) return;
+        VoiceProfile.ensureBuiltIn(app);
         profile = VoiceProfile.get(app);
+        userSpeed = AiSettings.voiceSpeed(app);
+        releaseNextPlayer();
         final String out = clean(text);
         if (out.isEmpty()) return;
         // 打断旧朗读但不把旧文本的结束回调误报成新文本结束
@@ -209,6 +235,7 @@ public final class AiSpeaker {
         stopPlayback();
         stopLocal();
         clearPrefetch();
+        pendingOnline = null;
         if (wasActive && listener != null) {
             try { listener.onSpeakEnd(oldText, true); } catch (Exception ignored) {}
         }
@@ -224,6 +251,18 @@ public final class AiSpeaker {
         notifyStart();
         final Style st = styleOf(out);
         playChunk(myGen, chunks, 0, st);
+    }
+
+    /** 已在朗读时排队下一段：首句提前开口，后续内容等当前句读完再无缝接上。 */
+    public void speakQueued(String text) {
+        if (destroyed) return;
+        final String out = clean(text);
+        if (out.isEmpty()) return;
+        if (active) {
+            pendingOnline = out;
+            return;
+        }
+        speak(out);
     }
 
     private int baseOf(List<String> chunks, int idx) {
@@ -309,8 +348,93 @@ public final class AiSpeaker {
     }
 
     private boolean startPlayback(final int myGen, File file, Style st, List<String> chunks, int idx) {
-        if (!playFile(myGen, file, st)) return false;
-        // 在线音频按真实时长推进字幕：句内匀速提亮，读完立即接下一句；末句读完才彻底收起
+        if (myGen != generation || destroyed) return false;
+        releasePlayer();
+        releaseNextPlayer();
+        MediaPlayer mp = createPlayer(file);
+        if (mp == null) return false;
+        player = mp;
+        playingFile = file;
+        chunkBase = baseOf(chunks, idx);
+        chunkChars = chunks.get(idx).length();
+        chunkDuration = 0L;
+        chunkStart = SystemClock.uptimeMillis();
+        localActive = false;
+        mp.setOnPreparedListener(m -> {
+            if (myGen != generation || destroyed) return;
+            int dur = 0;
+            try { dur = m.getDuration(); } catch (Exception ignored) {}
+            if (dur < 260) dur = Math.max(900, Math.round(chunkChars * 205f));
+            chunkDuration = dur;
+            chunkStart = SystemClock.uptimeMillis();
+            postProgress(36);
+            try { m.start(); } catch (Exception ignored) { releasePlayer(); finishOnline(myGen); }
+        });
+        mp.setOnCompletionListener(m -> {
+            if (myGen != generation || destroyed) return;
+            if (nextPlayer != null && nextPrepared && nextIdx == idx + 1) {
+                swapNextPlayer(myGen, chunks, st);
+            } else if (idx + 1 >= chunks.size()) {
+                finishOnline(myGen);
+            } else {
+                playChunk(myGen, chunks, idx + 1, st);
+            }
+        });
+        mp.setOnErrorListener((m, what, extra) -> {
+            if (myGen == generation && !destroyed) {
+                releasePlayer();
+                finishOnline(myGen);
+            }
+            return true;
+        });
+        prefetchNext(myGen, chunks, idx + 1, st);
+        return true;
+    }
+
+    private MediaPlayer createPlayer(File file) {
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            mp.setDataSource(file.getAbsolutePath());
+            mp.prepareAsync();
+            return mp;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void prepareNextPlayer(final int myGen, final int idx, File file) {
+        if (myGen != generation || destroyed || file == null || !file.exists()) return;
+        releaseNextPlayer();
+        MediaPlayer mp = createPlayer(file);
+        if (mp == null) return;
+        nextPlayer = mp;
+        nextFile = file;
+        nextIdx = idx;
+        nextPrepared = false;
+        mp.setOnPreparedListener(m -> {
+            if (myGen != generation || destroyed) return;
+            nextPrepared = true;
+        });
+        mp.setOnErrorListener((m, what, extra) -> {
+            releaseNextPlayer();
+            return true;
+        });
+    }
+
+    private void swapNextPlayer(final int myGen, List<String> chunks, Style st) {
+        if (nextPlayer == null) return;
+        releasePlayer();
+        player = nextPlayer;
+        playingFile = nextFile;
+        int idx = nextIdx;
+        nextPlayer = null;
+        nextFile = null;
+        nextIdx = -1;
+        nextPrepared = false;
         chunkBase = baseOf(chunks, idx);
         chunkChars = chunks.get(idx).length();
         int dur = 0;
@@ -320,19 +444,36 @@ public final class AiSpeaker {
         chunkStart = SystemClock.uptimeMillis();
         localActive = false;
         postProgress(36);
-        if (player != null) {
-            player.setOnCompletionListener(mp -> {
-                if (myGen != generation || destroyed) return;
-                if (idx + 1 >= chunks.size()) finishOnline(myGen);
-                else playChunk(myGen, chunks, idx + 1, st);
-            });
-            player.setOnErrorListener((mp, what, extra) -> {
-                if (myGen == generation && !destroyed) finishOnline(myGen);
-                return true;
-            });
-        }
+        player.setOnCompletionListener(mp -> {
+            if (myGen != generation || destroyed) return;
+            if (idx + 1 >= chunks.size()) finishOnline(myGen);
+            else playChunk(myGen, chunks, idx + 1, st);
+        });
+        player.setOnErrorListener((mp, what, extra) -> {
+            if (myGen == generation && !destroyed) {
+                releasePlayer();
+                finishOnline(myGen);
+            }
+            return true;
+        });
         prefetchNext(myGen, chunks, idx + 1, st);
-        return true;
+    }
+
+    private void releaseNextPlayer() {
+        if (nextPlayer != null) {
+            try {
+                nextPlayer.setOnCompletionListener(null);
+                nextPlayer.setOnErrorListener(null);
+                if (nextPlayer.isPlaying()) nextPlayer.stop();
+            } catch (Exception ignored) {
+            }
+            try { nextPlayer.release(); } catch (Exception ignored) {
+            }
+            nextPlayer = null;
+        }
+        nextFile = null;
+        nextIdx = -1;
+        nextPrepared = false;
     }
 
     /** 在线音色整段读完：把进度补齐到全文末尾并通知结束（字幕据此延迟收起）。 */
@@ -344,6 +485,9 @@ public final class AiSpeaker {
         notifyProgress(currentTotal);
         active = false;
         notifyEnd(false);
+        String queued = pendingOnline;
+        pendingOnline = null;
+        if (queued != null && !queued.isEmpty()) speak(queued);
     }
 
     /** 本机兜底 TTS 读完（或预估时长到点）：同样以全文进度收尾。 */
@@ -356,6 +500,9 @@ public final class AiSpeaker {
         notifyProgress(currentTotal);
         active = false;
         notifyEnd(false);
+        String queued = pendingOnline;
+        pendingOnline = null;
+        if (queued != null && !queued.isEmpty()) speak(queued);
     }
 
     private void prefetchNext(final int myGen, final List<String> chunks, final int nextIdx, final Style st) {
@@ -378,6 +525,9 @@ public final class AiSpeaker {
                     if (f != null && f.exists() && f.length() > 1200 && myGen == generation) {
                         prefetched.put(nextIdx, f);
                     }
+                }
+                if (f != null && f.exists() && f.length() > 1200 && myGen == generation) {
+                    main.post(() -> prepareNextPlayer(myGen, nextIdx, f));
                 }
             }
         });
@@ -429,7 +579,7 @@ public final class AiSpeaker {
         return fetchBaiduToFile(chunk, st.spd, bdCache);
     }
 
-    /** 当前生效的声线顺序：导入样本学到的音色 → 晓晓 → 晓伊（去重）。 */
+    /** 当前生效的声线顺序：内置参考声线 → 晓晓 → 晓伊（去重）。 */
     private String[] voiceChain() {
         VoiceProfile p = profile;
         if (p == null || !p.enabled || p.voice == null || p.voice.trim().isEmpty()) return EDGE_VOICES;
@@ -442,8 +592,8 @@ public final class AiSpeaker {
 
     private String voiceLabel(String voice) {
         VoiceProfile p = profile;
-        if (p != null && p.enabled && voice != null && voice.equals(p.voice)) {
-            return "导入音色·" + (p.label == null || p.label.isEmpty() ? "自定义" : p.label);
+        if (p != null && p.enabled) {
+            return p.label == null || p.label.isEmpty() ? "夏茉参考女声" : p.label;
         }
         if (voice != null && voice.contains("Xiaoyi")) return "晓伊·神经女声";
         if (voice != null && voice.contains("Yunxi")) return "云希·神经男声";
@@ -524,46 +674,6 @@ public final class AiSpeaker {
         }
     }
 
-    private boolean playFile(final int myGen, File file, Style st) {
-        if (myGen != generation || destroyed) return false;
-        try {
-            releasePlayer();
-            MediaPlayer mp = new MediaPlayer();
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build());
-            mp.setDataSource(file.getAbsolutePath());
-            mp.prepare();
-            // 不在本机二次改音高/语速：神经声线的自然感来自服务端合成，
-            // 本机再 setPitch/setSpeed 会带出明显机械味。
-            mp.start();
-            player = mp;
-            playingFile = file;
-            String fn = file.getName();
-            if (fn.startsWith("edge_")) {
-                VoiceProfile p = profile;
-                if (p != null && p.enabled && p.voice != null && fn.contains(p.voice)) {
-                    voiceName = "导入音色·" + (p.label == null || p.label.isEmpty() ? "自定义" : p.label);
-                } else if (fn.contains("Xiaoyi")) {
-                    voiceName = "晓伊·神经女声";
-                } else if (fn.contains("Yunxi")) {
-                    voiceName = "云希·神经男声";
-                } else if (fn.contains("Yunyang")) {
-                    voiceName = "云扬·神经男声";
-                } else {
-                    voiceName = "晓晓·神经女声";
-                }
-            } else {
-                voiceName = "在线女声·度小美";
-            }
-            return true;
-        } catch (Exception e) {
-            releasePlayer();
-            return false;
-        }
-    }
-
     private void releasePlayer() {
         if (player != null) {
             try {
@@ -613,6 +723,7 @@ public final class AiSpeaker {
         try {
             Bundle params = new Bundle();
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f);
+            tts.setSpeechRate(userSpeed < 0 ? 0.86f : (userSpeed > 0 ? 1.14f : 1.0f));
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "xl_ai_voice_" + generation);
         } catch (Exception ignored) {
             finishLocal(generation);
@@ -630,6 +741,8 @@ public final class AiSpeaker {
         progressPosted = false;
         chunkDuration = 0L;
         clearPrefetch();
+        pendingOnline = null;
+        releaseNextPlayer();
         stopPlayback();
         stopLocal();
         if (wasActive) {
@@ -642,6 +755,8 @@ public final class AiSpeaker {
         destroyed = true;
         generation++;
         clearPrefetch();
+        pendingOnline = null;
+        releaseNextPlayer();
         stopPlayback();
         stopLocal();
         if (tts != null) {
@@ -744,14 +859,17 @@ public final class AiSpeaker {
         } else {
             raw = new Style(4, 2, 0, 0);
         }
-        // 导入了参考音频：按样本的能量起伏幅度放大/收紧情绪动态，并叠上样本音高/语速偏移
+        // 内置参考音频：按样本能量起伏放大情绪动态，并叠上样本音高与用户语速档位
         VoiceProfile p = profile;
         if (p != null && p.enabled) {
             float e = Math.max(0.70f, Math.min(1.70f, p.energy));
-            raw.edgeRate = Math.max(-35, Math.min(45, Math.round(raw.edgeRate * e) + p.ratePct));
+            raw.edgeRate = Math.max(-35, Math.min(45, Math.round(raw.edgeRate * e) + p.ratePct + userSpeed));
             raw.pitchHz = Math.max(-90, Math.min(90, Math.round(raw.pitchHz * e) + p.pitchHz));
             raw.volumePct = Math.max(-18, Math.min(18, Math.round(raw.volumePct * e) + p.volumePct));
+        } else {
+            raw.edgeRate = Math.max(-35, Math.min(45, raw.edgeRate + userSpeed));
         }
+        raw.spd = userSpeed < 0 ? 3 : (userSpeed > 0 ? 5 : raw.spd);
         return raw;
     }
 

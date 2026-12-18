@@ -485,7 +485,8 @@ public final class AiAgent {
 
     private static void serviceAction(Context ctx, String action) {
         try {
-            AiBubbleService.noteMusicControlByUser();
+            if ("PAUSE".equals(action)) AiBubbleService.noteMusicUserPause();
+            else AiBubbleService.noteMusicUserResume();
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction(action);
             ctx.startService(i);
@@ -953,7 +954,7 @@ public final class AiAgent {
         try {
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("APP_VOLUME");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             i.putExtra("value", target);
             ctx.startService(i);
         } catch (Exception ignored) {
@@ -1123,14 +1124,14 @@ public final class AiAgent {
             if (rel) {
                 Intent i = new Intent(ctx, MusicService.class);
                 i.setAction("SEEK_REL");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
                 i.putExtra("delta", Math.round(sec * 1000.0));
                 ctx.startService(i);
                 return (sec >= 0 ? "已快进 " : "已后退 ") + Math.abs(Math.round(sec)) + " 秒";
             }
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("SEEK");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             i.putExtra("pos", Math.max(0L, Math.round(sec * 1000.0)));
             ctx.startService(i);
             int total = (int) Math.round(sec);
@@ -1148,7 +1149,7 @@ public final class AiAgent {
         try {
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("SPEED");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             i.putExtra("speed", sp);
             ctx.startService(i);
             return "播放倍速已调到 " + (sp == Math.floor(sp) ? String.valueOf((int) sp) : String.valueOf(sp)) + " 倍";
@@ -1177,7 +1178,7 @@ public final class AiAgent {
         try {
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("LOOP_SET");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             i.putExtra("mode", mode);
             ctx.startService(i);
             return "已切换为" + label;
@@ -1190,7 +1191,7 @@ public final class AiAgent {
         String k = cleanArg(arg);
         Intent i = new Intent(ctx, MusicService.class);
         i.setAction("SLEEP");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
         if (k.contains("off") || k.contains("cancel") || k.contains("取消") || k.contains("关")) {
             i.putExtra("minutes", 0);
             i.putExtra("afterTrack", false);
@@ -1230,7 +1231,7 @@ public final class AiAgent {
         try {
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("QUALITY");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             ctx.startService(i);
         } catch (Exception ignored) {
         }
@@ -1481,7 +1482,7 @@ public final class AiAgent {
             int start = Math.max(0, Math.min(startIndex, list.size() - 1));
             Intent i = new Intent(ctx, MusicService.class);
             i.setAction("PLAY_QUEUE");
-            AiBubbleService.noteMusicControlByUser();
+            AiBubbleService.noteMusicUserResume();
             i.putStringArrayListExtra("queue", queue);
             i.putExtra("index", start);
             ctx.startService(i);

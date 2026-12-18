@@ -85,6 +85,9 @@ public class AiHubActivity extends AppCompatActivity {
     private boolean micPulseUp = false;
 
     private AlertDialog sheetDialog;
+    private LinearLayout voiceSpeedRow;
+    private boolean voiceStarted;
+    private String voicePrefix = "";
 
     private boolean busy = false;
     private AiTask currentTask;
@@ -607,6 +610,8 @@ public class AiHubActivity extends AppCompatActivity {
 
         if (listening) cancelListening();
         if (speaker != null) speaker.stop();
+        voiceStarted = false;
+        voicePrefix = "";
         busy = true;
         updateSendButton();
         startTyping();
@@ -626,6 +631,14 @@ public class AiHubActivity extends AppCompatActivity {
                         if (typing) stopTyping();
                         typingBubble.setText(textSoFar);
                         scrollBottom(true);
+                        if (shouldSpeakNow() && !voiceStarted) {
+                            String first = firstSpokenSentence(textSoFar);
+                            if (!first.isEmpty()) {
+                                voiceStarted = true;
+                                voicePrefix = first;
+                                speak(first);
+                            }
+                        }
                     }
 
                     @Override
@@ -646,7 +659,17 @@ public class AiHubActivity extends AppCompatActivity {
                         scrollBottom(true);
                         boolean shouldSpeak = voiceTurn || AiSettings.on(AiHubActivity.this, AiSettings.SPEAK);
                         voiceTurn = false;
-                        if (shouldSpeak) speak(out);
+                        if (shouldSpeak) {
+                            String cleanedOut = AiSpeaker.displayText(out);
+                            if (voiceStarted && cleanedOut.startsWith(voicePrefix)) {
+                                String rest = cleanedOut.substring(voicePrefix.length()).trim();
+                                if (!rest.isEmpty()) speakQueued(rest);
+                            } else {
+                                speakQueued(cleanedOut);
+                            }
+                        }
+                        voiceStarted = false;
+                        voicePrefix = "";
                     }
 
                     @Override
@@ -658,6 +681,8 @@ public class AiHubActivity extends AppCompatActivity {
                         busy = false;
                         currentTask = null;
                         voiceTurn = false;
+                        voiceStarted = false;
+                        voicePrefix = "";
                         updateSendButton();
                         scrollBottom(true);
                     }
@@ -679,6 +704,8 @@ public class AiHubActivity extends AppCompatActivity {
         chatScroll.setVisibility(View.VISIBLE);
         if (listening) cancelListening();
         if (speaker != null) speaker.stop();
+        voiceStarted = false;
+        voicePrefix = "";
         AiChatStore.append(this, "user", prompt);
         addBubble("user", prompt);
         final TextView placeholder = addBubble("assistant", "📷 正在截取当前屏幕，系统弹窗点「允许 / 开始录制」就行…");
@@ -746,7 +773,9 @@ public class AiHubActivity extends AppCompatActivity {
                         scrollBottom(true);
                         boolean shouldSpeak = voiceTurn || AiSettings.on(AiHubActivity.this, AiSettings.SPEAK);
                         voiceTurn = false;
-                        if (shouldSpeak) speak(out);
+                        voiceStarted = false;
+                        voicePrefix = "";
+                        if (shouldSpeak) speakQueued(out);
                     }
 
                     @Override
@@ -759,6 +788,8 @@ public class AiHubActivity extends AppCompatActivity {
                         currentTask = null;
                         busy = false;
                         voiceTurn = false;
+                        voiceStarted = false;
+                        voicePrefix = "";
                         updateSendButton();
                         scrollBottom(true);
                     }
@@ -1338,8 +1369,10 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.WEB));
         box.addView(settingSwitchRow("读取播放上下文", "让 AI 知道你正在听什么、最近喜欢什么",
                 AiSettings.CONTEXT));
-        box.addView(settingSwitchRow("朗读回复", "用微软晓晓神经女声朗读回复（自然真人感；不通时自动切备用女声，不哑火）",
+        box.addView(settingSwitchRow("朗读回复", "用夏茉参考神经女声朗读回复（自然真人感；不通时自动切备用女声，不哑火）",
                 AiSettings.SPEAK));
+        voiceSpeedRow = settingLinkRow("朗读语速", voiceSpeedDesc(), this::cycleVoiceSpeed);
+        box.addView(voiceSpeedRow);
         box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
 
@@ -1386,6 +1419,27 @@ public class AiHubActivity extends AppCompatActivity {
                 .create();
         dlg.show();
         sheetDialog = dlg;
+    }
+
+    private String voiceSpeedDesc() {
+        int v = AiSettings.voiceSpeed(this);
+        String name = v < 0 ? "慢" : (v > 0 ? "快" : "标准");
+        return "当前：" + name + "（点击切换 慢 / 标准 / 快）";
+    }
+
+    private void cycleVoiceSpeed() {
+        int v = AiSettings.voiceSpeed(this);
+        int n = v == 0 ? -15 : (v == -15 ? 15 : 0);
+        AiSettings.setVoiceSpeed(this, n);
+        toast("朗读语速：" + (n < 0 ? "慢" : (n > 0 ? "快" : "标准")));
+        if (voiceSpeedRow != null) {
+            try {
+                LinearLayout col = (LinearLayout) voiceSpeedRow.getChildAt(0);
+                TextView d = col == null ? null : (TextView) col.getChildAt(1);
+                if (d != null) d.setText(voiceSpeedDesc());
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private View settingSwitchRow(String title, String desc, String key) {
@@ -1956,9 +2010,32 @@ public class AiHubActivity extends AppCompatActivity {
         }
     }
 
+    private boolean shouldSpeakNow() {
+        return voiceTurn || AiSettings.on(this, AiSettings.SPEAK);
+    }
+
+    private String firstSpokenSentence(String raw) {
+        String text = AiSpeaker.displayText(raw);
+        if (text.length() < 10) return "";
+        int end = -1;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (i >= 9 && (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';')) {
+                end = i;
+                break;
+            }
+        }
+        return end < 0 ? "" : text.substring(0, end + 1).trim();
+    }
+
     private void speak(String text) {
         if (speaker == null || text == null || text.trim().isEmpty()) return;
         speaker.speak(text);
+    }
+
+    private void speakQueued(String text) {
+        if (speaker == null || text == null || text.trim().isEmpty()) return;
+        speaker.speakQueued(text);
     }
 
     @Override

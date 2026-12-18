@@ -1255,6 +1255,9 @@ public class MusicPlayerActivity extends AppCompatActivity {
     }
 
     private void send(String action) {
+        if ("TOGGLE".equals(action)) AiBubbleService.noteMusicUserToggle(this);
+        else if ("PAUSE".equals(action)) AiBubbleService.noteMusicUserPause();
+        else AiBubbleService.noteMusicUserResume();
         Intent i = new Intent(this, MusicService.class);
         i.setAction(action);
         startService(i);

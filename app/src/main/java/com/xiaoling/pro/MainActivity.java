@@ -2812,6 +2812,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void sendAction(String action) {
+        if ("TOGGLE".equals(action)) AiBubbleService.noteMusicUserToggle(this);
+        else if ("PAUSE".equals(action)) AiBubbleService.noteMusicUserPause();
+        else AiBubbleService.noteMusicUserResume();
         Intent i = new Intent(this, MusicService.class);
         i.setAction(action);
         startService(i);
@@ -4740,6 +4743,8 @@ public class MainActivity extends AppCompatActivity {
         applyWallpaper();
         // 跨天后每日推荐要换一批，回到前台就对一次日期
         if (findViewById(R.id.dailyCard) != null) refreshDailyCard();
+        // 回到首页时按最新本地存储重绘 AI 歌单，避免后台生成后必须大退才看到
+        bindAiPlaylistCard();
     }
 
     @Override

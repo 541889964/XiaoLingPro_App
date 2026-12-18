@@ -739,33 +739,50 @@ public class AiBubbleService extends Service {
 
     private void pauseMusicForVoice() {
         try {
-            if (!MusicService.alive) return;
+            if (!MusicService.alive) {
+                musicPausedByVoice = false;
+                return;
+            }
             String[] snap = MusicService.snapshot(this);
             if (snap != null && snap.length >= 3 && "1".equals(snap[2])) {
                 Intent i = new Intent(this, MusicService.class);
                 i.setAction("PAUSE");
                 startService(i);
                 musicPausedByVoice = true;
+            } else {
+                // 本来就暂停：不要把“用户暂停”记成 AI 朗读暂停，朗读结束也不擅自续上
+                musicPausedByVoice = false;
             }
         } catch (Exception ignored) {
         }
     }
 
-    private static volatile boolean musicControlledByUser = false;
+    /** 本轮 AI 朗读前，用户是否主动把音乐暂停了；朗读结束只在“不是用户暂停”时恢复。 */
+    private static volatile boolean userPausedMusic = false;
 
-    /** AI 或用户主动控制过音乐后调用：本次朗读结束不再自动把音乐续上，尊重用户“暂停”。 */
-    public static void noteMusicControlByUser() {
-        musicControlledByUser = true;
+    public static void noteMusicUserPause() {
+        userPausedMusic = true;
+    }
+
+    public static void noteMusicUserResume() {
+        userPausedMusic = false;
+    }
+
+    /** 手动点播放/暂停前调用：按当前播放状态判断本轮是暂停还是恢复。 */
+    public static void noteMusicUserToggle(Context c) {
+        try {
+            if (c == null || !MusicService.alive) return;
+            String[] snap = MusicService.snapshot(c);
+            userPausedMusic = snap != null && snap.length >= 3 && "1".equals(snap[2]);
+        } catch (Exception ignored) {
+        }
     }
 
     private void resumeMusicIfPaused() {
         if (!musicPausedByVoice) return;
-        if (musicControlledByUser) {
-            musicControlledByUser = false;
-            musicPausedByVoice = false;
-            return;
-        }
         musicPausedByVoice = false;
+        // 用户在 AI 说话期间或之前主动暂停：尊重这个状态，不再自动续播
+        if (userPausedMusic) return;
         try {
             if (!MusicService.alive) return;
             String[] snap = MusicService.snapshot(this);
@@ -945,7 +962,8 @@ public class AiBubbleService extends Service {
             return;
         }
         if (busy) cancelGeneration();
-        musicControlledByUser = false;
+        musicPausedByVoice = false;
+        userPausedMusic = false;
         pauseMusicForVoice();
         if (speaker != null) speaker.stop();
         if (pet != null) pet.setSpeaking(false);
@@ -1357,7 +1375,8 @@ public class AiBubbleService extends Service {
         }
         String t = raw == null ? "" : raw.trim();
         if (t.isEmpty()) return;
-        musicControlledByUser = false;
+        musicPausedByVoice = false;
+        userPausedMusic = false;
         // 明确说“解析链接”或直接发来抖音链接时才解析；平时不擅自动剪贴板
         if (wantsParseLink(t) || (douyinLinkFrom(t) != null && (t.contains("解析") || t.contains("播放") || t.contains("下载")))) {
             handleExplicitLinkRequest(t);

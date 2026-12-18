@@ -37,4 +37,13 @@ public final class AiSettings {
     public static void set(Context c, String key, boolean v) {
         sp(c).edit().putBoolean(key, v).apply();
     }
+
+    /** 朗读语速：-15 偏慢、0 标准、+15 偏快，存到 AI 本地偏好。 */
+    public static int voiceSpeed(Context c) {
+        return sp(c).getInt("voice_speed", 0);
+    }
+
+    public static void setVoiceSpeed(Context c, int v) {
+        sp(c).edit().putInt("voice_speed", Math.max(-20, Math.min(20, v))).apply();
+    }
 }

@@ -941,6 +941,9 @@ public class LyricService extends Service {
 
     private void sendMusic(String action, long seekPos) {
         try {
+            if ("TOGGLE".equals(action)) AiBubbleService.noteMusicUserToggle(this);
+            else if ("PAUSE".equals(action)) AiBubbleService.noteMusicUserPause();
+            else AiBubbleService.noteMusicUserResume();
             Intent i = new Intent(this, MusicService.class);
             i.setAction(action);
             if (seekPos >= 0) i.putExtra("pos", seekPos);
