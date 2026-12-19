@@ -950,6 +950,15 @@ public class SongRecognize {
         return s.toLowerCase(Locale.ROOT).replaceAll("[\\s·・、，,。/&]+", "").trim();
     }
 
+    private static boolean shareChar(String a, String b) {
+        if (a == null || b == null) return false;
+        for (int i = 0; i < a.length(); i++) {
+            char ch = a.charAt(i);
+            if (ch > 0x2E80 && b.indexOf(ch) >= 0) return true;
+        }
+        return false;
+    }
+
     /** 多引擎结论一致时，从别家候选里继承标题中明确写出的 DJ/Remix/加速/降调 版本标记 */
     private static void inheritRemix(Candidate p, Candidate r) {
         if (p == null || r == null || r == p || r.weird()) return;
