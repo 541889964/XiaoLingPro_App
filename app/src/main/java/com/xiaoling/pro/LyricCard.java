@@ -94,7 +94,8 @@ public class LyricCard extends View {
     private final RectF rect = new RectF();
     private final RectF tmp = new RectF();
 
-    private LinearGradient bgGrad, tintGrad, specGrad;
+    private LinearGradient bgGrad, specGrad;
+    private RadialGradient tintGrad;
     private int gradKey = 0;
 
     public LyricCard(Context c) {
@@ -522,11 +523,13 @@ public class LyricCard extends View {
         tintPaint.setShader(null);
         // 边框 + 顶部反光
         edgePaint.setAlpha(style == STYLE_MINIMAL ? 110 : 150);
-        canvas.drawRoundRect(tmp.set(0.5f, 0.5f, viewW - 0.5f, viewH - 0.5f), corner, corner, edgePaint);
+        tmp.set(0.5f, 0.5f, viewW - 0.5f, viewH - 0.5f);
+        canvas.drawRoundRect(tmp, corner, corner, edgePaint);
         specPaint.setShader(specGrad);
         canvas.save();
         canvas.clipRect(0, 0, viewW, Math.max(dp(10), viewH * 0.46f));
-        canvas.drawRoundRect(tmp.set(1f, 1f, viewW - 1f, viewH - 1f), corner, corner, specPaint);
+        tmp.set(1f, 1f, viewW - 1f, viewH - 1f);
+        canvas.drawRoundRect(tmp, corner, corner, specPaint);
         canvas.restore();
         specPaint.setShader(null);
 
@@ -630,8 +633,8 @@ public class LyricCard extends View {
         canvas.drawText(shown, titleX, titleBaseline, titleP);
         if (!singer.isEmpty()) {
             singerPaint.setTextSize(dp(11.4f));
-            String sshown = ellipsize(singer, singerPaint, titleMax);
-            canvas.drawText(sshon, titleX, singerBaseline + dp(1), singerPaint);
+            String sshow = ellipsize(singer, singerPaint, titleMax);
+            canvas.drawText(sshow, titleX, singerBaseline + dp(1), singerPaint);
         }
         if (tag != null && !tag.isEmpty()) {
             tagPaint.setTextSize(dp(9.6f));

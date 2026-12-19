@@ -233,7 +233,7 @@ public class LyricService extends Service {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(18));
         bg.setColor(0xA6101C2E);
-        bg.setStroke(Math.max(1, dp(0.8f)), 0x55FFFFFF);
+        bg.setStroke(Math.max(1, Math.round(dp(0.8f))), 0x55FFFFFF);
         lyricActions.setBackground(bg);
         lyricActions.setElevation(dp(6));
 
