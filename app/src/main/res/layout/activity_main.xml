@@ -189,7 +189,7 @@
                 android:overScrollMode="never"
                 android:paddingBottom="6dp" />
 
-            <!-- 开屏页：天气 + 每日推荐 + 独家算法 + 歌单 + 榜单 -->
+            <!-- 开屏页：天气 + 每日推荐 + 音乐记忆 + 歌单 + 榜单 -->
             <ScrollView
                 android:id="@+id/emptyBox"
                 android:layout_width="match_parent"
@@ -523,69 +523,6 @@
 
                         <LinearLayout
                             android:id="@+id/dailyCovers"
-                            android:layout_width="match_parent"
-                            android:layout_height="84dp"
-                            android:layout_marginTop="14dp"
-                            android:orientation="horizontal" />
-                    </LinearLayout>
-
-                    <!-- 独家算法卡 -->
-                    <LinearLayout
-                        android:id="@+id/algoCard"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/bg_glass_card"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:includeFontPadding="false"
-                                    android:text="小灵独家算法"
-                                    android:textColor="#EAF2FA"
-                                    android:textSize="17sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvAlgoWhy"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="5dp"
-                                    android:lineSpacingExtra="3dp"
-                                    android:text="按你的口味 + 时段 + 天气算的"
-                                    android:textColor="#8FD9BFAE"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/btnAlgoPlay"
-                                android:layout_width="wrap_content"
-                                android:layout_height="36dp"
-                                android:background="@drawable/bg_glass_pill"
-                                android:gravity="center"
-                                android:paddingStart="14dp"
-                                android:paddingEnd="14dp"
-                                android:text="播放"
-                                android:textColor="#3FE3F2"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:id="@+id/algoCovers"
                             android:layout_width="match_parent"
                             android:layout_height="84dp"
                             android:layout_marginTop="14dp"

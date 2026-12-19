@@ -347,7 +347,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout heroRow, heroLeft, heroRight;
 
     /**
-     * 宽屏时主页改成两栏栅格：左边天气 + 每日推荐，右边独家算法 + 音乐记忆。
+     * 宽屏时主页改成两栏栅格：左边天气，右边每日推荐 + 音乐记忆。
      * 一列铺满 700dp 的话，每张卡只有一行字配一行图，屏幕下半截全是空的。
      * 全部在代码里搬，不动 XML 层级，手机上原样返回单列。
      */
@@ -355,9 +355,8 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout hero = findViewById(R.id.homeHero);
         View weather = findViewById(R.id.weatherCard);
         View daily = findViewById(R.id.dailyCard);
-        View algo = findViewById(R.id.algoCard);
         View memory = findViewById(R.id.memoryCard);
-        if (hero == null || weather == null || daily == null || algo == null) return;
+        if (hero == null || weather == null || daily == null) return;
 
         int match = LinearLayout.LayoutParams.MATCH_PARENT;
         int wrap = LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -383,14 +382,12 @@ public class MainActivity extends AppCompatActivity {
                 }
                 hero.removeView(weather);
                 hero.removeView(daily);
-                hero.removeView(algo);
                 if (memory != null) hero.removeView(memory);
                 heroLeft.removeAllViews();
                 heroRight.removeAllViews();
 
                 heroLeft.addView(weather, colLp(match, 0));
-                heroLeft.addView(daily, colLp(match, 14));
-                heroRight.addView(algo, colLp(match, 0));
+                heroRight.addView(daily, colLp(match, 0));
                 if (memory != null) heroRight.addView(memory, colLp(match, 14));
             } else if (heroRow != null && heroRow.getParent() == hero) {
                 hero.removeView(heroRow);
@@ -400,7 +397,6 @@ public class MainActivity extends AppCompatActivity {
                 int at = Math.max(0, hero.indexOfChild(daily));
                 hero.addView(weather, at, colLp(match, 0));
                 hero.addView(daily, colLp(match, 20));
-                hero.addView(algo, colLp(match, 14));
                 if (memory != null) hero.addView(memory, colLp(match, 14));
             }
         } catch (Exception ignored) {
@@ -447,11 +443,10 @@ public class MainActivity extends AppCompatActivity {
         fitScreen();
         applyColumns();
         refreshDailyCard();
-        refreshAlgoCard();
     }
 
     // ==================== 音乐主页 ====================
-    /** 天气卡 + 每日推荐 + 独家算法 + 歌单 + 榜单 + 快捷入口 */
+    /** 天气卡 + 每日推荐 + 歌单 + 榜单 + 快捷入口 */
     private void bindHomeHero() {
         // AI 助手入口：首页首屏显眼位置，点开即对话
         View aiCard = findViewById(R.id.aiCard);
@@ -466,38 +461,13 @@ public class MainActivity extends AppCompatActivity {
         TimeSense.watch(() -> {
             if (isFinishing()) return;
             bindTimeSense();
-            ExclusiveAlgo.clearCache(this);
-            refreshAlgoCard();
         });
 
         View dailyCard = findViewById(R.id.dailyCard);
         View btnDailyPlay = findViewById(R.id.btnDailyPlay);
         dailyCard.setOnClickListener(v -> startActivity(new Intent(this, RecommendActivity.class)));
         btnDailyPlay.setOnClickListener(v -> DailyRecommend.playAll(this,
-                () -> toast("今天的歌还没挑好，检查网络后再试")));
-
-        View algoCard = findViewById(R.id.algoCard);
-        View btnAlgoPlay = findViewById(R.id.btnAlgoPlay);
-        algoCard.setOnClickListener(v -> {
-            List<String[]> a = lastAlgoSongs;
-            if (a == null || a.isEmpty()) {
-                toast("算法还在算，等一下");
-                return;
-            }
-            DailyRecommend.play(this, a);
-            startActivity(new Intent(this, MusicPlayerActivity.class));
-        });
-        btnAlgoPlay.setOnClickListener(v -> algoCard.performClick());
-        btnAlgoPlay.setOnLongClickListener(v -> algoCard.performLongClick());
-        // 长按算法卡 = 换一批。缓存只清结果，曝光与跳过记录留着，负反馈不会被洗掉
-        algoCard.setOnLongClickListener(v -> {
-            Haptics.hold(this);
-            ExclusiveAlgo.clearCache(this);
-            ((TextView) findViewById(R.id.tvAlgoWhy)).setText("正在重新挑…");
-            refreshAlgoCard();
-            toast("换一批，按最新口味重算");
-            return true;
-        });
+                () -> toast("今天的酷我官方推荐还没拉到，检查网络后再试")));
 
         Touches.polishTree(findViewById(android.R.id.content));
         View wcard = findViewById(R.id.weatherCard);
@@ -510,7 +480,6 @@ public class MainActivity extends AppCompatActivity {
         }
         refreshWeather();
         refreshDailyCard();
-        refreshAlgoCard();
         bindRecognizeBox();
         bindSceneRow();
         bindSourceRow();
@@ -1063,8 +1032,6 @@ public class MainActivity extends AppCompatActivity {
             }
             bindWeather(temp, desc, city, advice, info);
             lastWeather = info;
-            // 天气一变，算法推荐的理由也该跟着变
-            refreshAlgoCard();
         });
     }
 
@@ -1224,35 +1191,7 @@ public class MainActivity extends AppCompatActivity {
         return (m / 60) + " 小时前";
     }
 
-    /** 独家算法推荐卡 */
-    private List<String[]> lastAlgoSongs;
-
-    private void refreshAlgoCard() {
-        TextView why = findViewById(R.id.tvAlgoWhy);
-        LinearLayout covers = findViewById(R.id.algoCovers);
-        ExclusiveAlgo.Result c = ExclusiveAlgo.cached(this);
-        if (c != null) {
-            lastAlgoSongs = c.songs;
-            why.setText(c.reason + "  ·  长按换一批");
-            bindDailyCovers(covers, c.songs);
-            return;
-        }
-        why.setText(feelLine() + "，正在按你的口味算…");
-        ExclusiveAlgo.ensure(this, lastWeather, r -> {
-            if (isFinishing()) return;
-            lastAlgoSongs = r.songs;
-            why.setText(r.songs.isEmpty() ? "还没攒够口味数据，多听几首再来看"
-                    : r.reason + "  ·  长按换一批");
-            bindDailyCovers(covers, r.songs);
-        });
-    }
-
     private WeatherService.Info lastWeather;
-
-    private String feelLine() {
-        if (lastWeather == null) return "按你的口味";
-        return "按你的口味 + " + lastWeather.scene();
-    }
 
     /** 主题歌单：两列网格，点进去就是搜这个词 */
     private View playlistCard(final String name, String sub) {
@@ -1313,7 +1252,7 @@ public class MainActivity extends AppCompatActivity {
                 sb.append(i + 1).append(". ").append(top.get(i).getKey())
                         .append("（").append(top.get(i).getValue()).append(" 次）\n");
             }
-            sb.append("\n独家算法会按这张画像挑歌；收藏会加权更多。");
+            sb.append("\n每日推荐直接使用酷我官方「每日最新单曲推荐」歌单，每天更新。");
         }
 
         GlassDialog.make(this)
@@ -1580,59 +1519,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // ② 双螺旋比例：个人 vs 大众
-    private void showRatioDialog() {
-        int cur = Math.round(ExclusiveAlgo.getRatio(this) * 100);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = Icons.dp(this, 20);
-        box.setPadding(pad, pad, pad, pad);
-
-        final TextView tip = new TextView(this);
-        tip.setText("个人 " + cur + "% · 大众 " + (100 - cur) + "%");
-        tip.setTextColor(0xFFEAF2FA);
-        tip.setTextSize(14);
-        box.addView(tip);
-
-        final android.widget.SeekBar sb = new android.widget.SeekBar(this);
-        sb.setMax(70);
-        sb.setProgress(Math.max(0, cur - 20));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Icons.dp(this, 12);
-        sb.setLayoutParams(lp);
-        box.addView(sb);
-
-        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
-                int v = p + 20;
-                tip.setText("个人 " + v + "% · 大众 " + (100 - v) + "%");
-            }
-
-            @Override
-            public void onStartTrackingTouch(android.widget.SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(android.widget.SeekBar s) {
-            }
-        });
-
-        GlassDialog.make(this)
-                .icon("shuffle")
-                .title("双螺旋比例")
-                .message("个人通道看收藏、常听歌手、跳过记录和天气；大众通道看热歌 / 飙升 / 新歌榜。偏个人更懂你，偏大众更多新歌。")
-                .content(box)
-                .secondary("取消", null)
-                .primary("应用", d -> {
-                    ExclusiveAlgo.setRatio(this, (sb.getProgress() + 20) / 100f);
-                    refreshAlgoCard();
-                    toast("已按新比例重算");
-                })
-                .show();
-    }
-
     private void applyRelay(int ms, String label) {
         MusicService.setRelayMs(this, ms);
         MusicService.setRelayOn(this, true);
@@ -1709,20 +1595,20 @@ public class MainActivity extends AppCompatActivity {
         row.addView(box);
     }
 
-    /** 刷新每日推荐卡：数量 + 前三张封面 */
+    /** 刷新每日推荐卡：数量 + 酷我官方来源 + 前三张封面 */
     private void refreshDailyCard() {
         TextView sub = findViewById(R.id.tvDailySub);
         LinearLayout covers = findViewById(R.id.dailyCovers);
         List<String[]> cached = DailyRecommend.cached(this);
         if (!cached.isEmpty()) {
-            sub.setText("今天为你挑了 " + cached.size() + " 首");
+            sub.setText("酷我官方每日推荐 · 今天 " + cached.size() + " 首");
             bindDailyCovers(covers, cached);
         } else {
-            sub.setText("正在挑歌…");
+            sub.setText("正在拉取酷我官方每日推荐…");
             DailyRecommend.ensure(this, list -> {
                 if (isFinishing()) return;
-                sub.setText(list.isEmpty() ? "今天没挑到歌，检查网络后再进来看"
-                        : "今天为你挑了 " + list.size() + " 首");
+                sub.setText(list.isEmpty() ? "今天没拉到酷我官方推荐，检查网络后再进来看"
+                        : "酷我官方每日推荐 · 今天 " + list.size() + " 首");
                 bindDailyCovers(covers, list);
             });
         }
@@ -3870,8 +3756,6 @@ public class MainActivity extends AppCompatActivity {
         rows.addView(featureRow("wave", "旋律接力", MusicService.relayOn(this)
                 ? "开 · 上一首尾巴 " + (MusicService.relayMs(this) / 1000) + " 秒垫进下一首" : "关 · 硬切",
                 v -> showRelayDialog()));
-        rows.addView(featureRow("shuffle", "双螺旋比例", "个人 " + Math.round(ExclusiveAlgo.getRatio(this) * 100)
-                + "% · 大众 " + (100 - Math.round(ExclusiveAlgo.getRatio(this) * 100)) + "%", v -> showRatioDialog()));
         rows.addView(featureRow("spark", "听歌画像", "常听歌手 · 口味统计", v -> showTaste()));
         rows.addView(featureRow("album", "播放页", "大封面 · 进度 · 倍速", v -> openPlayer()));
         rows.addView(featureRow("mic", "桌面歌词", "悬浮歌词开关", v -> toggleLyric()));

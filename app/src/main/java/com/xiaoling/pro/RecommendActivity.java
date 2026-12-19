@@ -47,13 +47,8 @@ public class RecommendActivity extends AppCompatActivity {
         adapter = new Adapter();
         rv.setAdapter(adapter);
 
-        tvSub.setText(DailyRecommend.todayLabel() + " · " + ratioLine());
+        tvSub.setText(DailyRecommend.todayLabel() + " · 酷我官方每日推荐");
         load();
-    }
-
-    private String ratioLine() {
-        int p = Math.round(ExclusiveAlgo.getRatio(this) * 100);
-        return "个人 " + p + "% / 大众 " + (100 - p) + "%";
     }
 
     private void load() {
@@ -62,7 +57,7 @@ public class RecommendActivity extends AppCompatActivity {
             fill(cached);
             return;
         }
-        emptyBox.setText("正在为你挑选今天的歌…");
+        emptyBox.setText("正在拉取酷我官方每日推荐…");
         DailyRecommend.ensure(this, songs -> fill(songs));
     }
 
@@ -72,8 +67,8 @@ public class RecommendActivity extends AppCompatActivity {
         adapter.notifyDataSetChanged();
         boolean empty = list.isEmpty();
         emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
-        if (empty) emptyBox.setText("今天没挑到歌，检查一下网络再进来看");
-        tvSub.setText(DailyRecommend.todayLabel() + " · " + list.size() + " 首 · " + ratioLine());
+        if (empty) emptyBox.setText("今天没拉到酷我官方推荐，检查一下网络再进来看");
+        tvSub.setText(DailyRecommend.todayLabel() + " · 酷我官方 · " + list.size() + " 首");
     }
 
     private void playAll() {

@@ -63,8 +63,6 @@ public final class NowRadio {
         List<String[]> out = new ArrayList<>();
 
         List<String[]> pool = new ArrayList<>();
-        ExclusiveAlgo.Result algo = ExclusiveAlgo.cached(ctx);
-        if (algo != null) pool.addAll(algo.songs);
         pool.addAll(DailyRecommend.cached(ctx));
 
         int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);

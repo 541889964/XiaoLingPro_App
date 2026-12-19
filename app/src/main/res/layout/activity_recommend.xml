@@ -46,7 +46,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:includeFontPadding="false"
-                android:text="每天 0 点更新"
+                android:text="酷我官方每日推荐 · 每天更新"
                 android:textColor="#99FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
