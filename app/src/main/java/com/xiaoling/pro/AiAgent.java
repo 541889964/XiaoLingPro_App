@@ -32,7 +32,7 @@ public final class AiAgent {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int MAX_ROUNDS = 2;
+    private static final int MAX_ROUNDS = 3;
 
     private AiAgent() {
     }
@@ -397,7 +397,8 @@ public final class AiAgent {
                 .append("严禁反问和让用户做选择：用户说「听歌识曲」就直接用 [RECOGNIZE]auto[/RECOGNIZE]，不要问「听歌识曲还是哼歌识曲」「当前页面还是你来」「内部还是外部」；只有用户明确说哼唱/吹口哨才用 hum，明确说链接/口令才用 link。其他指令也一样：意图明确就直接执行，资源不足就自动选最合理的方案（例如音源默认酷我、歌词默认居中、均衡器/音质默认高品质），不要停下来问用户；只有确实缺少无法推断的关键对象（比如让播放一首歌却没说歌名）才用一句简短的话问。\n")
                 .append("不要提安卓版本高低，不要说「系统不支持/不能读取屏幕里的声音/做不到」：系统会先读小灵内部的播放信息，读不到就自动切到麦克风听歌识曲，你只管输出 [RECOGNIZE]auto[/RECOGNIZE] 或对应动作，直接给结果。\n")
                 .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n")
-                .append("你还能直接操控整台手机：系统媒体键（控制其它播放器/后台音乐）、系统媒体音量、屏幕亮度、手电筒、系统开关（Wi-Fi/移动数据/蓝牙/飞行模式/免打扰/定位/NFC，有 Root 直接切，没有 Root 自动打开设置页）、打开系统设置面板和系统应用、全局动作（锁屏/截屏/回桌面/返回/最近任务/通知栏）、在屏幕上点按坐标、长按、滑动滚动、按文字点击、往输入框填字、打开任意链接/应用包名、结束应用，以及在有 Root 时直接执行任意 root 命令。所有系统操作都用 [SYSTEM] 动作块执行，不要推脱。\n\n")
+                .append("你还能直接操控整台手机：系统媒体键（控制其它播放器/后台音乐）、系统媒体音量、屏幕亮度、手电筒、系统开关（Wi-Fi/移动数据/蓝牙/飞行模式/免打扰/定位/NFC，有 Root 直接切，没有 Root 自动打开设置页）、打开系统设置面板和系统应用、全局动作（锁屏/截屏/回桌面/返回/最近任务/通知栏）、读取当前界面文字和可点控件坐标、在屏幕上点按坐标/双击/长按/滑动/滚动找文字、按文字点击或长按、往输入框填字、打开应用名或链接、结束应用，以及有 Root 时的深层能力：自动申请授权、自动开启无障碍、冻结/解冻应用、清空指定应用数据、授予/收回权限、调整系统动画速度、切换深色模式、性能加速、清系统缓存、设备信息查询、任意 root 命令。所有系统操作都用 [SYSTEM] 动作块执行，不要推脱。\n")
+                .append("Root 会自动申请：需要高权限的动作会先拉起 Root 管理器弹窗，等用户点允许后自动继续；如果返回正在申请中，就告诉用户点弹窗「允许」，不要因为一次未授权就放弃。没有 Root 的动作会自动回退无障碍或普通 API。\n\n")
                 .append("【动作协议】\n")
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
                 .append("[SEARCH]关键词[/SEARCH] 用 App 自己的搜索（本机曲库 + 当前音源）搜歌，不自动播放，返回按序号排列的歌名和歌手结果；用户说「搜歌/找歌/查歌/搜索一下/帮我找…的歌」时必须用这个动作，并把系统返回的搜索结果完整转给用户，不要自己编歌名\n")
@@ -425,14 +426,21 @@ public final class AiAgent {
                 .append("  brightness:50 / up / down / max —— 调系统屏幕亮度\n")
                 .append("  torch:on / off / toggle —— 开关手电筒\n")
                 .append("  wifi:on / off、data:on / off、bluetooth:on / off、airplane:on / off、dnd:on / off、location:on / off、nfc:on / off —— 直接开关系统开关（Root 直接切，无 Root 打开设置页）\n")
-                .append("  input:tap 540 1200 点击屏幕坐标；input:longpress 540 1200 长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下滚动翻页；input:click 确认 或 input:click:确认 按文字点击；input:text 你好 往输入框填字；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（Root 或无无障碍自动选择可用通道）\n")
-                .append("  launch:com.tencent.mm 打开应用包名；kill:com.tencent.mm 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
+                .append("  screen —— 读取当前界面：返回当前应用、可点控件文字+屏幕坐标、界面文字；没有截图时也可以先 screen 再操作，精准不瞎点\n")
+                .append("  wait:500 —— 等页面加载/动画稳定（50~8000 毫秒）；多个操作之间可以穿插，系统也会在点击/启动后自动等 UI 稳定\n")
+                .append("  input:tap 540 1200 点击屏幕坐标；input:doubletap 540 1200 或 input:doubletap 消息 双击；input:longpress 540 1200 或 input:longpress 复制 按坐标/文字长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下翻页；input:scrollto 设置 滚动找到文字并点击（加 up 向上找）；input:find 设置 只查文字坐标不点击；input:click 确认 或 input:click:确认 按文字点击；input:text 你好 往输入框填字；input:clear 清空输入框；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（无障碍节点优先，Root 自动兜底；坐标用屏幕像素坐标）\n")
+                .append("  launch:微信 或 launch:com.tencent.mm 打开应用（支持应用名）；kill:微信 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
+                .append("  freeze:微信 冻结应用（隐藏并禁止后台运行）；unfreeze:微信 解冻恢复；clear_data:微信 清空该应用全部数据（仅在用户明确要求清空数据时用）\n")
+                .append("  grant:微信 CAMERA 授予权限（CAMERA/麦克风/定位/通讯录/短信/电话/存储/悬浮窗等，也可写完整 android.permission.XXX）；revoke:微信 CAMERA 收回权限\n")
+                .append("  anim:0.5 调系统动画缩放（0 关闭、0.5 更快、1 恢复默认）；dark:on / off / auto 切换深色模式；perf 性能加速（动画 0.5x + 结束空闲后台 + 清缓存）；trim_cache 清应用缓存\n")
+                .append("  sysinfo 看设备型号/电量/内存/存储/系统版本；reboot 重启手机（仅在用户明确说重启手机时用）\n")
+                .append("  root_request 申请/重新弹出 Root 授权；acc:on / acc:off 开启或关闭小灵的无障碍服务（有 Root 自动改系统设置，无 Root 打开无障碍设置页）；acc 查询无障碍状态\n")
                 .append("  root:任意 shell 命令 —— 仅当用户明确要求用 Root/命令行/高级系统操作，或普通 API 做不到时使用；没有 Root 会返回明确失败，绝不假装成功\n")
                 .append("  panel:wifi / bluetooth / sound / volume / display / battery / apps / storage / location / accessibility / security / datetime / language / notifications / dnd / airplane / settings —— 打开系统设置面板\n")
                 .append("  app:camera / gallery / clock / calendar / calculator / contacts / dialer / browser / maps / messages / email —— 打开系统应用\n")
                 .append("  lock / home / back / recents / screenshot / notifications —— 全局动作（无障碍优先，没有无障碍时 Root 兜底，系统会返回是否成功）\n")
                 .append("  用户说「系统音量调到 50 / 把手机音量调大 / 静音系统音量」用系统音量；只说「音量」一般指小灵软件内音量用 [VOLUME]。用户说「暂停后台音乐 / 暂停系统音乐 / 下一首（别的播放器）」用 [SYSTEM]media；说「暂停 / 播放 / 下一首」默认控制小灵播放器。\n")
-                .append("  用户给你看截图后让你点哪里/填什么/按图操作，就直接用 [SYSTEM]input:... 执行；坐标用手机截图的像素坐标，不要反问。多个步骤就按顺序输出多个 [SYSTEM] 块。\n")
+                .append("  用户给你看截图后让你点哪里/填什么/按图操作，就直接用 [SYSTEM]input:... 执行；坐标用手机截图的像素坐标，不要反问。多个步骤就按顺序输出多个 [SYSTEM] 块，页面变化快时在中间加 [SYSTEM]wait:400[/SYSTEM]。不截图时也可以先 [SYSTEM]screen[/SYSTEM] 看可点控件再点，不要瞎猜坐标。\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
@@ -838,8 +846,34 @@ public final class AiAgent {
                 if (results.length() > 0) results.append("；");
                 results.append(r);
             }
+            if (!task.isCanceled()) paceAfterAction(a);
         }
         return results.length() == 0 ? "没有可执行的动作" : results.toString();
+    }
+
+    /** 连续界面动作之间给系统一点反应时间，避免点太快落到旧页面/旧位置。 */
+    private static void paceAfterAction(Action a) {
+        try {
+            if (a == null) return;
+            if ("OPEN".equals(a.type)) {
+                Thread.sleep(220);
+                return;
+            }
+            if (!"SYSTEM".equals(a.type)) return;
+            String k = a.arg == null ? "" : a.arg.trim().toLowerCase(Locale.ROOT);
+            if (k.startsWith("wait") || k.equals("screen") || k.startsWith("screen:") || k.startsWith("screen ")
+                    || k.startsWith("find") || k.startsWith("root_status") || k.startsWith("sysinfo")
+                    || k.startsWith("anim") || k.startsWith("dark") || k.startsWith("perf")) return;
+            if (k.startsWith("input:") || k.startsWith("input ") || k.startsWith("launch:") || k.startsWith("kill:")
+                    || k.startsWith("url:") || k.startsWith("freeze:") || k.startsWith("unfreeze:")
+                    || k.startsWith("clear_data:") || k.startsWith("grant:") || k.startsWith("revoke:")
+                    || k.startsWith("lock") || k.startsWith("home") || k.startsWith("back")
+                    || k.startsWith("recents") || k.startsWith("panel:") || k.startsWith("app:")) {
+                Thread.sleep(240);
+            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String executeOpen(Context ctx, String arg) {

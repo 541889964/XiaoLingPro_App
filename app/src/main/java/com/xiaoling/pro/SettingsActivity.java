@@ -60,6 +60,60 @@ public class SettingsActivity extends AppCompatActivity {
         swShake.setOnCheckedChangeListener((b, on) -> getSharedPreferences("app_prefs", MODE_PRIVATE)
                 .edit().putBoolean("shake_on", on).apply());
 
+        // ---- AI 手机控制权限：Root 申请 / 无障碍开启 / 手机控制自检 ----
+        final TextView btnRootPerm = findViewById(R.id.btnRootPerm);
+        final TextView btnAccService = findViewById(R.id.btnAccService);
+        refreshControlPermLabels(btnRootPerm, btnAccService);
+        btnRootPerm.setOnClickListener(v -> {
+            Toast.makeText(this, "正在弹出 Root 授权窗口，请点「允许」…", Toast.LENGTH_SHORT).show();
+            refreshControlPermLabels(btnRootPerm, btnAccService);
+            new Thread(() -> {
+                boolean ok = RootShell.request(getApplicationContext());
+                runOnUiThread(() -> {
+                    refreshControlPermLabels(btnRootPerm, btnAccService);
+                    Toast.makeText(SettingsActivity.this,
+                            ok ? "Root 已授权" : RootShell.status(getApplicationContext()),
+                            Toast.LENGTH_LONG).show();
+                });
+            }, "root-settings-request").start();
+        });
+        btnAccService.setOnClickListener(v -> {
+            if (PetKeyAccessibilityService.isConnected()) {
+                Toast.makeText(this, "无障碍服务已开启并连接", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (RootShell.isAvailable(this)) {
+                new Thread(() -> {
+                    String r = SystemCtl.enableAccessibilityByRoot(getApplicationContext(), true);
+                    runOnUiThread(() -> {
+                        Toast.makeText(SettingsActivity.this, r, Toast.LENGTH_LONG).show();
+                        refreshControlPermLabels(btnRootPerm, btnAccService);
+                    });
+                }, "acc-settings-enable").start();
+            } else {
+                Toast.makeText(this, "没有 Root，正在打开系统无障碍设置…", Toast.LENGTH_SHORT).show();
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        findViewById(R.id.btnControlCheck).setOnClickListener(v -> {
+            Toast.makeText(this, "正在自检…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String info = SystemCtl.selfCheck(getApplicationContext());
+                runOnUiThread(() -> {
+                    refreshControlPermLabels(btnRootPerm, btnAccService);
+                    GlassDialog.make(SettingsActivity.this)
+                            .icon("layers")
+                            .title("手机控制自检")
+                            .message(info)
+                            .primary("知道了", null)
+                            .show();
+                });
+            }, "control-selfcheck").start();
+        });
+
         final TextView btnStyle = findViewById(R.id.btnLyricStyle);
         btnStyle.setText("悬浮歌词样式 · " + LyricService.styleLabel(
                 getSharedPreferences("lyric_prefs", MODE_PRIVATE).getInt("style", 0)));
@@ -251,6 +305,17 @@ public class SettingsActivity extends AppCompatActivity {
         });
     }
 
+    private void refreshControlPermLabels(TextView rootBtn, TextView accBtn) {
+        if (rootBtn != null) rootBtn.setText("Root 权限 · " + RootShell.shortLabel(this));
+        if (accBtn != null) {
+            String st;
+            if (PetKeyAccessibilityService.isConnected()) st = "已开启并连接";
+            else if (SystemCtl.accessibilityEnabledInSettings(this)) st = "已启用 · 连接中";
+            else st = "点此开启";
+            accBtn.setText("无障碍服务 · " + st);
+        }
+    }
+
     private static int posIndex(int pct) {
         if (pct <= 12) return 0;
         if (pct <= 34) return 1;
@@ -292,6 +357,7 @@ public class SettingsActivity extends AppCompatActivity {
             boolean now = LyricService.isLocked(this);
             if (now != on) LyricService.toggleLock(this);
         });
+        refreshControlPermLabels(findViewById(R.id.btnRootPerm), findViewById(R.id.btnAccService));
     }
 
     @Override

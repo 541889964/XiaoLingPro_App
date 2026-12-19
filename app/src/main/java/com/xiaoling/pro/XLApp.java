@@ -45,6 +45,23 @@ public class XLApp extends Application {
             if (AiSettings.on(this, AiSettings.BUBBLE)) LocalAsr.get(this).prepare();
         } catch (Throwable ignored) {
         }
+        // Root 自动申请：首次启动/还没授权时自动拉起 Root 管理器弹窗；拿到权限后自动把无障碍服务也打开，
+        // 这样 AI 控制手机同时拥有 Root + 无障碍两条通道。未安装 Root 时秒跳过，不会卡启动。
+        RootShell.autoRequest(this, () -> new Thread(() -> {
+            try {
+                if (PetKeyAccessibilityService.isConnected()) return;
+                boolean autoAcc = getSharedPreferences("app_prefs", MODE_PRIVATE)
+                        .getBoolean("auto_enable_acc", true);
+                if (!autoAcc) return;
+                String r = SystemCtl.enableAccessibilityByRoot(getApplicationContext(), true);
+                if (r != null && r.startsWith("已通过 Root 开启")) {
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                            android.widget.Toast.makeText(getApplicationContext(),
+                                    "Root 已授权，已自动开启小灵的无障碍服务", android.widget.Toast.LENGTH_SHORT).show());
+                }
+            } catch (Throwable ignored) {
+            }
+        }, "root-bootstrap").start());
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity a, Bundle b) {

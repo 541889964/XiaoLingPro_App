@@ -17,6 +17,9 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.KeyEvent;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -67,6 +70,62 @@ public final class SystemCtl {
         }
         if (k.startsWith("root:") || k.startsWith("root ") || k.startsWith("shell:")) {
             return rootCommand(ctx, afterColon(k));
+        }
+        if (k.startsWith("freeze:") || k.startsWith("freeze ") || k.startsWith("disable_app:") || k.startsWith("冻结")) {
+            return setAppFrozen(ctx, stripPrefix(raw, new String[]{"freeze:", "freeze ", "disable_app:", "冻结"}), true);
+        }
+        if (k.startsWith("unfreeze:") || k.startsWith("unfreeze ") || k.startsWith("enable_app:") || k.startsWith("解冻") || k.startsWith("恢复应用")) {
+            return setAppFrozen(ctx, stripPrefix(raw, new String[]{"unfreeze:", "unfreeze ", "enable_app:", "解冻", "恢复应用"}), false);
+        }
+        if (k.startsWith("clear_data:") || k.startsWith("clear_data ") || k.startsWith("清空应用数据")) {
+            return clearAppData(ctx, stripPrefix(raw, new String[]{"clear_data:", "clear_data ", "清空应用数据"}));
+        }
+        if (k.startsWith("grant:") || k.startsWith("grant ") || k.startsWith("revoke:") || k.startsWith("revoke ")) {
+            boolean grant = k.startsWith("grant");
+            // 权限名区分大小写（如 android.permission.RECORD_AUDIO），这里必须保留原始大小写
+            String rest = raw.replaceFirst("(?i)^(grant|revoke)[:： ]\\s*", "").trim();
+            return permissionGrant(ctx, rest, grant);
+        }
+        if (k.startsWith("anim:") || k.startsWith("anim ") || k.startsWith("动画")) {
+            return animationScale(ctx, afterColon(k).isEmpty() ? raw.replace("动画", "").trim() : afterColon(k));
+        }
+        if (k.startsWith("dark:") || k.startsWith("dark ") || k.startsWith("night:") || k.startsWith("night ") || k.startsWith("深色模式") || k.startsWith("夜间模式")) {
+            String a = afterColon(k);
+            if (a.isEmpty()) a = raw.replaceFirst("^(深色模式|夜间模式)[:： ]?", "").trim();
+            return nightMode(ctx, a);
+        }
+        if (k.equals("sysinfo") || k.equals("system_info") || k.equals("device_info") || k.contains("系统信息") || k.contains("手机状态") || k.contains("设备信息")) {
+            return systemInfo(ctx);
+        }
+        if (k.startsWith("reboot") || k.contains("重启手机") || k.contains("重启系统")) {
+            return rebootDevice(ctx, k.contains("recovery") || k.contains("recovery模式") || k.contains("恢复模式"));
+        }
+        if (k.equals("perf") || k.equals("boost") || k.equals("performance") || k.startsWith("perf:") || k.startsWith("boost:") || k.contains("性能加速") || k.contains("游戏加速") || k.contains("流畅加速")) {
+            return performanceBoost(ctx);
+        }
+        if (k.startsWith("trim_cache") || k.contains("清理缓存") || k.contains("清一下缓存")) {
+            return trimCaches(ctx);
+        }
+        if (k.equals("root_request") || k.equals("request_root") || k.equals("root_apply")
+                || k.contains("申请root") || k.contains("授权root") || k.contains("获取root")) {
+            return rootRequestAction(ctx);
+        }
+        if (k.equals("screen") || k.equals("screen_info") || k.equals("ui") || k.equals("ui_info")
+                || k.startsWith("screen:") || k.startsWith("screen ") || k.contains("读取屏幕")
+                || k.contains("读取当前界面") || k.contains("界面结构")) {
+            return screenSummary(ctx);
+        }
+        if (k.startsWith("wait:") || k.startsWith("wait ")) {
+            return waitAction(afterColon(k));
+        }
+        if (k.startsWith("acc:") || k.startsWith("acc ") || k.startsWith("accessibility:")
+                || k.startsWith("accessibility ") || k.equals("enable_acc") || k.equals("disable_acc")) {
+            String a = k.equals("enable_acc") ? "on" : (k.equals("disable_acc") ? "off" : afterColon(k));
+            if (k.startsWith("accessibility")) {
+                int ci = k.indexOf(':'); int sp = k.indexOf(' ');
+                a = (ci >= 0) ? k.substring(ci + 1).trim() : (sp >= 0 ? k.substring(sp + 1).trim() : "");
+            }
+            return accessibilityAction(ctx, a);
         }
         if (k.startsWith("wifi:") || k.startsWith("wifi ") || k.startsWith("wlan:")) {
             return radioToggle(ctx, "wifi", afterColon(k));
@@ -651,16 +710,15 @@ public final class SystemCtl {
         return RootShell.isAvailable(ctx);
     }
 
-    /** 给提示词用的当前通道状态。 */
+    /** 给提示词用的当前通道状态（只读轻量状态，不阻塞 UI 线程）。 */
     public static String capabilityLine(Context ctx) {
-        boolean root = RootShell.isAvailable(ctx);
         boolean acc = PetKeyAccessibilityService.isConnected();
         StringBuilder sb = new StringBuilder();
-        sb.append("当前执行通道：");
-        if (root) sb.append("Root 已就绪（su 可用，优先走 root 执行高权限操作）");
-        else sb.append("没有检测到可用 Root（高权限操作自动回退到无障碍/普通 API）");
-        sb.append("；无障碍服务").append(acc ? "已开启（可点击文字、点按坐标、滑动、输入文字、全局动作）" : "未开启（需要无障碍的动作会失败并提示去开启）");
-        sb.append("。");
+        sb.append("当前执行通道：").append(RootShell.permissionLine(ctx));
+        sb.append("；无障碍服务").append(acc ? "已开启（可精准按文字点击/长按、读取界面文字与可点坐标、填字、手势、全局动作）" : "未开启（没有 Root 时可以让我执行 acc:on 打开系统设置页）");
+        sb.append("。需要 Root 但没有授权时，系统会自动拉起 Root 管理器弹窗，用户点「允许」后动作会继续，不要说做不了。");
+        String pkg = PetKeyAccessibilityService.currentPackage();
+        if (acc && pkg != null && !pkg.isEmpty()) sb.append("当前前台应用：").append(pkg).append("。");
         return sb.toString();
     }
 
@@ -668,7 +726,9 @@ public final class SystemCtl {
         String cmd = arg == null ? "" : arg.trim();
         if (cmd.isEmpty()) return "要执行什么 root 命令？";
         if (!RootShell.isAvailable(ctx)) {
-            return "这台设备没有可用的 Root，命令没有执行；能用无障碍或普通 API 做的动作我会自动走那条路";
+            if (!RootShell.request(ctx)) {
+                return RootShell.status(ctx) + "；命令没有执行，能用无障碍或普通 API 做的动作会自动走那条路";
+            }
         }
         RootShell.Result r = RootShell.exec(cmd);
         if (r.timeout) return "root 命令执行超时，已终止：" + clip(cmd, 60);
@@ -680,8 +740,10 @@ public final class SystemCtl {
 
     private static String radioToggle(Context ctx, String kind, String arg) {
         String v = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
-        boolean hasOn = v.contains("on") || v.contains("开") || v.equals("1") || v.equals("true") || v.contains("enable");
-        boolean hasOff = v.contains("off") || v.contains("关") || v.equals("0") || v.equals("false") || v.contains("disable");
+        boolean hasOn = v.contains("on") || v.contains("开") || v.equals("1") || v.equals("true") || v.contains("enable") || v.contains("打开");
+        boolean hasOff = v.contains("off") || v.contains("关") || v.equals("0") || v.equals("false") || v.contains("disable") || v.contains("关闭");
+        if (v.contains("打开") || v.contains("开启")) { hasOn = true; hasOff = false; }
+        if (v.contains("关闭") || v.contains("关掉") || v.contains("关了")) { hasOff = true; hasOn = false; }
         boolean explicit = hasOn != hasOff;
         boolean on = hasOn && !hasOff;
         String label;
@@ -698,7 +760,8 @@ public final class SystemCtl {
                 break;
             case "bluetooth":
                 label = "蓝牙"; panelKey = "bluetooth";
-                cmd = on ? "cmd bluetooth_manager enable" : "cmd bluetooth_manager disable";
+                cmd = on ? "cmd bluetooth_manager enable || service call bluetooth_manager 6"
+                        : "cmd bluetooth_manager disable || service call bluetooth_manager 5";
                 break;
             case "airplane":
                 label = "飞行模式"; panelKey = "airplane";
@@ -708,7 +771,8 @@ public final class SystemCtl {
                 break;
             case "dnd":
                 label = "免打扰"; panelKey = "dnd";
-                cmd = on ? "cmd notification set_dnd on" : "cmd notification set_dnd off";
+                cmd = on ? "cmd notification set_dnd on || settings put global zen_mode 1"
+                        : "cmd notification set_dnd off || settings put global zen_mode 0";
                 break;
             case "location":
                 label = "定位"; panelKey = "location";
@@ -720,18 +784,58 @@ public final class SystemCtl {
                 openPanel(ctx, panelKey);
                 return "NFC 开关因机型差异较大，需要到系统设置里操作：已为你打开系统设置页";
         }
+        if (!RootShell.isAvailable(ctx)) {
+            openPanel(ctx, panelKey);
+            int st = RootShell.state(ctx);
+            if (st == RootShell.ST_PENDING) return "Root 授权弹窗正在等你点「允许」；点完再让我切" + label + "，也可以先在弹出的设置页手动切换";
+            return label + "开关需要 Root 才能直接切换；当前未授权，已打开系统设置页，请手动点一下（也可以先让我申请 Root）";
+        }
         if (!explicit) {
-            openPanel(ctx, panelKey);
-            return "请到已打开的" + label + "设置页里切换开关（没有说明开还是关时，我不会乱动）";
+            int cur = readSwitchState(kind);
+            if (cur < 0) {
+                openPanel(ctx, panelKey);
+                return "读取不到" + label + "当前状态，已打开设置页，请在页面里手动切换";
+            }
+            on = cur == 0;
+            switch (kind) {
+                case "wifi": cmd = on ? "svc wifi enable" : "svc wifi disable"; break;
+                case "data": cmd = on ? "svc data enable" : "svc data disable"; break;
+                case "bluetooth": cmd = on ? "cmd bluetooth_manager enable || service call bluetooth_manager 6" : "cmd bluetooth_manager disable || service call bluetooth_manager 5"; break;
+                case "airplane": cmd = on ? "cmd connectivity airplane-mode enable || (settings put global airplane_mode_on 1; am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true)" : "cmd connectivity airplane-mode disable || (settings put global airplane_mode_on 0; am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false)"; break;
+                case "dnd": cmd = on ? "cmd notification set_dnd on || settings put global zen_mode 1" : "cmd notification set_dnd off || settings put global zen_mode 0"; break;
+                default: cmd = on ? "cmd location set-location-enabled true; settings put secure location_mode 3" : "cmd location set-location-enabled false; settings put secure location_mode 0"; break;
+            }
         }
-        if (RootShell.isAvailable(ctx) && !cmd.isEmpty()) {
-            RootShell.Result r = RootShell.exec(cmd);
-            if (r.ok()) return label + (on ? " 已打开" : " 已关闭") + "（root）";
-            openPanel(ctx, panelKey);
-            return "用 root 切换" + label + "没有成功（" + clip(r.text(), 80) + "），已打开系统设置页，请手动点一下";
-        }
+        RootShell.Result r = RootShell.exec(cmd, 6000L);
+        if (r.ok()) return label + (on ? " 已打开" : " 已关闭") + "（root）";
         openPanel(ctx, panelKey);
-        return label + "开关需要 Root 才能直接切换；当前没有 Root，已打开系统设置页，请手动点一下";
+        return "用 root 切换" + label + "没有成功（" + clip(r.text(), 80) + "），已打开系统设置页，请手动点一下";
+    }
+
+    private static int readSwitchState(String kind) {
+        String cmd;
+        switch (kind) {
+            case "wifi": cmd = "settings get global wifi_on"; break;
+            case "data": cmd = "settings get global mobile_data"; break;
+            case "bluetooth": cmd = "settings get global bluetooth_on"; break;
+            case "airplane": cmd = "settings get global airplane_mode_on"; break;
+            case "dnd": cmd = "settings get global zen_mode"; break;
+            case "location": cmd = "settings get secure location_mode"; break;
+            default: return -1;
+        }
+        try {
+            RootShell.Result r = RootShell.exec(cmd, 3000L);
+            if (!r.ok()) return -1;
+            String out = r.out == null ? "" : r.out.trim();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("-?\\d+").matcher(out);
+            if (!m.find()) return -1;
+            int n = Integer.parseInt(m.group());
+            if ("dnd".equals(kind)) return n == 0 ? 0 : 1;
+            if ("location".equals(kind)) return n > 0 ? 1 : 0;
+            return n > 0 ? 1 : 0;
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 
     private static String stripPrefix(String raw, String[] prefixes) {
@@ -744,40 +848,120 @@ public final class SystemCtl {
         return raw == null ? "" : raw.trim();
     }
 
+    private static boolean coordOk(Context ctx, float x, float y) {
+        if (ctx == null) return true;
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+        return x >= 0 && y >= 0 && x <= sw && y <= sh;
+    }
+
+    private static String coordErr(Context ctx, float x, float y) {
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+        return "坐标 (" + (int) x + ", " + (int) y + ") 超出屏幕范围（当前 " + sw + "×" + sh + "），先用 [SYSTEM]screen[/SYSTEM] 看可点坐标或用截图坐标";
+    }
+
     private static String inputAction(Context ctx, String arg) {
         String raw = arg == null ? "" : arg.trim();
         String k = raw.toLowerCase(Locale.ROOT);
         int[] nums = numbersOf(raw);
         boolean root = RootShell.isAvailable(ctx);
+
         if (k.startsWith("tap") || k.startsWith("点击") || k.startsWith("点按")) {
-            if (nums.length < 2) return "点击需要坐标，例如 input:tap 540 1200";
+            // 支持 input:click 文字（无坐标时）
+            if (nums.length < 2) {
+                String target = stripPrefix(raw, new String[]{"tap:", "tap ", "点击文字", "点击", "点按"});
+                if (!target.isEmpty() && !target.matches("(屏幕|一下|坐标)?")) {
+                    return clickTextSmart(ctx, target);
+                }
+                return "点击需要坐标，例如 input:tap 540 1200；也可以 input:click 确认 按文字点击";
+            }
             float x = nums[0], y = nums[1];
+            if (!coordOk(ctx, x, y)) return coordErr(ctx, x, y);
             if (root) {
                 RootShell.Result r = RootShell.exec("input tap " + (int) x + " " + (int) y);
                 if (r.ok()) return "已点击屏幕 (" + (int) x + ", " + (int) y + ")（root）";
             }
             if (PetKeyAccessibilityService.tap(x, y)) return "已点击屏幕 (" + (int) x + ", " + (int) y + ")（无障碍）";
-            return "点击失败：没有 Root 且无障碍服务没开启，请先开启无障碍服务";
+            return "点击失败：Root 执行失败且无障碍服务没开启，请先开启无障碍或允许 Root";
         }
-        if (k.startsWith("longpress") || k.startsWith("长按")) {
-            if (nums.length < 2) return "长按需要坐标，例如 input:longpress 540 1200";
-            if (root) {
-                RootShell.Result r = RootShell.exec("input swipe " + nums[0] + " " + nums[1] + " " + nums[0] + " " + nums[1] + " 650");
-                if (r.ok()) return "已长按 (" + nums[0] + ", " + nums[1] + ")（root）";
+
+        if (k.startsWith("doubletap") || k.startsWith("doubleclick") || k.startsWith("双击")) {
+            float x, y;
+            if (nums.length >= 2) {
+                x = nums[0]; y = nums[1];
+                if (!coordOk(ctx, x, y)) return coordErr(ctx, x, y);
+            } else {
+                String target = stripPrefix(raw, new String[]{"doubletap:", "doubletap ", "doubleclick:", "doubleclick ", "双击"});
+                if (target.isEmpty()) return "双击需要坐标或文字，例如 input:doubletap 540 1200 或 input:doubletap 消息";
+                float[] c = findCenterAny(ctx, target);
+                if (c == null) return "当前界面没找到「" + target + "」";
+                x = c[0]; y = c[1];
             }
-            if (PetKeyAccessibilityService.longPress(nums[0], nums[1])) return "已长按 (" + nums[0] + ", " + nums[1] + ")（无障碍）";
-            return "长按失败：无障碍服务未开启且没有可用 Root";
+            if (root) {
+                RootShell.Result r = RootShell.exec("input tap " + (int) x + " " + (int) y + "; sleep 0.09; input tap " + (int) x + " " + (int) y, 5000L);
+                if (r.ok()) return "已双击 (" + (int) x + ", " + (int) y + ")（root）";
+            }
+            if (PetKeyAccessibilityService.doubleTap(x, y)) return "已双击 (" + (int) x + ", " + (int) y + ")（无障碍）";
+            return "双击失败：Root 执行失败且无障碍服务没开启";
         }
-        if (k.startsWith("swipe") || k.startsWith("滑动")) {
+
+        if (k.startsWith("longpress") || k.startsWith("longclick") || k.startsWith("长按")) {
+            float x, y;
+            if (nums.length >= 2) {
+                x = nums[0]; y = nums[1];
+                if (!coordOk(ctx, x, y)) return coordErr(ctx, x, y);
+            } else {
+                String target = stripPrefix(raw, new String[]{"longpress:", "longpress ", "longclick:", "longclick ", "长按"});
+                if (target.isEmpty()) return "长按需要坐标或文字，例如 input:longpress 540 1200 或 input:longpress 复制";
+                float[] c = findCenterAny(ctx, target);
+                if (c == null) return "当前界面没找到「" + target + "」";
+                x = c[0]; y = c[1];
+            }
+            if (PetKeyAccessibilityService.longPress(x, y, 650L)) return "已长按 (" + (int) x + ", " + (int) y + ")（无障碍）";
+            if (root) {
+                RootShell.Result r = RootShell.exec("input swipe " + (int) x + " " + (int) y + " " + (int) x + " " + (int) y + " 650");
+                if (r.ok()) return "已长按 (" + (int) x + ", " + (int) y + ")（root）";
+            }
+            return "长按失败：无障碍服务未开启且 Root 没有成功";
+        }
+
+        if (k.startsWith("scrollto") || k.startsWith("scroll_to") || k.startsWith("滚动找") || k.startsWith("滑到")) {
+            boolean back = k.startsWith("scrollto:up") || k.startsWith("scrollto up") || k.startsWith("scroll_up")
+                    || k.endsWith(" up") || k.endsWith(" 向上") || k.endsWith(" 上滑");
+            String target = stripPrefix(raw, new String[]{"scrollto:up", "scrollto:down", "scrollto:up:", "scrollto:down:",
+                    "scrollto:", "scrollto ", "scroll_to ", "滚动找", "滑到"});
+            if (back) {
+                target = target.replaceAll("(?i)\\s+up$", "").replaceAll("\\s*向上$", "").replaceAll("\\s*上滑$", "").trim();
+            } else {
+                target = target.replaceAll("(?i)\\s+down$", "").replaceAll("\\s*向下$", "").replaceAll("\\s*下滑$", "").trim();
+            }
+            if (target.isEmpty()) return "要滚动找什么文字？例如 input:scrollto 设置";
+            return scrollToText(ctx, target, back);
+        }
+
+        if (k.startsWith("find:") || k.startsWith("find ") || k.startsWith("找:") || k.startsWith("查找")) {
+            String target = stripPrefix(raw, new String[]{"find:", "find ", "找:", "查找"});
+            if (target.isEmpty()) return "要找什么文字？例如 input:find 设置";
+            float[] c = findCenterAny(ctx, target);
+            if (c == null) return "当前界面没找到「" + target + "」，可以先用 [SYSTEM]screen[/SYSTEM] 看可点控件";
+            return "「" + target + "」在屏幕 (" + Math.round(c[0]) + ", " + Math.round(c[1]) + ")";
+        }
+
+        if (k.startsWith("swipe") || k.startsWith("drag") || k.startsWith("滑动") || k.startsWith("拖动")) {
             if (nums.length < 4) return "滑动需要四个坐标，例如 input:swipe 540 1800 540 600 300";
+            if (!coordOk(ctx, nums[0], nums[1]) || !coordOk(ctx, nums[2], nums[3])) {
+                return coordErr(ctx, nums[0], nums[1]);
+            }
             long dur = nums.length >= 5 ? nums[4] : 300;
             if (root) {
                 RootShell.Result r = RootShell.exec("input swipe " + nums[0] + " " + nums[1] + " " + nums[2] + " " + nums[3] + " " + dur);
                 if (r.ok()) return "已滑动屏幕（root）";
             }
             if (PetKeyAccessibilityService.swipe(nums[0], nums[1], nums[2], nums[3], dur)) return "已滑动屏幕（无障碍）";
-            return "滑动失败：没有 Root 且无障碍服务未开启";
+            return "滑动失败：Root 执行失败且无障碍服务未开启";
         }
+
         if (k.startsWith("scroll") || k.startsWith("滚动") || k.startsWith("上滑") || k.startsWith("下滑")) {
             boolean down = k.contains("down") || k.contains("下滑") || k.contains("翻页") || k.contains("next");
             int sw = ctx.getResources().getDisplayMetrics().widthPixels;
@@ -790,17 +974,15 @@ public final class SystemCtl {
                 if (r.ok()) return down ? "已向下翻页（root）" : "已向上翻页（root）";
             }
             if (PetKeyAccessibilityService.swipe(x, y1, x, y2, 320)) return down ? "已向下翻页（无障碍）" : "已向上翻页（无障碍）";
-            return "滚动失败：没有 Root 且无障碍服务未开启";
+            return "滚动失败：Root 执行失败且无障碍服务未开启";
         }
-        if (k.startsWith("clicktext") || k.startsWith("click:") || k.startsWith("click ") || k.startsWith("点击文字") || k.startsWith("点击")) {
+
+        if (k.startsWith("click") || k.startsWith("点击文字") || k.startsWith("点击")) {
             String target = stripPrefix(raw, new String[]{"clicktext", "click:", "click ", "点击文字", "点击"});
             if (target.isEmpty()) return "要点击哪段文字？";
-            if (root) {
-                if (rootClickText(target)) return "已点击页面上的「" + target + "」（root）";
-            }
-            if (PetKeyAccessibilityService.clickText(target)) return "已点击页面上的「" + target + "」（无障碍）";
-            return "没点到「" + target + "」：页面里没找到这段文字，或无障碍服务未开启且没有 Root";
+            return clickTextSmart(ctx, target);
         }
+
         if (k.startsWith("text:") || k.startsWith("text ") || k.startsWith("type:") || k.startsWith("type ") || k.startsWith("输入文字")) {
             String text = stripPrefix(raw, new String[]{"text:", "text ", "type:", "type ", "输入文字"});
             if (text.isEmpty()) return "要输入什么文字？";
@@ -816,15 +998,21 @@ public final class SystemCtl {
             }
             return "输入文字失败：没有可用的输入框让无障碍填字，且没有 Root";
         }
+
+        if (k.equals("clear") || k.equals("clearinput") || k.equals("清空输入框") || k.equals("清空文字")) {
+            if (PetKeyAccessibilityService.clearInputText()) return "已清空当前输入框（无障碍）";
+            return "清空失败：请先确保无障碍已开启并且输入框已聚焦";
+        }
+
         if (k.startsWith("key:") || k.startsWith("key ") || k.startsWith("按键")) {
             String key = stripPrefix(raw, new String[]{"key:", "key ", "按键"}).toLowerCase(Locale.ROOT);
             if (key.contains("home") || key.contains("主页") || key.contains("桌面")) return globalAction(ctx, "home");
             if (key.contains("back") || key.contains("返回")) return globalAction(ctx, "back");
             if (key.contains("recents") || key.contains("任务")) return globalAction(ctx, "recents");
             if (key.contains("notification") || key.contains("通知")) return globalAction(ctx, "notifications");
-            if (key.contains("enter") || key.contains("回车") || key.contains("搜索") || key.contains("delete") || key.contains("删除")) {
+            if (key.contains("enter") || key.contains("回车") || key.contains("搜索") || key.contains("delete") || key.contains("删除") || key.contains("del")) {
                 if (!root) return "这个按键需要 Root 才能发送；没有 Root 时可以让我点击页面上的按钮文字";
-                String code = key.contains("delete") || key.contains("删除") ? "67" : "66";
+                String code = key.contains("delete") || key.contains("删除") || key.contains("del") ? "67" : "66";
                 RootShell.Result r = RootShell.exec("input keyevent " + code);
                 return r.ok() ? "已发送按键（root）" : "按键失败：" + clip(r.text(), 80);
             }
@@ -835,6 +1023,65 @@ public final class SystemCtl {
             return "没有 Root，只有返回/桌面/最近任务/通知栏这些全局按键可以直接执行";
         }
         return "不认识的输入操作：" + raw;
+    }
+
+    private static String clickTextSmart(Context ctx, String target) {
+        String t = target == null ? "" : target.trim();
+        if (t.isEmpty()) return "要点击哪段文字？";
+        // 无障碍节点点击最准且快；没有无障碍或没找到再用 Root 的 uiautomator dump
+        if (PetKeyAccessibilityService.isConnected()) {
+            for (int i = 0; i < 2; i++) {
+                if (PetKeyAccessibilityService.clickText(t)) return "已点击页面上的「" + t + "」（无障碍）";
+                if (i == 0) sleepQuiet(140);
+            }
+        }
+        if (RootShell.isAvailable(ctx) && rootClickText(t)) return "已点击页面上的「" + t + "」（root）";
+        if (PetKeyAccessibilityService.clickText(t)) return "已点击页面上的「" + t + "」（无障碍）";
+        return "没点到「" + t + "」：页面里没找到这段文字，或无障碍未开启且 Root 未授权；可以先用 [SYSTEM]screen[/SYSTEM] 看看当前可点控件";
+    }
+
+    private static float[] findCenterAny(Context ctx, String target) {
+        if (target == null || target.trim().isEmpty()) return null;
+        if (PetKeyAccessibilityService.isConnected()) {
+            float[] c = PetKeyAccessibilityService.findTextCenter(target);
+            if (c != null) return c;
+        }
+        if (RootShell.isAvailable(ctx)) {
+            int[] c = rootFindTextCenter(target);
+            if (c != null) return new float[]{c[0], c[1]};
+        }
+        return null;
+    }
+
+    private static String scrollToText(Context ctx, String target, boolean backward) {
+        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
+        int sh = ctx.getResources().getDisplayMetrics().heightPixels;
+        boolean root = RootShell.isAvailable(ctx);
+        for (int step = 0; step <= 5; step++) {
+            float[] c = findCenterAny(ctx, target);
+            if (c != null) return clickTextSmart(ctx, target) + (step > 0 ? "（找了 " + step + " 屏）" : "");
+            if (step == 5) break;
+            int x = sw / 2;
+            int y1 = backward ? (int) (sh * 0.28f) : (int) (sh * 0.72f);
+            int y2 = backward ? (int) (sh * 0.72f) : (int) (sh * 0.28f);
+            boolean swiped = false;
+            if (root) {
+                RootShell.Result r = RootShell.exec("input swipe " + x + " " + y1 + " " + x + " " + y2 + " 320", 4000L);
+                swiped = r.ok();
+            }
+            if (!swiped) swiped = PetKeyAccessibilityService.swipe(x, y1, x, y2, 320);
+            if (!swiped) return "滚动失败：没有可用的 Root 或无障碍手势";
+            sleepQuiet(420);
+        }
+        return "翻了 5 屏也没找到「" + target + "」";
+    }
+
+    private static void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(Math.max(0, ms));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static int[] numbersOf(String s) {
@@ -851,13 +1098,13 @@ public final class SystemCtl {
         return out;
     }
 
-    // ==================== Root 读取界面（uiautomator dump） ====================
+    // ==================== Root 界面读取（uiautomator dump） ====================
 
     private static String rootDumpUi() {
-        RootShell.Result r = RootShell.exec("uiautomator dump /sdcard/xl_ui.xml >/dev/null 2>&1; cat /sdcard/xl_ui.xml", 5000L);
+        RootShell.Result r = RootShell.exec("uiautomator dump /sdcard/xl_ui.xml >/dev/null 2>&1; cat /sdcard/xl_ui.xml", 5500L);
         String out = r.out == null ? "" : r.out;
         if (out.contains("<hierarchy")) return out;
-        RootShell.Result r2 = RootShell.exec("uiautomator dump /data/local/tmp/xl_ui.xml >/dev/null 2>&1; cat /data/local/tmp/xl_ui.xml", 5000L);
+        RootShell.Result r2 = RootShell.exec("uiautomator dump /data/local/tmp/xl_ui.xml >/dev/null 2>&1; cat /data/local/tmp/xl_ui.xml", 5500L);
         String out2 = r2.out == null ? "" : r2.out;
         return out2.contains("<hierarchy") ? out2 : "";
     }
@@ -868,39 +1115,136 @@ public final class SystemCtl {
                 .replace("&quot;", "\"").replace("&apos;", "'");
     }
 
-    /** 用 root 的 uiautomator dump 找到包含文字/描述的控件，点它的中心坐标。 */
-    private static boolean rootClickText(String target) {
+    private static String tagAttr(String tag, String name) {
+        if (tag == null) return "";
         try {
-            String xml = rootDumpUi();
-            if (xml.isEmpty()) return false;
-            String q = target == null ? "" : target.trim().toLowerCase(Locale.ROOT);
-            java.util.regex.Pattern nodeP = java.util.regex.Pattern.compile("<node\\b[^>]*>");
-            java.util.regex.Matcher nm = nodeP.matcher(xml);
-            java.util.regex.Pattern textP = java.util.regex.Pattern.compile("text=\"([^\"]*)\"");
-            java.util.regex.Pattern descP = java.util.regex.Pattern.compile("content-desc=\"([^\"]*)\"");
-            java.util.regex.Pattern boundsP = java.util.regex.Pattern.compile("bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"");
-            while (nm.find()) {
-                String tag = nm.group();
-                String t = "", d = "";
-                java.util.regex.Matcher tm = textP.matcher(tag);
-                if (tm.find()) t = xmlUnescape(tm.group(1)).toLowerCase(Locale.ROOT);
-                java.util.regex.Matcher dm = descP.matcher(tag);
-                if (dm.find()) d = xmlUnescape(dm.group(1)).toLowerCase(Locale.ROOT);
-                if (!t.contains(q) && !d.contains(q)) continue;
-                java.util.regex.Matcher bm = boundsP.matcher(tag);
-                if (!bm.find()) continue;
-                int l = Integer.parseInt(bm.group(1));
-                int top = Integer.parseInt(bm.group(2));
-                int r = Integer.parseInt(bm.group(3));
-                int b = Integer.parseInt(bm.group(4));
-                if (r <= l || b <= top) continue;
-                int cx = (l + r) / 2, cy = (top + b) / 2;
-                RootShell.Result tap = RootShell.exec("input tap " + cx + " " + cy);
-                return tap.ok();
-            }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(name + "=\"([^\"]*)\"").matcher(tag);
+            if (m.find()) return xmlUnescape(m.group(1));
         } catch (Throwable ignored) {
         }
-        return false;
+        return "";
+    }
+
+    private static int[] tagBounds(String tag) {
+        if (tag == null) return null;
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"").matcher(tag);
+            if (!m.find()) return null;
+            int l = Integer.parseInt(m.group(1));
+            int t = Integer.parseInt(m.group(2));
+            int r = Integer.parseInt(m.group(3));
+            int b = Integer.parseInt(m.group(4));
+            if (r <= l || b <= t) return null;
+            return new int[]{l, t, r, b};
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static List<String> rootNodeTags(String xml) {
+        List<String> tags = new ArrayList<>();
+        if (xml == null || xml.isEmpty()) return tags;
+        try {
+            java.util.regex.Matcher nm = java.util.regex.Pattern.compile("<node\\b[^>]*>").matcher(xml);
+            while (nm.find() && tags.size() < 800) tags.add(nm.group());
+        } catch (Throwable ignored) {
+        }
+        return tags;
+    }
+
+    private static int[] rootFindTextCenter(String target) {
+        try {
+            String xml = rootDumpUi();
+            if (xml.isEmpty()) return null;
+            String q = normText(target);
+            if (q.isEmpty()) return null;
+            int bestScore = -1;
+            int[] bestCenter = null;
+            for (String tag : rootNodeTags(xml)) {
+                String t = tagAttr(tag, "text");
+                String d = tagAttr(tag, "content-desc");
+                int sc = Math.max(scoreText(t, q), scoreText(d, q));
+                if (sc < 0) continue;
+                int[] b = tagBounds(tag);
+                if (b == null) continue;
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestCenter = new int[]{(b[0] + b[2]) / 2, (b[1] + b[3]) / 2};
+                    if (sc >= 100) break;
+                }
+            }
+            return bestCenter;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String normText(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isWhitespace(c)) sb.append(Character.toLowerCase(c));
+        }
+        return sb.toString();
+    }
+
+    private static int scoreText(String raw, String q) {
+        String label = normText(raw);
+        if (label.isEmpty() || q.isEmpty()) return -1;
+        if (label.equals(q)) return 100;
+        if (label.startsWith(q)) return 86 - Math.min(12, label.length() - q.length());
+        if (label.endsWith(q)) return 76 - Math.min(12, label.length() - q.length());
+        if (label.contains(q)) return 68 - Math.min(16, label.length() - q.length());
+        return -1;
+    }
+
+    private static boolean rootClickText(String target) {
+        int[] c = rootFindTextCenter(target);
+        if (c == null) return false;
+        RootShell.Result tap = RootShell.exec("input tap " + c[0] + " " + c[1]);
+        return tap.ok();
+    }
+
+    private static String rootScreenSummary(String ctxHint) {
+        try {
+            String xml = rootDumpUi();
+            if (xml.isEmpty()) return "Root 也读不到界面结构（可能是视频/游戏画面），可以让用户发截图或直接描述页面";
+            StringBuilder click = new StringBuilder();
+            StringBuilder texts = new StringBuilder();
+            HashSet<String> seenText = new HashSet<>();
+            HashSet<String> seenClick = new HashSet<>();
+            int clicks = 0;
+            for (String tag : rootNodeTags(xml)) {
+                String t = tagAttr(tag, "text").trim();
+                String d = tagAttr(tag, "content-desc").trim();
+                String label = !t.isEmpty() ? t : d;
+                if (label.isEmpty()) continue;
+                if (seenText.add(label)) {
+                    if (texts.length() > 0) texts.append(" | ");
+                    texts.append(label);
+                }
+                if (clicks < 20 && "true".equalsIgnoreCase(tagAttr(tag, "clickable"))) {
+                    int[] b = tagBounds(tag);
+                    if (b != null) {
+                        int cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+                        String key = label + "@" + cx + "," + cy;
+                        if (seenClick.add(key)) {
+                            if (click.length() > 0) click.append("；");
+                            click.append(label).append(" @(").append(cx).append(',').append(cy).append(')');
+                            clicks++;
+                        }
+                    }
+                }
+            }
+            StringBuilder out = new StringBuilder();
+            out.append("当前界面（root 读取）\n");
+            if (click.length() > 0) out.append("可点控件：").append(click).append('\n');
+            if (texts.length() > 0) out.append("界面文字：").append(texts);
+            return out.toString().trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     /** 读取当前屏幕文字：无障碍优先，没有就 root uiautomator dump。 */
@@ -916,57 +1260,417 @@ public final class SystemCtl {
             String xml = rootDumpUi();
             if (xml.isEmpty()) return "";
             StringBuilder sb = new StringBuilder();
-            java.util.regex.Pattern nodeP = java.util.regex.Pattern.compile("<node\\b[^>]*>");
-            java.util.regex.Matcher nm = nodeP.matcher(xml);
-            java.util.regex.Pattern textP = java.util.regex.Pattern.compile("text=\"([^\"]*)\"");
-            java.util.regex.Pattern descP = java.util.regex.Pattern.compile("content-desc=\"([^\"]*)\"");
-            java.util.HashSet<String> seen = new java.util.HashSet<>();
-            while (nm.find() && sb.length() < 1200) {
-                String tag = nm.group();
-                String t1 = "", d1 = "";
-                java.util.regex.Matcher tm = textP.matcher(tag);
-                if (tm.find()) t1 = xmlUnescape(tm.group(1)).trim();
-                java.util.regex.Matcher dm = descP.matcher(tag);
-                if (dm.find()) d1 = xmlUnescape(dm.group(1)).trim();
+            HashSet<String> seen = new HashSet<>();
+            for (String tag : rootNodeTags(xml)) {
+                String t1 = tagAttr(tag, "text").trim();
+                String d1 = tagAttr(tag, "content-desc").trim();
                 String add = !t1.isEmpty() ? t1 : d1;
                 if (add.isEmpty() || !seen.add(add)) continue;
                 if (sb.length() > 0) sb.append(" | ");
                 sb.append(add);
+                if (sb.length() > 1200) break;
             }
             String out = sb.toString().trim();
-            return out.length() > 900 ? out.substring(0, 900) + "…" : out;
+            return out.length() > 1100 ? out.substring(0, 1100) + "…" : out;
         } catch (Throwable ignored) {
             return "";
         }
     }
 
+    /** 读取当前界面摘要（可点控件 + 坐标），供 AI 精准操作。 */
+    public static String screenSummary(Context ctx) {
+        if (PetKeyAccessibilityService.isConnected()) {
+            String info = PetKeyAccessibilityService.screenInfo();
+            if (info != null && !info.trim().isEmpty()) return clip(info, 1600);
+        }
+        if (ctx != null && RootShell.isAvailable(ctx)) {
+            String info = rootScreenSummary("");
+            if (info != null && !info.trim().isEmpty()) return clip(info, 1600);
+        }
+        boolean pending = RootShell.state(ctx) == RootShell.ST_PENDING;
+        if (pending) return "Root 授权弹窗正在等你点「允许」；或者开启无障碍服务后我就能读取界面";
+        return "现在读不到界面：无障碍服务未开启，也没有 Root 权限。请先开启「小灵音量键控制」无障碍服务，或让我申请 Root";
+    }
+
+    // ==================== Root / 无障碍权限操作 ====================
+
+    private static final String ACC_COMPONENT = "com.xiaoling.pro/com.xiaoling.pro.PetKeyAccessibilityService";
+
+    private static String shellQuote(String s) {
+        return "'" + (s == null ? "" : s.replace("'", "'\\''")) + "'";
+    }
+
+    public static boolean accessibilityEnabledInSettings(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            String s = Settings.Secure.getString(ctx.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return s != null && s.toLowerCase(Locale.ROOT).contains("petkeyaccessibilityservice");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String accessibilityStatus(Context ctx) {
+        if (PetKeyAccessibilityService.isConnected()) return "无障碍服务已开启并已连接";
+        if (accessibilityEnabledInSettings(ctx)) return "无障碍服务已启用，系统正在连接（等 2~3 秒；不行就关掉再开一次）";
+        return "无障碍服务未开启";
+    }
+
+    /** 有 Root 时直接改系统无障碍开关：开启/关闭小灵自己的无障碍服务；没有 Root 就打开设置页。 */
+    public static String enableAccessibilityByRoot(Context ctx, boolean enable) {
+        if (ctx == null) return "不可用";
+        if (!RootShell.isAvailable(ctx)) {
+            openPanel(ctx, "accessibility");
+            return "没有 Root，已打开无障碍设置页：请在「已下载的服务 / 已安装的应用」里开启「小灵音量键控制」";
+        }
+        try {
+            RootShell.Result curR = RootShell.exec("settings get secure enabled_accessibility_services", 3500L);
+            String cur = curR.out == null ? "" : curR.out.trim();
+            if (cur.equalsIgnoreCase("null")) cur = "";
+            List<String> list = new ArrayList<>();
+            if (!cur.isEmpty()) {
+                for (String part : cur.split(":")) {
+                    String p = part.trim();
+                    if (p.isEmpty()) continue;
+                    if (p.toLowerCase(Locale.ROOT).contains("petkeyaccessibilityservice")) continue;
+                    if (!list.contains(p)) list.add(p);
+                }
+            }
+            if (enable) list.add(ACC_COMPONENT);
+            StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) joined.append(':');
+                joined.append(list.get(i));
+            }
+            String cmd = "settings put secure enabled_accessibility_services " + shellQuote(joined.toString())
+                    + "; settings put secure accessibility_enabled " + (list.isEmpty() ? "0" : "1");
+            RootShell.Result r = RootShell.exec(cmd, 6000L);
+            if (r.ok()) {
+                if (enable) {
+                    try { Haptics.tap(ctx); } catch (Throwable ignored) {}
+                    return "已通过 Root 开启无障碍服务「小灵音量键控制」，几秒内自动连上";
+                }
+                return list.isEmpty() ? "已关闭无障碍服务" : "已关闭小灵的无障碍服务";
+            }
+            openPanel(ctx, "accessibility");
+            return "用 Root 修改无障碍失败（" + clip(r.text(), 80) + "），已打开无障碍设置页，请手动打开";
+        } catch (Throwable t) {
+            openPanel(ctx, "accessibility");
+            return "用 Root 修改无障碍失败，已打开无障碍设置页，请手动打开";
+        }
+    }
+
+    private static String accessibilityAction(Context ctx, String arg) {
+        String a = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        if (a.isEmpty() || a.contains("status") || a.contains("状态") || a.contains("check")) {
+            return accessibilityStatus(ctx);
+        }
+        boolean on = a.contains("on") || a.contains("开") || a.contains("enable") || a.equals("1");
+        boolean off = a.contains("off") || a.contains("关") || a.contains("disable");
+        if (on == off) return "要说开还是关无障碍，例如 acc:on 或 acc:off";
+        return enableAccessibilityByRoot(ctx, on);
+    }
+
+    private static String rootRequestAction(Context ctx) {
+        int st = RootShell.state(ctx);
+        if (st == RootShell.ST_GRANTED) return RootShell.status(ctx);
+        if (st == RootShell.ST_NO_ROOT) return RootShell.status(ctx);
+        boolean ok = RootShell.request(ctx);
+        if (ok) return RootShell.status(ctx);
+        if (RootShell.state(ctx) == RootShell.ST_PENDING) {
+            return "已弹出 Root 管理器授权窗口，请点「允许」；点完再让我操作就行";
+        }
+        return RootShell.status(ctx);
+    }
+
+    private static String waitAction(String arg) {
+        String a = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+").matcher(a);
+        int ms = 500;
+        if (m.find()) {
+            try { ms = Integer.parseInt(m.group()); } catch (Exception ignored) {}
+        }
+        ms = Math.max(50, Math.min(8000, ms));
+        sleepQuiet(ms);
+        return "已等待 " + ms + " 毫秒";
+    }
+
+    /** 手机控制自检：一次看清 Root、无障碍、当前应用、可读文字。 */
+    public static String selfCheck(Context ctx) {
+        boolean acc = PetKeyAccessibilityService.isConnected();
+        String root = RootShell.permissionLine(ctx);
+        String pkg = PetKeyAccessibilityService.currentPackage();
+        StringBuilder sb = new StringBuilder();
+        sb.append("手机控制自检\n");
+        sb.append("Root：").append(root).append('\n');
+        sb.append("无障碍：").append(accessibilityStatus(ctx)).append('\n');
+        if (acc) {
+            sb.append("当前应用：").append(pkg.isEmpty() ? "未知" : pkg).append('\n');
+            String txt = PetKeyAccessibilityService.screenText();
+            sb.append("可读界面文字：").append(txt == null ? 0 : txt.length()).append(" 字");
+        } else {
+            sb.append("提示：有 Root 可让我说「开启无障碍」自动打开；没 Root 可在设置→无障碍开启「小灵音量键控制」");
+        }
+        return sb.toString();
+    }
+
+    // ==================== Root 深层能力：应用冻结/权限/动画/深色/性能/系统信息 ====================
+
+    private static String resolvePackage(Context ctx, String input) {
+        String q = input == null ? "" : input.trim();
+        if (q.isEmpty()) return "";
+        if (q.matches("[a-zA-Z0-9._]+") && q.contains(".")) {
+            try {
+                ctx.getPackageManager().getApplicationInfo(q, 0);
+                return q;
+            } catch (Throwable ignored) {
+            }
+        }
+        String nq = normText(q);
+        if (nq.isEmpty()) return "";
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
+            String best = "";
+            int bestScore = -1;
+            for (android.content.pm.ApplicationInfo ai : apps) {
+                if (ai == null) continue;
+                CharSequence cs = pm.getApplicationLabel(ai);
+                String label = cs == null ? "" : cs.toString();
+                int sc = scoreText(label, nq);
+                String pn = ai.packageName == null ? "" : ai.packageName.toLowerCase(Locale.ROOT);
+                int sc2 = scoreText(pn, nq);
+                if (sc2 > sc) sc = sc2;
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = ai.packageName;
+                }
+            }
+            return bestScore >= 0 ? best : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static boolean requireRoot(Context ctx, String why) {
+        // request() 内部先查已授权缓存，没有再拉起授权弹窗并等待，避免重复 su 探测
+        return RootShell.request(ctx);
+    }
+
+    private static String setAppFrozen(Context ctx, String name, boolean freeze) {
+        String app = name == null ? "" : name.trim();
+        if (app.isEmpty()) return freeze ? "要冻结哪个应用？" : "要解冻哪个应用？";
+        String pkg = resolvePackage(ctx, app);
+        if (pkg.isEmpty()) return "手机里没找到叫「" + app + "」的应用";
+        if (pkg.equals(ctx.getPackageName())) return "不能冻结小灵 Pro 自己";
+        if (!requireRoot(ctx, "冻结/解冻应用")) {
+            return "冻结/解冻应用需要 Root：" + RootShell.status(ctx);
+        }
+        RootShell.Result r;
+        if (freeze) {
+            r = RootShell.exec("pm disable-user --user 0 " + pkg, 7000L);
+        } else {
+            r = RootShell.exec("pm enable " + pkg, 7000L);
+        }
+        if (r.ok()) {
+            return freeze
+                    ? "已冻结「" + app + "」（" + pkg + "）：桌面图标暂时消失、后台不再自启，说「解冻" + app + "」就能恢复（root）"
+                    : "已解冻「" + app + "」（" + pkg + "），桌面图标和后台已恢复（root）";
+        }
+        return (freeze ? "冻结" : "解冻") + "「" + app + "」失败：" + clip(r.text(), 100);
+    }
+
+    private static String clearAppData(Context ctx, String name) {
+        String app = name == null ? "" : name.trim();
+        if (app.isEmpty()) return "要清空哪个应用的数据？";
+        String pkg = resolvePackage(ctx, app);
+        if (pkg.isEmpty()) return "手机里没找到叫「" + app + "」的应用";
+        if (pkg.equals(ctx.getPackageName())) return "不能清空小灵 Pro 自己的数据，不然会把设置和歌单都清掉";
+        if (!requireRoot(ctx, "清空应用数据")) return "清空应用数据需要 Root：" + RootShell.status(ctx);
+        RootShell.Result r = RootShell.exec("pm clear " + pkg, 8000L);
+        if (r.ok()) return "已清空「" + app + "」的全部数据（包括登录状态和本地缓存，root）";
+        return "清空「" + app + "」数据失败：" + clip(r.text(), 100);
+    }
+
+    private static String permissionGrant(Context ctx, String rest, boolean grant) {
+        String[] parts = rest == null ? new String[0] : rest.trim().split("\\s+", 2);
+        if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
+            return "格式：grant:应用 权限（例如 grant:微信 CAMERA 或 grant:com.tencent.mm android.permission.RECORD_AUDIO）";
+        }
+        String pkg = resolvePackage(ctx, parts[0]);
+        if (pkg.isEmpty()) return "手机里没找到叫「" + parts[0] + "」的应用";
+        if (!requireRoot(ctx, "授予/收回权限")) return "修改应用权限需要 Root：" + RootShell.status(ctx);
+        String p = parts[1].trim();
+        String alias = p.toLowerCase(Locale.ROOT);
+        String perm = p;
+        String appOp = "";
+        if (!alias.startsWith("android.permission.") && !alias.contains(".")) {
+            if (alias.contains("相机") || alias.contains("相机") || alias.contains("camera")) perm = "android.permission.CAMERA";
+            else if (alias.contains("麦克风") || alias.contains("录音") || alias.contains("mic") || alias.contains("audio")) perm = "android.permission.RECORD_AUDIO";
+            else if (alias.contains("后台定位")) perm = "android.permission.ACCESS_BACKGROUND_LOCATION";
+            else if (alias.contains("精确定位") || alias.contains("位置") || alias.contains("定位") || alias.contains("location")) perm = "android.permission.ACCESS_FINE_LOCATION";
+            else if (alias.contains("通讯录") || alias.contains("联系人") || alias.contains("contact")) perm = "android.permission.READ_CONTACTS";
+            else if (alias.contains("短信") || alias.contains("sms")) perm = "android.permission.READ_SMS";
+            else if (alias.contains("电话") || alias.contains("拨号") || alias.contains("call")) perm = "android.permission.CALL_PHONE";
+            else if (alias.contains("手机状态") || alias.contains("phone")) perm = "android.permission.READ_PHONE_STATE";
+            else if (alias.contains("相册") || alias.contains("存储") || alias.contains("storage") || alias.contains("photo")) perm = "android.permission.READ_EXTERNAL_STORAGE";
+            else if (alias.contains("悬浮窗") || alias.contains("overlay")) { perm = ""; appOp = "SYSTEM_ALERT_WINDOW"; }
+            else if (alias.contains("修改设置") || alias.contains("write_settings")) { perm = ""; appOp = "WRITE_SETTINGS"; }
+            else if (alias.contains("后台弹窗")) { perm = ""; appOp = "SYSTEM_ALERT_WINDOW"; }
+            else return "不认识的权限「" + p + "」，可直接写完整权限名 android.permission.XXX";
+        }
+        RootShell.Result r;
+        if (!appOp.isEmpty()) {
+            r = RootShell.exec("appops set " + pkg + " " + appOp + " " + (grant ? "allow" : "deny"), 6000L);
+        } else {
+            r = RootShell.exec("pm " + (grant ? "grant " : "revoke ") + pkg + " " + perm, 7000L);
+        }
+        if (r.ok()) return "已" + (grant ? "授予" : "收回") + "「" + parts[0] + "」的权限 " + (appOp.isEmpty() ? perm : appOp) + "（root）";
+        return (grant ? "授予" : "收回") + "权限失败：" + clip(r.text(), 100);
+    }
+
+    private static String animationScale(Context ctx, String arg) {
+        String a = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        float scale = -1f;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)?)").matcher(a);
+        if (m.find()) {
+            try { scale = Float.parseFloat(m.group(1)); } catch (Exception ignored) {}
+        }
+        if (scale < 0f) {
+            if (a.contains("关") || a.contains("off") || a.contains("无")) scale = 0f;
+            else if (a.contains("半") || a.contains("0.5")) scale = 0.5f;
+            else if (a.contains("默认") || a.contains("恢复") || a.contains("reset") || a.contains("1")) scale = 1f;
+        }
+        if (scale < 0f || scale > 2f) {
+            return "动画速度要一个 0~2 的数字，例如 anim:0.5、anim:0（关闭）、anim:1（默认）";
+        }
+        if (!requireRoot(ctx, "调整系统动画")) return "调整系统动画需要 Root：" + RootShell.status(ctx);
+        String v = String.valueOf(scale);
+        RootShell.Result r = RootShell.exec("settings put global window_animation_scale " + v
+                + "; settings put global transition_animation_scale " + v
+                + "; settings put global animator_duration_scale " + v, 6000L);
+        if (r.ok()) return "系统动画缩放已调为 " + scale + "x（窗口 / 过渡 / 时长），回到桌面和切应用会立刻变快（root）";
+        return "调系统动画失败：" + clip(r.text(), 100);
+    }
+
+    private static String nightMode(Context ctx, String arg) {
+        String a = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        String mode;
+        if (a.contains("自动") || a.contains("auto")) mode = "auto";
+        else if (a.contains("关") || a.contains("off") || a.contains("no") || a.contains("日间") || a.contains("浅色")) mode = "no";
+        else if (a.contains("开") || a.contains("on") || a.contains("yes") || a.contains("深色") || a.contains("夜间") || a.contains("dark") || a.isEmpty()) mode = "yes";
+        else return "深色模式要说开、关或自动，例如 dark:on / dark:off / dark:auto";
+        if (!requireRoot(ctx, "切换深色模式")) return "切换系统深色模式需要 Root：" + RootShell.status(ctx);
+        RootShell.Result r = RootShell.exec("cmd uimode night " + mode, 6000L);
+        if (r.ok()) return "系统深色模式已设为：" + ("yes".equals(mode) ? "开启" : ("no".equals(mode) ? "关闭" : "跟随系统自动"));
+        return "切换深色模式失败：" + clip(r.text(), 100);
+    }
+
+    private static String performanceBoost(Context ctx) {
+        if (!requireRoot(ctx, "性能加速")) return "性能加速需要 Root：" + RootShell.status(ctx);
+        RootShell.Result r = RootShell.exec("settings put global window_animation_scale 0.5; "
+                + "settings put global transition_animation_scale 0.5; "
+                + "settings put global animator_duration_scale 0.5; "
+                + "am kill-all; pm trim-caches 999G; echo ok", 12000L);
+        if (r.ok()) return "已开启性能加速（root）：系统动画 0.5x、结束空闲后台进程并清理应用缓存；打游戏更稳。说「恢复默认动画」可还原 1x";
+        return "性能加速执行失败：" + clip(r.text(), 100);
+    }
+
+    private static String trimCaches(Context ctx) {
+        if (!requireRoot(ctx, "清理系统缓存")) return "清理系统缓存需要 Root：" + RootShell.status(ctx);
+        RootShell.Result r = RootShell.exec("pm trim-caches 999G", 10000L);
+        if (r.ok()) return "已让系统清理各应用缓存（不删账号和数据，root）" + (r.out == null || r.out.trim().isEmpty() ? "" : "：" + clip(r.out, 80));
+        return "清理缓存失败：" + clip(r.text(), 100);
+    }
+
+    private static String systemInfo(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("设备 ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL);
+        sb.append("｜Android ").append(android.os.Build.VERSION.RELEASE).append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）");
+        try {
+            android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            sb.append("｜屏幕 ").append(dm.widthPixels).append('×').append(dm.heightPixels);
+        } catch (Throwable ignored) {}
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                sb.append("｜内存可用 ").append(Math.round(mi.availMem / 1048576f)).append("MB / 共 ").append(Math.round(mi.totalMem / 1048576f)).append("MB");
+            }
+        } catch (Throwable ignored) {}
+        try {
+            android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            android.content.Intent b = androidx.core.content.ContextCompat.registerReceiver(
+                    ctx, null, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+            if (b != null) {
+                int level = b.getIntExtra("level", -1), scale = b.getIntExtra("scale", 100);
+                int temp = b.getIntExtra("temperature", 0);
+                int st = b.getIntExtra("status", 0);
+                boolean charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                        || st == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                if (level >= 0 && scale > 0) sb.append("｜电量 ").append(level * 100 / scale).append('%');
+                if (temp > 0) sb.append(" ").append(temp / 10f).append("℃");
+                sb.append(charging ? " 充电中" : " 未充电");
+            }
+        } catch (Throwable ignored) {}
+        try {
+            java.io.File data = ctx.getFilesDir();
+            if (data != null) {
+                android.os.StatFs sf = new android.os.StatFs(data.getPath());
+                long free = sf.getAvailableBytes(), total = sf.getTotalBytes();
+                sb.append("｜存储可用 ").append(Math.round(free / 1073741824f * 10) / 10f).append("GB / 共 ").append(Math.round(total / 1073741824f * 10) / 10f).append("GB");
+            }
+        } catch (Throwable ignored) {}
+        sb.append('\n').append(RootShell.permissionLine(ctx));
+        sb.append("；").append(accessibilityStatus(ctx));
+        String pkg = PetKeyAccessibilityService.currentPackage();
+        if (PetKeyAccessibilityService.isConnected() && pkg != null && !pkg.isEmpty()) sb.append("；当前前台应用 ").append(pkg);
+        return sb.toString();
+    }
+
+    private static String rebootDevice(Context ctx, boolean recovery) {
+        if (!requireRoot(ctx, "重启设备")) return "重启手机需要 Root：" + RootShell.status(ctx);
+        RootShell.exec(recovery ? "reboot recovery" : "reboot", 1500L);
+        return recovery ? "正在通过 Root 重启到 Recovery 模式…" : "正在通过 Root 重启手机…";
+    }
+
     private static String killApp(Context ctx, String arg) {
-        String pkg = arg == null ? "" : arg.trim();
-        if (pkg.isEmpty()) return "要结束哪个应用的包名？";
-        if (!pkg.matches("[a-zA-Z0-9._]+")) return "包名不合法：" + clip(pkg, 40);
-        if (!RootShell.isAvailable(ctx)) return "结束其它应用需要 Root，当前没有可用的 Root";
+        String input = arg == null ? "" : arg.trim();
+        if (input.isEmpty()) return "要结束哪个应用？可以写应用名或包名";
+        String pkg = resolvePackage(ctx, input);
+        if (pkg.isEmpty() && input.matches("[a-zA-Z0-9._]+")) pkg = input;
+        if (pkg.isEmpty() || !pkg.matches("[a-zA-Z0-9._]+")) return "没找到应用「" + clip(input, 30) + "」";
+        if (pkg.equals(ctx.getPackageName())) return "不能结束小灵 Pro 自己";
+        if (!RootShell.isAvailable(ctx) && !RootShell.request(ctx)) {
+            return "结束其它应用需要 Root：" + RootShell.status(ctx);
+        }
         RootShell.Result r = RootShell.exec("am force-stop " + pkg);
-        return r.ok() ? "已结束后台应用 " + pkg + "（root）" : "结束应用失败：" + clip(r.text(), 100);
+        return r.ok() ? "已结束「" + input + "」（" + pkg + "）的后台进程（root）" : "结束应用失败：" + clip(r.text(), 100);
     }
 
     private static String launchPackage(Context ctx, String arg) {
-        String pkg = arg == null ? "" : arg.trim();
-        if (pkg.isEmpty()) return "要打开哪个应用的包名？";
+        String input = arg == null ? "" : arg.trim();
+        if (input.isEmpty()) return "要打开哪个应用？可以写应用名或包名";
+        String pkg = resolvePackage(ctx, input);
+        if (pkg.isEmpty() && input.matches("[a-zA-Z0-9._]+")) pkg = input;
+        if (pkg.isEmpty()) return "手机里没找到叫「" + clip(input, 30) + "」的应用";
         try {
             Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(i);
-                return "已打开应用 " + pkg;
+                return "已打开应用「" + input + "」（" + pkg + "）";
             }
         } catch (Throwable ignored) {
         }
-        if (pkg.matches("[a-zA-Z0-9._]+") && RootShell.isAvailable(ctx)) {
+        if (RootShell.isAvailable(ctx)) {
             RootShell.Result r = RootShell.exec("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
-            if (r.ok()) return "已通过 root 启动应用 " + pkg;
+            if (r.ok()) return "已通过 root 启动应用「" + input + "」（" + pkg + "）";
             return "启动应用失败：" + clip(r.text(), 100);
         }
-        return "手机里没找到包名为 " + pkg + " 的应用";
+        return "找到了「" + input + "」（" + pkg + "），但它没有可启动的界面";
     }
 
     private static String openUrl(Context ctx, String arg) {
@@ -1068,7 +1772,7 @@ public final class SystemCtl {
         }
 
         // Root 状态 / 开 Root 命令
-        if (low.matches("^(有没有root|有root吗|检查root|查看root|root状态|root可用吗|能不能root|获取root|root权限)$")) {
+        if (low.matches("^(有没有root|有root吗|检查root|查看root|root状态|root可用吗|能不能root)$")) {
             return RootShell.status(ctx);
         }
         if (low.startsWith("root执行") || low.startsWith("用root") || low.startsWith("root命令")) {
@@ -1076,6 +1780,36 @@ public final class SystemCtl {
             if (cmd.isEmpty()) return "要 root 执行什么命令？";
             return rootCommand(ctx, cmd);
         }
+        if (low.matches("^(申请|获取|授权|打开|给我|要)?(root|root权限|超级用户权限)$")
+                || low.contains("申请root") || low.contains("授权root") || low.matches("^(给root|root授权)$")) {
+            return rootRequestAction(ctx);
+        }
+        if (low.matches("^(开启|打开|自动开启|开启自动)?无障碍(服务)?$") || low.contains("自动开启无障碍")) {
+            return accessibilityAction(ctx, "on");
+        }
+        if (low.matches("^(关闭|关掉|关闭自动|关)无障碍(服务)?$")) {
+            return accessibilityAction(ctx, "off");
+        }
+        if (low.matches("^(无障碍状态|查看无障碍|检查无障碍)$")) return accessibilityStatus(ctx);
+        if (low.matches("^(手机控制自检|权限自检|控制自检|手机自检|自检)$")) return selfCheck(ctx);
+        if (low.matches("^(系统信息|手机状态|设备信息|查看设备信息|手机信息|查看系统信息)$")) return systemInfo(ctx);
+        if (low.matches("^(开启|打开)?(性能加速|游戏加速|系统加速|流畅加速|手机加速)$")) return performanceBoost(ctx);
+        if (low.matches("^(清理缓存|清一下缓存|清缓存|清理应用缓存)$")) return trimCaches(ctx);
+
+        m = java.util.regex.Pattern.compile("^(冻结|禁用|停用)(应用)?(.{1,30})$").matcher(low);
+        if (m.matches() && !low.contains("冻结小灵")) return setAppFrozen(ctx, m.group(3), true);
+        m = java.util.regex.Pattern.compile("^(解冻|恢复应用|解除冻结)(.{1,30})$").matcher(low);
+        if (m.matches()) return setAppFrozen(ctx, m.group(2), false);
+        m = java.util.regex.Pattern.compile("^(清空|清除)(应用)?(.{1,24})的数据$").matcher(low);
+        if (m.matches()) return clearAppData(ctx, m.group(3));
+        m = java.util.regex.Pattern.compile("^(打开|开启|开|关闭|关掉|关)(深色模式|夜间模式|暗色模式)$").matcher(low);
+        if (m.matches()) return nightMode(ctx, m.group(1));
+        if (low.matches("^(深色模式|夜间模式|暗色模式)$")) return nightMode(ctx, "on");
+        if (low.matches("^(系统)?动画(调成|调到|设为|设置成)?(0(\\.\\d+)?|1(\\.0+)?|关闭|关|默认|恢复默认|半)$")
+                || low.contains("恢复默认动画") || low.contains("动画恢复默认") || low.contains("动画调回默认")) {
+            return animationScale(ctx, "1");
+        }
+        if (low.matches("^(重启手机|重启系统|重启设备)$")) return rebootDevice(ctx, false);
 
         // 系统开关：有 Root 直接切，没有 Root 打开对应设置页
         m = java.util.regex.Pattern.compile("^(打开|开启|关闭|关掉|关|开)(wifi|wlan|wi-fi|无线网|无线网络|移动数据|流量|蓝牙|飞行模式|免打扰|勿扰|定位|位置信息|nfc)$").matcher(low);
