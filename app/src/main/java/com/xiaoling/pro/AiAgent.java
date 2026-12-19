@@ -190,7 +190,14 @@ public final class AiAgent {
                             String recent, boolean networking, Listener listener, AiTask task) {
         if (task.isCanceled()) return;
         try {
-            // 所有请求统一交给云端 AI 大脑
+            // 系统级明确指令本地秒执行：音量、亮度、手电筒、系统设置、播放/暂停/切歌等。
+            // 不依赖云端，也不抢“播放周杰伦”这类需要搜索的歌名请求。
+            String local = SystemCtl.tryLocal(ctx, userText);
+            if (local != null) {
+                if (!task.isCanceled()) emitDone(listener, task, local, convId);
+                return;
+            }
+            // 其余请求统一交给云端 AI 大脑
             String token = AiAuth.activeToken(ctx);
             if (token.isEmpty()) {
                 emitDone(listener, task,
@@ -382,7 +389,8 @@ public final class AiAgent {
                 .append("重要：小灵 Pro 现已升级，下面列出的动作全部真实可用；即使历史对话里你曾说过某功能做不到、要用户自己去设置，那都过期了，一律以本协议为准，直接输出对应动作，绝不要再推脱说做不到或让用户自己操作。\n")
                 .append("严禁反问和让用户做选择：用户说「听歌识曲」就直接用 [RECOGNIZE]auto[/RECOGNIZE]，不要问「听歌识曲还是哼歌识曲」「当前页面还是你来」「内部还是外部」；只有用户明确说哼唱/吹口哨才用 hum，明确说链接/口令才用 link。其他指令也一样：意图明确就直接执行，资源不足就自动选最合理的方案（例如音源默认酷我、歌词默认居中、均衡器/音质默认高品质），不要停下来问用户；只有确实缺少无法推断的关键对象（比如让播放一首歌却没说歌名）才用一句简短的话问。\n")
                 .append("不要提安卓版本高低，不要说「系统不支持/不能读取屏幕里的声音/做不到」：系统会先读小灵内部的播放信息，读不到就自动切到麦克风听歌识曲，你只管输出 [RECOGNIZE]auto[/RECOGNIZE] 或对应动作，直接给结果。\n")
-                .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n\n")
+                .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n")
+                .append("你还能操控系统：系统媒体键（控制其它播放器/后台音乐）、系统媒体音量、屏幕亮度、手电筒、打开系统设置面板和系统应用、以及无障碍全局动作（锁屏/回桌面/返回/最近任务）。用 [SYSTEM] 动作块执行，不要推脱。\n\n")
                 .append("【动作协议】\n")
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
                 .append("[SEARCH]关键词[/SEARCH] 用 App 自己的搜索（本机曲库 + 当前音源）搜歌，不自动播放，返回按序号排列的歌名和歌手结果；用户说「搜歌/找歌/查歌/搜索一下/帮我找…的歌」时必须用这个动作，并把系统返回的搜索结果完整转给用户，不要自己编歌名\n")
@@ -397,13 +405,22 @@ public final class AiAgent {
                 .append("[SLEEP]30[/SLEEP] 30 分钟后停止；[SLEEP]after[/SLEEP] 当前这首放完停止；[SLEEP]off[/SLEEP] 取消定时停止\n")
                 .append("[QUALITY]standard[/QUALITY] 普通 48k，[QUALITY]high[/QUALITY] 高品质 128k，[QUALITY]lossless[/QUALITY] 无损 320k\n")
                 .append("[RECOGNIZE]auto[/RECOGNIZE] 用户只说「听歌识曲/帮我识曲/这是什么歌」时默认用它：系统会先检查当前界面内部正在播放的内容直接识别，没有内部音源就自动打开麦克风听歌识曲；[RECOGNIZE]now[/RECOGNIZE] 只读取当前界面内部播放内容来识曲（不开麦克风、不采集外部声音）；[RECOGNIZE]listen[/RECOGNIZE] 直接用麦克风听环境音乐；[RECOGNIZE]hum[/RECOGNIZE] 哼歌识曲；[RECOGNIZE]link[/RECOGNIZE] 链接识曲页\n")
-                .append("[OPEN]home[/OPEN] 首页、[OPEN]search:关键词[/OPEN] 打开首页并搜索、[OPEN]settings[/OPEN] 设置、[OPEN]ai[/OPEN] AI 对话、[OPEN]player[/OPEN] 播放器、[OPEN]downloads[/OPEN] 下载管理、[OPEN]recognize[/OPEN] 听歌识曲、[OPEN]hum[/OPEN] 哼歌识曲、[OPEN]link[/OPEN] 链接识曲页、[OPEN]localmusic[/OPEN] 本地音乐、[OPEN]recommend[/OPEN] 每日推荐、[OPEN]movies[/OPEN] 影视、[OPEN]tv[/OPEN] 电视、[OPEN]news[/OPEN] 资讯、[OPEN]video_parse[/OPEN] 视频解析、[OPEN]appstore[/OPEN] 应用商店、[OPEN]account[/OPEN] 账号、[OPEN]metronome[/OPEN] 节拍器\n")
+                .append("[OPEN]home[/OPEN] 首页、[OPEN]search:关键词[/OPEN] 打开首页并搜索、[OPEN]settings[/OPEN] 设置、[OPEN]ai[/OPEN] AI 对话、[OPEN]player[/OPEN] 播放器、[OPEN]downloads[/OPEN] 下载管理、[OPEN]recognize[/OPEN] 听歌识曲、[OPEN]hum[/OPEN] 哼歌识曲、[OPEN]link[/OPEN] 链接识曲页、[OPEN]localmusic[/OPEN] 本地音乐、[OPEN]recommend[/OPEN] 每日推荐（酷我官方全量）、[OPEN]kuwo[/OPEN] 酷我官方首页（含排行榜/歌手/歌单/MV 全部栏目）、[OPEN]movies[/OPEN] 影视、[OPEN]tv[/OPEN] 电视、[OPEN]news[/OPEN] 资讯、[OPEN]video_parse[/OPEN] 视频解析、[OPEN]appstore[/OPEN] 应用商店、[OPEN]account[/OPEN] 账号、[OPEN]metronome[/OPEN] 节拍器\n")
                 .append("[LYRIC]on[/LYRIC] 开启桌面悬浮歌词；[LYRIC]off[/LYRIC] 关闭悬浮歌词\n")
                 .append("[LYRIC_STYLE]capsule[/LYRIC_STYLE] 胶囊双行、[LYRIC_STYLE]line[/LYRIC_STYLE] 极简单行、[LYRIC_STYLE]card[/LYRIC_STYLE] 卡片；也可写 next 切换下一个\n")
                 .append("[LYRIC_SIZE]small[/LYRIC_SIZE] / medium / large / next 调整悬浮歌词字号\n")
                 .append("[LYRIC_LOCK]on[/LYRIC_LOCK] 锁定歌词、[LYRIC_LOCK]off[/LYRIC_LOCK] 解锁\n")
                 .append("[LYRIC_POS]left[/LYRIC_POS] 歌词移到左边、[LYRIC_POS]center[/LYRIC_POS] 居中、[LYRIC_POS]right[/LYRIC_POS] 右边、[LYRIC_POS]top[/LYRIC_POS] 顶部、[LYRIC_POS]middle[/LYRIC_POS] 屏幕中间、[LYRIC_POS]bottom[/LYRIC_POS] 底部、[LYRIC_POS]default[/LYRIC_POS] 恢复默认位置；用户说「我要拖动/移动悬浮歌词/悬浮窗拖不动」时先输出 [LYRIC_LOCK]off[/LYRIC_LOCK] 解锁，再按需要 LYRIC_POS，告诉他直接按住悬浮歌词卡片就能拖动\n")
                 .append("[VOLUME]50[/VOLUME] 软件内歌曲音量 0~100（支持 up/down/mute；只改小灵自己的播放音量，不动系统音量）\n")
+                .append("[SYSTEM]动作[/SYSTEM] 系统级操作：\n")
+                .append("  media:play / pause / toggle / next / prev / stop —— 发系统媒体键控制其它音乐 App / 后台音乐（控制小灵自己用 [PAUSE]/[RESUME]/[NEXT]/[PREV]）\n")
+                .append("  volume:50 / up / down / mute / unmute / max —— 调系统媒体音量（0~100 或指令）\n")
+                .append("  brightness:50 / up / down / max —— 调系统屏幕亮度\n")
+                .append("  torch:on / off / toggle —— 开关手电筒\n")
+                .append("  panel:wifi / bluetooth / sound / volume / display / battery / apps / storage / location / accessibility / security / datetime / language / notifications / dnd / airplane / settings —— 打开系统设置面板（Wi-Fi/蓝牙等系统禁止普通 App 直接开关的，打开对应面板让用户操作）\n")
+                .append("  app:camera / gallery / clock / calendar / calculator / contacts / dialer / browser / maps / messages / email —— 打开系统应用\n")
+                .append("  lock / home / back / recents / screenshot —— 无障碍全局动作（需要开启小灵音量键控制无障碍服务；系统会返回是否成功）\n")
+                .append("  用户说「系统音量调到 50 / 把手机音量调大 / 静音系统音量」用系统音量；只说「音量」一般指小灵软件内音量用 [VOLUME]。用户说「暂停后台音乐 / 暂停系统音乐 / 下一首（别的播放器）」用 [SYSTEM]media；说「暂停 / 播放 / 下一首」默认控制小灵播放器。\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
@@ -549,6 +566,8 @@ public final class AiAgent {
     private static final Pattern P_PLAYLIST_DEL = Pattern.compile("\\[PLAYLIST_DEL\\]([\\s\\S]*?)\\[/PLAYLIST_DEL\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_PET = Pattern.compile(
             "\\[PET\\]([\\s\\S]*?)\\[/PET\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_SYSTEM = Pattern.compile(
+            "\\[SYSTEM\\]([\\s\\S]*?)\\[/SYSTEM\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_CLEAR = Pattern.compile("\\[CLEAR\\]([\\s\\S]*?)\\[/CLEAR\\]", Pattern.CASE_INSENSITIVE);
 
     static List<Action> parseActions(String full) {
@@ -608,6 +627,7 @@ public final class AiAgent {
         addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
         addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
         addMatches(out, P_PET, full, "PET");
+        addMatches(out, P_SYSTEM, full, "SYSTEM");
         addMatches(out, P_CLEAR, full, "CLEAR");
         m = P_SIMPLE.matcher(full);
         while (m.find()) {
@@ -642,9 +662,10 @@ public final class AiAgent {
         t = P_OPEN.matcher(t).replaceAll("");
         t = P_LYRIC.matcher(t).replaceAll("");
         t = P_VOLUME.matcher(t).replaceAll("");
+        t = P_SYSTEM.matcher(t).replaceAll("");
         t = P_SIMPLE.matcher(t).replaceAll("");
         for (Pattern p : new Pattern[]{P_SEARCH, P_PLAY_INDEX, P_SEEK, P_SPEED, P_LOOP, P_SLEEP, P_QUALITY, P_LYRIC_STYLE,
-                P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_CLEAR}) {
+                P_LYRIC_SIZE, P_LYRIC_LOCK, P_LYRIC_POS, P_RECOGNIZE, P_SOURCE, P_PLAYLIST_PLAY, P_PLAYLIST_DEL, P_SYSTEM, P_CLEAR}) {
             t = p.matcher(t).replaceAll("");
         }
         t = t.replaceAll("\\[END[^\\]]*\\]", "");
@@ -664,6 +685,8 @@ public final class AiAgent {
         if (cutNew < 0) cutNew = t.indexOf("[CLEAR");
         if (cutNew < 0) cutNew = t.indexOf("[RECOGNIZE");
         if (cutNew < 0) cutNew = t.indexOf("[SOURCE");
+        if (cutNew < 0) cutNew = t.indexOf("[SYSTEM");
+        if (cutNew < 0) cutNew = t.indexOf("[PET");
         if (cutNew >= 0) t = t.substring(0, cutNew);
         t = t.replace("**", "").replace("__", "");
         t = t.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
@@ -738,6 +761,10 @@ public final class AiAgent {
                     break;
                 case "VOLUME":
                     r = executeVolume(ctx, a.arg);
+                    break;
+                case "SYSTEM":
+                    emitStatus(l, task, "正在执行系统操作…");
+                    r = SystemCtl.handle(ctx, a.arg);
                     break;
                 case "SEEK":
                     r = executeSeek(ctx, a.arg);
@@ -850,6 +877,30 @@ public final class AiAgent {
         if (k.contains("local") || k.contains("本地")) {
             openActivity(ctx, LocalMusicActivity.class);
             return "已打开本地音乐";
+        }
+        if (k.contains("kuwo") || k.contains("酷我")) {
+            if (k.contains("rank") || k.contains("榜")) {
+                openActivity(ctx, KuwoRankActivity.class);
+                return "已打开酷我官方排行榜（全部榜单）";
+            }
+            if (k.contains("artist") || k.contains("歌手")) {
+                openActivity(ctx, KuwoArtistActivity.class);
+                return "已打开酷我官方歌手频道";
+            }
+            if (k.contains("playlist") || k.contains("歌单")) {
+                openActivity(ctx, KuwoPlaylistActivity.class);
+                return "已打开酷我官方歌单频道";
+            }
+            if (k.contains("mv") || k.contains("mv") || k.contains("视频")) {
+                openActivity(ctx, KuwoMvActivity.class);
+                return "已打开酷我官方 MV 频道";
+            }
+            if (k.contains("daily") || k.contains("每日")) {
+                openActivity(ctx, RecommendActivity.class);
+                return "已打开酷我官方每日推荐（全量）";
+            }
+            openActivity(ctx, KuwoHomeActivity.class);
+            return "已打开酷我官方首页";
         }
         if (k.contains("recommend") || k.contains("daily") || k.contains("每日") || k.contains("推荐")) {
             openActivity(ctx, RecommendActivity.class);

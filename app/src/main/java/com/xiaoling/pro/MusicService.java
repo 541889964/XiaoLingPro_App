@@ -1548,6 +1548,10 @@ public class MusicService extends Service {
         super.onDestroy();
         if (inst == this) inst = null;
         alive = false;
+        try {
+            broadcastState();
+        } catch (Throwable ignored) {
+        }
         handler.removeCallbacksAndMessages(null);
         if (gate != null) {
             gate.detach();

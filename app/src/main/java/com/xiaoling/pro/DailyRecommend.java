@@ -40,8 +40,8 @@ public final class DailyRecommend {
     private static final String K_SALT = "salt";
     private static final String K_VER = "ver";
     /** 缓存版本：推荐源从自研混合改成酷我官方后 +1，旧版当天缓存立即作废 */
-    private static final int CACHE_VER = 2;
-    private static final int TARGET = 30;
+    private static final int CACHE_VER = 3;
+    private static final int FALLBACK_TARGET = 300;
 
     /** 酷我官方「每日最新单曲推荐」歌单（酷小编维护，每天更新） */
     private static final String OFFICIAL_PID = "1082685104";
@@ -141,34 +141,33 @@ public final class DailyRecommend {
         LinkedHashSet<String> seen = new LinkedHashSet<>();
         List<String[]> out = new ArrayList<>();
 
-        // 1) 酷我官方「每日最新单曲推荐」：直接吃官方歌单数据
-        for (String[] s : fromOfficialKuwo(seen, TARGET)) {
-            if (out.size() >= TARGET) break;
-            out.add(s);
-        }
+        // 1) 酷我官方「每日最新单曲推荐」：按官方 total 拉全量，有多少首就加载多少首
+        out.addAll(fromOfficialKuwo(seen));
 
         // 2) 官方每日歌单挂了：退回酷我官方榜单（仍然是官方数据）
         int day = Integer.parseInt(today());
         SharedPreferences sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE);
         int salt = sp.getInt(K_SALT, 0);
         Random rnd = new Random(day * 131L + salt * 17L);
-        if (out.size() < TARGET) {
-            for (String[] b : fromBang(day, salt, seen, TARGET - out.size())) out.add(b);
+        if (out.isEmpty()) {
+            out.addAll(fromBang(day, salt, seen, FALLBACK_TARGET));
         }
 
         // 3) 榜单也拉不到：退回热词池搜索
-        List<String> pool = new ArrayList<>();
-        for (String p : POOL) pool.add(p);
-        Collections.shuffle(pool, rnd);
-        for (int i = 0; i < 4 && out.size() < TARGET; i++) {
-            try {
-                List<String[]> res = MusicApi.search(pool.get(i));
-                Collections.shuffle(res, rnd);
-                for (String[] s : res) {
-                    if (out.size() >= TARGET) break;
-                    if (seen.add(s[0])) out.add(s);
+        if (out.isEmpty()) {
+            List<String> pool = new ArrayList<>();
+            for (String p : POOL) pool.add(p);
+            Collections.shuffle(pool, rnd);
+            for (int i = 0; i < 4 && out.size() < FALLBACK_TARGET; i++) {
+                try {
+                    List<String[]> res = MusicApi.search(pool.get(i));
+                    Collections.shuffle(res, rnd);
+                    for (String[] s : res) {
+                        if (out.size() >= FALLBACK_TARGET) break;
+                        if (seen.add(s[0])) out.add(s);
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
             }
         }
 
@@ -176,7 +175,7 @@ public final class DailyRecommend {
         if (out.isEmpty()) {
             for (String[] s : LocalMusic.scan(ctx)) {
                 if (seen.add(s[0])) out.add(s);
-                if (out.size() >= TARGET) break;
+                if (out.size() >= FALLBACK_TARGET) break;
             }
         }
         return out;
@@ -184,59 +183,19 @@ public final class DailyRecommend {
 
     // ==================== 酷我官方每日推荐 ====================
 
-    /**
-     * 拉取酷我网页端「每日最新单曲推荐」歌单。
-     * 官方接口需要两个东西：
-     *  1) 先访问 www.kuwo.cn 首页拿一个 Hm_Iuvt_xxx cookie；
-     *  2) Secret 请求头 = 用网页 JS 里同一套算法对 cookie 值算出的签名。
-     * 这里完整复刻了那套算法（包括 JS 数字折叠时的浮点格式化），否则接口会回
-     * "The request is illegal!"。
-     */
-    private static List<String[]> fromOfficialKuwo(Set<String> seen, int need) {
+    /** 拉取酷我官方「每日最新单曲推荐」歌单全量（官方接口每页最多 100 首，按 total 翻页）。 */
+    private static List<String[]> fromOfficialKuwo(Set<String> seen) {
         List<String[]> out = new ArrayList<>();
-        Response resp = null;
-        try {
-            String[] ck = kuwoCookie();
-            if (ck == null) return out;
-            String secret = kuwoSecret(ck[1], ck[0]);
-            if (secret == null || secret.isEmpty()) return out;
-
-            String url = "https://www.kuwo.cn/api/www/playlist/playListInfo?pid=" + OFFICIAL_PID
-                    + "&pn=1&rn=" + Math.max(30, need)
-                    + "&httpsStatus=1&reqId=" + UUID.randomUUID()
-                    + "&plat=web_www&from=";
-            Request req = new Request.Builder()
-                    .url(url)
-                    .header("User-Agent", Src.UA)
-                    .header("Secret", secret)
-                    .header("Cookie", ck[0] + "=" + ck[1])
-                    .header("Referer", "https://www.kuwo.cn/")
-                    .header("Accept", "application/json, text/plain, */*")
-                    .build();
-            resp = HTTP.newCall(req).execute();
-            if (!resp.isSuccessful()) return out;
-            ResponseBody body = resp.body();
-            String text = body == null ? "" : body.string();
-            if (text.isEmpty()) return out;
-
-            JSONObject j = new JSONObject(text);
-            if (j.optInt("code") != 200) return out;
-            JSONObject data = j.optJSONObject("data");
-            JSONArray arr = data == null ? null : data.optJSONArray("musicList");
-            if (arr == null) return out;
-            for (int i = 0; i < arr.length() && out.size() < need; i++) {
-                JSONObject m = arr.optJSONObject(i);
-                if (m == null) continue;
-                String rid = m.optString("rid").trim();
-                String name = clean(m.optString("name"));
-                String artist = clean(m.optString("artist"));
-                if (rid.isEmpty() || name.isEmpty()) continue;
-                if (!seen.add(rid)) continue;
-                out.add(new String[]{rid, name, artist.isEmpty() ? "未知歌手" : artist});
+        int total = -1;
+        for (int pn = 1; pn <= 200; pn++) {
+            KuwoApi.Page<KuwoApi.Song> page = KuwoApi.getPlaylistInfo(OFFICIAL_PID, pn, 100);
+            if (pn == 1) total = page.total;
+            if (page.items.isEmpty()) break;
+            for (KuwoApi.Song s : page.items) {
+                if (s == null || s.rid == null || s.rid.isEmpty()) continue;
+                if (seen.add(s.rid)) out.add(s.triple());
             }
-        } catch (Exception ignored) {
-        } finally {
-            if (resp != null) resp.close();
+            if (total > 0 && out.size() >= total) break;
         }
         return out;
     }

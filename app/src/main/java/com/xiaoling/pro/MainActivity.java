@@ -480,11 +480,97 @@ public class MainActivity extends AppCompatActivity {
         }
         refreshWeather();
         refreshDailyCard();
+        bindKuwoEntry();
         bindRecognizeBox();
         bindSceneRow();
         bindSourceRow();
         bindMemoryCard();
         bindAiPlaylistCard();
+    }
+
+    /** 酷我官方首页入口：每日推荐 / 全文榜单 / 歌手 / 歌单 / MV 全部搬进小灵。 */
+    private void bindKuwoEntry() {
+        LinearLayout hero = findViewById(R.id.homeHero);
+        if (hero == null) return;
+        View old = hero.findViewWithTag("kuwoEntry");
+        if (old != null) hero.removeView(old);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setTag("kuwoEntry");
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        card.setPadding(Icons.dp(this, 14), Icons.dp(this, 12),
+                Icons.dp(this, 14), Icons.dp(this, 12));
+        Glass.apply(card, 20f);
+
+        TextView icon = new TextView(this);
+        icon.setText("♪");
+        icon.setTextColor(0xFF3FE3F2);
+        icon.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22);
+        icon.setGravity(android.view.Gravity.CENTER);
+        icon.setIncludeFontPadding(false);
+        GradientDrawable orb = new GradientDrawable();
+        orb.setShape(GradientDrawable.OVAL);
+        orb.setColor(0x333FE3F2);
+        orb.setStroke(Icons.dp(this, 1), 0x883FE3F2);
+        icon.setBackground(orb);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                Icons.dp(this, 44), Icons.dp(this, 44));
+        card.addView(icon, ilp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Icons.dp(this, 12);
+        texts.setLayoutParams(tlp);
+
+        TextView title = new TextView(this);
+        title.setText("酷我官方首页");
+        title.setTextColor(0xFFF9F4F0);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setIncludeFontPadding(false);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        texts.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("每日推荐全量 · 36 榜 · 歌手 · 歌单 · MV 全搬进来");
+        sub.setTextColor(0x99F7F0EB);
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+        sub.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Icons.dp(this, 4);
+        texts.addView(sub, slp);
+        card.addView(texts);
+
+        TextView arrow = new TextView(this);
+        arrow.setText("进入 ›");
+        arrow.setTextColor(0xFF3FE3F2);
+        arrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        arrow.setIncludeFontPadding(false);
+        card.addView(arrow);
+
+        card.setClickable(true);
+        card.setOnClickListener(v -> {
+            Haptics.tap(this);
+            startActivity(new Intent(this, KuwoHomeActivity.class));
+        });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Icons.dp(this, 12);
+        View ai = findViewById(R.id.aiCard);
+        int idx = -1;
+        if (ai != null && ai.getParent() == hero) {
+            idx = hero.indexOfChild(ai) + 1;
+        } else {
+            View daily = findViewById(R.id.dailyCard);
+            if (daily != null) idx = hero.indexOfChild(daily);
+        }
+        if (idx >= 0) hero.addView(card, idx, lp);
+        else hero.addView(card, lp);
     }
 
     // ==================== AI 歌单（小灵生成后可直接看、直接点播） ====================

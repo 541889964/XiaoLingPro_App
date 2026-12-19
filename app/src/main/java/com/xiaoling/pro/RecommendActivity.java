@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 每日推荐页：展示当天 30 首，点单首从该首开始播，右上角一键播放全部。
+ * 每日推荐页：展示酷我官方每日推荐全量歌曲（有多少首加载多少首），点单首从该首开始播，右上角一键播放全部。
  */
 public class RecommendActivity extends AppCompatActivity {
 
@@ -68,7 +68,7 @@ public class RecommendActivity extends AppCompatActivity {
         boolean empty = list.isEmpty();
         emptyBox.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) emptyBox.setText("今天没拉到酷我官方推荐，检查一下网络再进来看");
-        tvSub.setText(DailyRecommend.todayLabel() + " · 酷我官方 · " + list.size() + " 首");
+        tvSub.setText(DailyRecommend.todayLabel() + " · 酷我官方 · 共 " + list.size() + " 首");
     }
 
     private void playAll() {

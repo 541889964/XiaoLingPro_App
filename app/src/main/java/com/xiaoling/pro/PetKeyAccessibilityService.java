@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityEvent;
 public class PetKeyAccessibilityService extends AccessibilityService {
 
     private static volatile boolean connected = false;
+    private static volatile PetKeyAccessibilityService instance = null;
     private static final long LONG_PRESS_MS = 650L;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -22,25 +23,65 @@ public class PetKeyAccessibilityService extends AccessibilityService {
     private Runnable pending;
 
     public static boolean isConnected() {
-        return connected;
+        return connected && instance != null;
+    }
+
+    // ==================== 给桌宠 / AI 用的系统全局动作 ====================
+
+    private static boolean global(int action) {
+        PetKeyAccessibilityService s = instance;
+        if (s == null || !connected) return false;
+        try {
+            return s.performGlobalAction(action);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean performLockScreen() {
+        if (android.os.Build.VERSION.SDK_INT < 28) return false;
+        return global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+    }
+
+    public static boolean performScreenshot() {
+        if (android.os.Build.VERSION.SDK_INT < 28) return false;
+        return global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+    }
+
+    public static boolean performHome() {
+        return global(AccessibilityService.GLOBAL_ACTION_HOME);
+    }
+
+    public static boolean performBack() {
+        return global(AccessibilityService.GLOBAL_ACTION_BACK);
+    }
+
+    public static boolean performRecents() {
+        return global(AccessibilityService.GLOBAL_ACTION_RECENTS);
+    }
+
+    public static boolean performNotifications() {
+        return global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
     }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        instance = this;
         connected = true;
     }
 
     @Override
     public void onDestroy() {
         connected = false;
+        if (instance == this) instance = null;
         cancelPending();
         super.onDestroy();
     }
 
     @Override
     public void onInterrupt() {
-        connected = false;
+        // onInterrupt 只是系统要求打断当前反馈，不代表无障碍服务断开，不能把 connected 置 false
         cancelPending();
     }
 
