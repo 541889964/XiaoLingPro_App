@@ -156,9 +156,10 @@ public class SongRecognize {
     private static String friendly(Exception e) {
         String m = e.getMessage();
         if (m == null || m.isEmpty()) m = e.getClass().getSimpleName();
-        if (m.contains("没找到链接") || m.contains("没识别到抖音")) return "没找到可用的抖音链接，把整段分享口令或短链粘贴进来";
-        if (m.contains("没有音频")) return "这条视频里没有可提取的音频";
+        if (m.contains("没找到链接") || m.contains("没识别到抖音")) return "没找到可用的抖音链接，把整段分享口令、短链或文章口令粘贴进来";
+        if (m.contains("没有音频")) return "这条内容里没有可提取的音频";
         if (m.contains("解析")) return m;
+        if (m.contains("口令")) return m;
         if (m.contains("timeout") || m.contains("Failed to connect") || m.contains("Unable to resolve host"))
             return "网络不太稳，识别服务没连上，稍后再试";
         return "识别失败：" + m;
@@ -169,25 +170,42 @@ public class SongRecognize {
     }
 
     private static void run(Context ctx, String rawText, Outcome out, Listener cb) throws Exception {
-        // 1) 找到链接并解析出抖音视频 id
+        // 1) 找到链接/新分享口令并解析出作品 id（视频、图集、长文章都支持）
         stage(cb, "正在解析抖音链接…");
         String link = firstUrl(rawText);
-        if (link.isEmpty()) throw new Exception("没找到链接");
-        String finalUrl = resolve(link);
-        String videoId = extractVideoId(finalUrl);
-        if (videoId.isEmpty()) videoId = extractVideoId(link);
-        if (videoId.isEmpty()) {
-            String body = getText(link);
-            videoId = extractVideoId(body);
+        String videoId = "";
+        if (!link.isEmpty()) {
+            String finalUrl = resolve(link);
+            videoId = extractVideoId(finalUrl);
+            if (videoId.isEmpty()) videoId = extractVideoId(link);
+            if (videoId.isEmpty()) {
+                String body = getText(link);
+                videoId = extractVideoId(body);
+            }
         }
-        if (videoId.isEmpty()) throw new Exception("没识别到抖音视频，确认是抖音分享链接");
+        if (videoId.isEmpty()) {
+            String token = DouyinParser.shareToken(rawText);
+            if (!token.isEmpty()) {
+                stage(cb, "正在解析抖音分享口令…");
+                videoId = DouyinParser.resolveShareCode(token);
+                if (videoId.isEmpty()) throw new Exception("抖音口令无效或已过期，重新复制一次分享内容");
+            }
+        }
+        if (videoId.isEmpty()) throw new Exception("没识别到抖音视频，确认是抖音分享链接或口令");
 
-        // 2) 抓分享页，取文案 / 配乐 / 视频地址
+        // 2) 先走官方匿名详情接口（图集/长文章直接给配乐直链与正确视频地址），失败再兜底分享页
         stage(cb, "正在获取视频与配乐信息…");
-        String pageUrl = "https://www.iesdouyin.com/share/video/" + videoId + "/";
-        JSONObject item = fetchItem(pageUrl);
+        JSONObject item = null;
+        try { item = DouyinParser.detailItem(videoId); } catch (Exception ignore) {}
+        if (item == null) item = fetchItem("https://www.iesdouyin.com/share/video/" + videoId + "/");
+        if (item == null) item = fetchItem("https://www.iesdouyin.com/share/note/" + videoId + "/");
         if (item == null) throw new Exception("抖音分享页解析失败，可能视频已删除或需要更新");
         out.desc = item.optString("desc", "");
+        JSONObject articleInfo = item.optJSONObject("article_info");
+        if (articleInfo != null) {
+            String at = articleInfo.optString("article_title", "").trim();
+            if (!at.isEmpty()) out.desc = at + (out.desc.isEmpty() ? "" : "\n" + out.desc);
+        }
         JSONObject music = item.optJSONObject("music");
         if (music != null) out.musicTitle = music.optString("title", "");
 
@@ -216,11 +234,12 @@ public class SongRecognize {
 
         JSONObject video = item.optJSONObject("video");
         String videoUrl = "";
+        String directMusic = "";
         if (video != null) {
             JSONObject pa = video.optJSONObject("play_addr");
             if (pa != null) {
-                String u = firstOf(pa.optJSONArray("url_list"));
-                if (!u.isEmpty()) videoUrl = u.replace("/playwm/", "/play/");
+                videoUrl = DouyinParser.videoFromPlayAddr(pa);
+                directMusic = DouyinParser.directAudioFromPlayAddr(pa);
             }
             JSONObject cover = video.optJSONObject("cover");
             if (cover == null) cover = video.optJSONObject("origin_cover");
@@ -233,8 +252,20 @@ public class SongRecognize {
         String musicUrl = "";
         if (music != null) {
             JSONObject play = music.optJSONObject("play_url");
-            if (play != null) musicUrl = firstOf(play.optJSONArray("url_list"));
+            if (play != null) {
+                String mu = DouyinParser.clean(firstOf(play.optJSONArray("url_list")));
+                if (!mu.isEmpty()) musicUrl = mu;
+                if (musicUrl.isEmpty()) {
+                    String pu = DouyinParser.clean(play.optString("uri", ""));
+                    if (DouyinParser.isMusicUrl(pu)) musicUrl = pu;
+                }
+                if (musicUrl.isEmpty()) {
+                    String inner = DouyinParser.unwrapAudioUrl(play.optString("uri", ""));
+                    if (!inner.isEmpty()) musicUrl = inner;
+                }
+            }
         }
+        if (musicUrl.isEmpty()) musicUrl = directMusic;
         String mediaUrl = !videoUrl.isEmpty() ? videoUrl : musicUrl;
         if (mediaUrl.isEmpty()) throw new Exception("页面里没有可提取的音频地址");
 
@@ -835,6 +866,13 @@ public class SongRecognize {
         return u;
     }
 
+    /** 链接识曲输入校验：普通分享链接/整段口令/无 URL 的新文章分享码都算有效输入 */
+    public static boolean hasDouyinInput(String text) {
+        if (text == null) return false;
+        if (!firstUrl(text).isEmpty()) return true;
+        return !DouyinParser.shareToken(text).isEmpty();
+    }
+
     private static String resolve(String url) {
         try {
             Request req = new Request.Builder().url(url).header("User-Agent", UA).build();
@@ -848,7 +886,7 @@ public class SongRecognize {
 
     private static String extractVideoId(String s) {
         if (s == null) return "";
-        Matcher m = Pattern.compile("/(?:video|note)/(\\d{8,})").matcher(s);
+        Matcher m = Pattern.compile("/(?:video|note|article|slides)/(\\d{8,})").matcher(s);
         if (m.find()) return m.group(1);
         m = Pattern.compile("[?&](?:modal_id|vid|aweme_id|item_id)=(\\d{8,})").matcher(s);
         if (m.find()) return m.group(1);

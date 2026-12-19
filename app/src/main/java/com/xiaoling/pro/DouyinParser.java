@@ -4,6 +4,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -27,8 +31,27 @@ public class DouyinParser {
 
     private static final String UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+    static {
+        // 官方匿名详情接口必须带 Origin: https://open.douyin.com，JVM 的 HttpURLConnection 默认会吞掉受限头
+        try { System.setProperty("sun.net.http.allowRestrictedHeaders", "true"); } catch (Exception ignored) {}
+    }
+
+    private static final String API_UA = "Mozilla/5.0 (Linux; Android 5.0; SM-G900P Build/LRX21T) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.25 Mobile Safari/537.36";
+    private static final OkHttpClient API_HTTP = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build();
     private static final Pattern LINK = Pattern.compile("https?://[\\w\\-._~:/?#\\[\\]@!$&'()*+,;=%]+");
-    private static final Pattern VIDEO_ID = Pattern.compile("(?:/video/|/note/|modal_id=|item_ids=)(\\d{8,25})");
+    private static final Pattern VIDEO_ID = Pattern.compile("(?:/video/|/note/|/article/|/slides/|modal_id=|item_ids=)(\\d{8,25})");
+    /** 抖音长文章 / 新分享码：口令没有 URL，令牌包在装饰字符里，如 ŠŠSt7BKMe5QNtmc9^^ */
+    private static final Pattern SHARE_DECOR = Pattern.compile(
+            "[\\u02C6-\\u02CF\\u0160\\u0161\\u01D9\\u01DA\\^\\u2190-\\u27FF\\uFE1D-\\uFE1F\\uFE3D-\\uFE44\\u203B]{2}"
+                    + "([A-Za-z0-9_+/=%-]{6,256})"
+                    + "[\\u2190-\\u27FF\\uFE1D-\\uFE1F\\uFE3D-\\uFE44\\u01D9\\u01DA\\u203B\\^]{2}");
+    private static final Pattern SHARE_ARTICLE_PHRASE = Pattern.compile(
+            "(?:即可阅读文章|阅读文章|长按复制打开抖音)[^A-Za-z0-9_+/=%-]{0,20}([A-Za-z0-9_+/=%-]{6,256})");
+    private static final Pattern SCHEMA_ID = Pattern.compile("(?:item_id|aweme_id|itemId|awemeId)=(\\d{8,25})|/detail/(\\d{8,25})");
     private static final Pattern VIDEO_HOST = Pattern.compile("douyinvod|video/tos|aweme/v1/play|\\.mp4", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMG_EXT = Pattern.compile("\\.(jpg|jpeg|png|webp|heic|heif)", Pattern.CASE_INSENSITIVE);
     private static final Pattern GIF_EXT = Pattern.compile("\\.gif(\\?.*)?$", Pattern.CASE_INSENSITIVE);
@@ -55,6 +78,8 @@ public class DouyinParser {
         public String musicTitle = "";
         public String musicUrl = "";
         public long durationMs = 0;
+        /** 长文章 / 图文文章（没有视频，通常只取配乐） */
+        public boolean article = false;
         public final List<Quality> videos = new ArrayList<>();
         public final List<String> images = new ArrayList<>();
         public final List<String> gifs = new ArrayList<>();
@@ -64,14 +89,16 @@ public class DouyinParser {
         }
 
         public boolean hasUsable() {
-            return !videos.isEmpty() || !images.isEmpty() || !gifs.isEmpty();
+            return !videos.isEmpty() || !images.isEmpty() || !gifs.isEmpty()
+                    || article || (musicUrl != null && !musicUrl.trim().isEmpty());
         }
 
-        /** 默认用第一个视频；视频为空时退回第一张图集/动图，保证下载/壁纸有东西可取 */
+        /** 默认用第一个视频；视频为空时退回第一张图集/动图，纯文章/音频回退配乐直链 */
         public String best() {
             if (!videos.isEmpty()) return videos.get(0).url;
             if (!images.isEmpty()) return images.get(0);
             if (!gifs.isEmpty()) return gifs.get(0);
+            if (musicUrl != null && !musicUrl.trim().isEmpty()) return musicUrl.trim();
             return "";
         }
     }
@@ -166,19 +193,26 @@ public class DouyinParser {
         Result cached = fromCache(cacheKey);
         if (cached != null) return cached;
 
-        Matcher m = LINK.matcher(text == null ? "" : text);
-        if (!m.find()) throw new Exception("没找到链接，粘贴完整的分享文案试试");
-        String link = m.group().replaceAll("[,.;，。)]+$", "");
+        Matcher m = LINK.matcher(cacheKey);
+        String link = "";
+        if (m.find()) link = m.group().replaceAll("[,.;，。)]+$", "");
+        String token = shareToken(cacheKey);
 
         String id = "";
         Matcher im = VIDEO_ID.matcher(link);
         if (im.find()) id = im.group(1);
-        if (id.isEmpty()) id = extractId(text);
+        if (id.isEmpty() && (!link.isEmpty() || !token.isEmpty())) id = extractId(cacheKey);
+        if (link.isEmpty() && token.isEmpty()) {
+            throw new Exception("没找到链接，粘贴完整的分享文案试试");
+        }
+        if (id.isEmpty() && !token.isEmpty()) {
+            throw new Exception("抖音口令没解析出来，可能已经过期，重新复制一次分享内容试试");
+        }
 
         final String shareLink = link;
         final String awemeId = id;
 
-        // 1) 官方分享页优先：实测最稳定，一次请求拿到标题/作者/视频直链，不并发轰炸第三方死接口
+        // 1) 官方分享页优先：普通视频/图集一次请求拿到标题/作者/直链（图集直接音轨也在这里修好）
         if (!awemeId.isEmpty()) {
             try {
                 Result r = fromPage(awemeId);
@@ -190,45 +224,62 @@ public class DouyinParser {
             }
         }
 
-        // 2) 官方其它入口 + 保底接口小并发；不再在后台调用 enrichMusicAsync 找配乐：
-        //    实测配乐直链只剩视频内的音轨，交给 DouyinAudioExtractor 稀疏拉取更快，也避免慢源覆盖结果。
+        // 2) 官方匿名详情接口：普通视频、图集、长文章都能拿到，长文章只有这个入口有完整 article_info + 配乐
+        if (!awemeId.isEmpty()) {
+            try {
+                Result r = fromDetailApi(awemeId);
+                if (r != null && r.hasUsable()) {
+                    putCache(cacheKey, r);
+                    return r;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 3) 官方其它入口 + 保底接口小并发；第三方接口只在有 URL 时才值得请求
         List<ParserTask> official = new ArrayList<>();
         if (!awemeId.isEmpty()) {
             official.add(() -> fromItemInfo(awemeId));
             official.add(() -> fromMobileDetail(awemeId));
         }
-        official.add(() -> fromBugpk(shareLink));
-        Result r = race(official, 6000);
-        if (r != null) {
-            putCache(cacheKey, r);
-            return r;
+        if (!shareLink.isEmpty()) {
+            official.add(() -> fromBugpk(shareLink));
         }
-
-        // 3) 第三方候选接口池（云端配置，云端不可用时回退本地默认）
-        final List<String> peers = RemoteConfig.douyinPeers();
-        int split = Math.min(9, peers.size());
-        List<ParserTask> wave1 = new ArrayList<>();
-        for (int i = 0; i < split; i++) {
-            final String base = peers.get(i);
-            wave1.add(() -> fromGeneric(base, shareLink));
-        }
-        if (!wave1.isEmpty()) {
-            r = race(wave1, 8000);
-            if (r != null) {
+        if (!official.isEmpty()) {
+            Result r = race(official, 6000);
+            if (r != null && r.hasUsable()) {
                 putCache(cacheKey, r);
                 return r;
             }
         }
-        List<ParserTask> wave2 = new ArrayList<>();
-        for (int i = split; i < peers.size(); i++) {
-            final String base = peers.get(i);
-            wave2.add(() -> fromGeneric(base, shareLink));
-        }
-        if (!wave2.isEmpty()) {
-            r = race(wave2, 8000);
-            if (r != null) {
-                putCache(cacheKey, r);
-                return r;
+
+        if (!shareLink.isEmpty()) {
+            // 4) 第三方候选接口池（云端配置，云端不可用时回退本地默认）
+            final List<String> peers = RemoteConfig.douyinPeers();
+            int split = Math.min(9, peers.size());
+            List<ParserTask> wave1 = new ArrayList<>();
+            for (int i = 0; i < split; i++) {
+                final String base = peers.get(i);
+                wave1.add(() -> fromGeneric(base, shareLink));
+            }
+            if (!wave1.isEmpty()) {
+                Result r = race(wave1, 8000);
+                if (r != null && r.hasUsable()) {
+                    putCache(cacheKey, r);
+                    return r;
+                }
+            }
+            List<ParserTask> wave2 = new ArrayList<>();
+            for (int i = split; i < peers.size(); i++) {
+                final String base = peers.get(i);
+                wave2.add(() -> fromGeneric(base, shareLink));
+            }
+            if (!wave2.isEmpty()) {
+                Result r = race(wave2, 8000);
+                if (r != null && r.hasUsable()) {
+                    putCache(cacheKey, r);
+                    return r;
+                }
             }
         }
         throw new Exception("解析失败：抖音没返回数据");
@@ -264,6 +315,110 @@ public class DouyinParser {
     }
 
 
+    // ===================== 抖音新分享码 / 长文章口令 =====================
+
+    /** 从整段分享文案里提取口令令牌；普通链接分享或闲聊返回空串。 */
+    public static String shareToken(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String s = text.trim();
+        Matcher m = SHARE_DECOR.matcher(s);
+        if (m.find()) return m.group(1);
+        m = SHARE_ARTICLE_PHRASE.matcher(s);
+        if (m.find()) return sanitizeToken(m.group(1));
+        // 兜底：只认“阅读文章”这句固定文案后面紧跟的英文数字令牌
+        int at = s.indexOf("阅读文章");
+        if (at >= 0) {
+            Matcher t = Pattern.compile("[A-Za-z0-9_+/=%-]{8,256}").matcher(s.substring(at + 4));
+            if (t.find()) return sanitizeToken(t.group());
+        }
+        return "";
+    }
+
+    private static String sanitizeToken(String t) {
+        if (t == null) return "";
+        String v = t.trim().replaceAll("[^A-Za-z0-9_+/=%\\-]+$", "");
+        return v.length() >= 6 ? v : "";
+    }
+
+    /** 是否包含可解析的抖音链接或新分享口令（用于输入框/剪贴板校验，不做网络请求）。 */
+    public static boolean hasDouyinContent(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        if (!firstLink(text).isEmpty()) return true;
+        return !shareToken(text).isEmpty();
+    }
+
+    /** 给输入框/保存逻辑用的最佳输入：有 URL 用 URL，没有 URL 但含口令就保留整段口令 */
+    public static String bestInput(String text) {
+        String link = firstLink(text);
+        if (!link.isEmpty()) return link;
+        if (!shareToken(text).isEmpty()) return text == null ? "" : text.trim();
+        return "";
+    }
+
+    /**
+     * 官方 share-carrier 接口把 App 内分享口令换成作品深链，再取 item_id。
+     * 实测长文章口令（即可阅读文章 ŠŠ...^^）会返回 aweme://article/detail?item_id=...
+     */
+    public static String resolveShareCode(String token) {
+        if (token == null || token.trim().isEmpty()) return "";
+        String code = token.trim();
+        String enc;
+        try {
+            enc = URLEncoder.encode(code, "UTF-8");
+        } catch (Exception e) {
+            enc = code;
+        }
+        String[] hosts = {"https://api5-normal-c-hl.amemv.com", "https://aweme.snssdk.com"};
+        String[] types = {"3", "4", "5", "6"};
+        for (String ct : types) {
+            boolean rejected = false;
+            for (String host : hosts) {
+                HttpURLConnection c = null;
+                try {
+                    String api = host + "/aweme/share/carrier/parse/?carrier_type=" + ct
+                            + "&code_info=" + enc + "&aid=1128";
+                    c = (HttpURLConnection) new URL(api).openConnection();
+                    c.setConnectTimeout(4500);
+                    c.setReadTimeout(5000);
+                    c.setRequestProperty("User-Agent", API_UA);
+                    c.setRequestProperty("Referer", "https://www.douyin.com/");
+                    c.setRequestProperty("Accept", "application/json,text/plain,*/*");
+                    String body = read(c);
+                    JSONObject j = new JSONObject(body);
+                    int status = j.optInt("status_code", -1);
+                    JSONObject data = j.optJSONObject("data");
+                    String schema = data == null ? "" : data.optString("schema", "");
+                    if (status == 0 && !schema.isEmpty()) {
+                        String id = idFromSchema(schema);
+                        if (!id.isEmpty()) return id;
+                    }
+                    String msg = data == null ? "" : data.optString("message", "");
+                    if (status == 100001 && msg != null
+                            && (msg.contains("check_no_pass") || msg.contains("not pass"))) {
+                        rejected = true;
+                        break;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+            if (rejected) return "";
+        }
+        return "";
+    }
+
+    private static String idFromSchema(String schema) {
+        if (schema == null || schema.isEmpty()) return "";
+        Matcher m = SCHEMA_ID.matcher(schema);
+        if (m.find()) {
+            String id = m.group(1) != null ? m.group(1) : m.group(2);
+            if (id != null && !id.isEmpty()) return id;
+        }
+        Matcher v = VIDEO_ID.matcher(schema);
+        return v.find() ? v.group(1) : "";
+    }
+
     /** 从分享文案里取第一条链接（允许没有 http 前缀那种） */
     public static String firstLink(String text) {
         if (text == null) return "";
@@ -274,7 +429,7 @@ public class DouyinParser {
         return "";
     }
 
-    /** 直接拿作品 id；短链会跟一次跳转（网络操作，别放主线程） */
+    /** 直接拿作品 id；短链会跟一次跳转，新分享口令会走官方 carrier 接口（网络操作，别放主线程） */
     public static String extractId(String text) {
         String link = firstLink(text);
         String id = "";
@@ -287,12 +442,16 @@ public class DouyinParser {
             if (im.find()) id = im.group(1);
         }
         if (!id.isEmpty()) return id;
-        if (link.isEmpty()) return "";
-        try {
-            return resolveId(link);
-        } catch (Exception e) {
-            return "";
+        if (!link.isEmpty()) {
+            try {
+                id = resolveId(link);
+                if (!id.isEmpty()) return id;
+            } catch (Exception ignored) {
+            }
         }
+        String token = shareToken(text);
+        if (!token.isEmpty()) return resolveShareCode(token);
+        return "";
     }
 
     /** 短链先跟一次跳转，把作品 id 掏出来 */
@@ -346,6 +505,41 @@ public class DouyinParser {
         return fromItem(items.getJSONObject(0));
     }
 
+    /**
+     * 官方匿名详情接口（open.douyin.com Origin 公开契约，无需签名/Cookie）：
+     * 实测普通视频、图集、长文章都能取到；图集会给出 21 张图 + 直接 mp3 配乐，
+     * 长文章给出 article_info（标题/正文）和 music.play_url 直接 mp3。
+     */
+    public static JSONObject detailItem(String id) throws Exception {
+        if (id == null || id.trim().isEmpty()) return null;
+        String body = getDouyinApi("https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id="
+                + URLEncoder.encode(id.trim(), "UTF-8") + "&aid=6383");
+        if (body == null || body.trim().isEmpty()) return null;
+        JSONObject j = new JSONObject(body);
+        return j.optJSONObject("aweme_detail");
+    }
+
+    private static Result fromDetailApi(String id) throws Exception {
+        JSONObject detail = detailItem(id);
+        if (detail == null) return null;
+        return fromItem(detail);
+    }
+
+    private static String getDouyinApi(String api) throws Exception {
+        // 必须带 Origin: https://open.douyin.com，否则返回 403；用 OkHttp 保证受限头一定发得出去
+        Request req = new Request.Builder().url(api)
+                .header("User-Agent", API_UA)
+                .header("Referer", "https://open.douyin.com/")
+                .header("Origin", "https://open.douyin.com")
+                .header("Accept-Language", "zh-CN,zh;q=0.8,zh-TW;q=0.7,zh-HK;q=0.5,en-US;q=0.3,en;q=0.2")
+                .header("Accept", "application/json,text/plain,*/*")
+                .build();
+        try (Response r = API_HTTP.newCall(req).execute()) {
+            if (!r.isSuccessful() || r.body() == null) return "";
+            return r.body().string();
+        }
+    }
+
     private static Result fromItemInfo(String id) throws Exception {
         String body = get("https://www.iesdouyin.com/web/api/v2/aweme/iteminfo/?item_ids=" + id);
         JSONObject j = new JSONObject(body);
@@ -367,6 +561,13 @@ public class DouyinParser {
     private static Result fromItem(JSONObject item) {
         Result r = new Result();
         r.title = item.optString("desc", "抖音视频").trim();
+        JSONObject articleInfo = item.optJSONObject("article_info");
+        if (articleInfo != null) {
+            String at = articleInfo.optString("article_title", "").trim();
+            if (!at.isEmpty()) r.title = at;
+            String ac = articleInfo.optString("article_content", "");
+            if (!ac.isEmpty() || !articleInfo.optString("article_id", "").isEmpty()) r.article = true;
+        }
         if (r.title.isEmpty()) r.title = "抖音视频";
         JSONObject author = item.optJSONObject("author");
         if (author != null) r.author = author.optString("nickname", "");
@@ -380,6 +581,7 @@ public class DouyinParser {
             }
         }
 
+        String directMusic = "";
         JSONObject video = item.optJSONObject("video");
         if (video != null) {
             JSONObject cov = video.optJSONObject("cover");
@@ -394,7 +596,9 @@ public class DouyinParser {
                     JSONObject br = brs.optJSONObject(i);
                     if (br == null) continue;
                     JSONObject pa = br.optJSONObject("play_addr");
-                    String u = clean(firstUrl(pa == null ? null : pa.optJSONArray("url_list")));
+                    String raw = firstUrl(pa == null ? null : pa.optJSONArray("url_list"));
+                    if (isAudioLike(raw)) continue;
+                    String u = clean(raw);
                     if (u == null || u.isEmpty()) continue;
                     String gear = br.optString("gear_name", "");
                     String label = gearName(gear, br.optInt("bit_rate", 0));
@@ -402,13 +606,20 @@ public class DouyinParser {
                 }
             }
             JSONObject pa = video.optJSONObject("play_addr");
-            String plain = clean(firstUrl(pa == null ? null : pa.optJSONArray("url_list")));
-            if (plain != null && !plain.isEmpty() && !hasUrl(r.videos, plain)) {
-                r.videos.add(0, new Quality("原画 · 无水印", plain));
+            String da = directAudioFromPlayAddr(pa);
+            if (!da.isEmpty()) directMusic = da;
+            String rawPlain = firstUrl(pa == null ? null : pa.optJSONArray("url_list"));
+            // 图集/文章里 play_addr 常被伪装成 playwm?video_id=...mp3，绝不能当视频下载
+            if (!isAudioLike(rawPlain)) {
+                String plain = clean(rawPlain);
+                if (plain != null && !plain.isEmpty() && !hasUrl(r.videos, plain)) {
+                    r.videos.add(0, new Quality("原画 · 无水印", plain));
+                }
             }
             JSONObject dl = video.optJSONObject("download_addr");
-            String dlUrl = clean(firstUrl(dl == null ? null : dl.optJSONArray("url_list")));
-            if (dlUrl != null && !dlUrl.isEmpty() && !hasUrl(r.videos, dlUrl)) {
+            String dlRaw = firstUrl(dl == null ? null : dl.optJSONArray("url_list"));
+            String dlUrl = clean(dlRaw);
+            if (!isAudioLike(dlRaw) && dlUrl != null && !dlUrl.isEmpty() && !hasUrl(r.videos, dlUrl)) {
                 r.videos.add(new Quality("下载档", dlUrl));
             }
         }
@@ -421,6 +632,7 @@ public class DouyinParser {
         JSONObject music = item.optJSONObject("music");
         if (music == null) music = item.optJSONObject("muisic");
         readMusic(music, r);
+        if (r.musicUrl.isEmpty() && !directMusic.isEmpty()) r.musicUrl = directMusic;
         if (r.musicUrl.isEmpty()) {
             for (String k : new String[]{"music_url", "musicUrl", "muisic", "bgm", "bgm_url"}) {
                 String mu = clean(item.optString(k, ""));
@@ -433,10 +645,76 @@ public class DouyinParser {
         return r;
     }
 
+    /** play_addr 是否是音频：直接 mp3/m4a，或 playwm 包装里套着音频直链 */
+    private static boolean isAudioLike(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        if (s.isEmpty()) return false;
+        if (isMusicUrl(s)) return true;
+        return !unwrapAudioUrl(s).isEmpty();
+    }
+
+    /** 把 aweme/v1/play?video_id=https%3A%2F%2F...mp3 这类包装还原成音频直链 */
+    public static String unwrapAudioUrl(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        int idx = s.indexOf("video_id=");
+        if (idx < 0) return "";
+        String inner = s.substring(idx + 9);
+        int amp = inner.indexOf('&');
+        if (amp >= 0) inner = inner.substring(0, amp);
+        try {
+            inner = java.net.URLDecoder.decode(inner, "UTF-8");
+        } catch (Exception ignored) {
+        }
+        if (isMusicUrl(inner)) return clean(inner);
+        return "";
+    }
+
+    /** 从 play_addr 里取背景音乐直链（优先 uri，其次 url_list / 包装解出）；没有返回空串 */
+    public static String directAudioFromPlayAddr(JSONObject pa) {
+        if (pa == null) return "";
+        String uri = clean(pa.optString("uri", ""));
+        if (isMusicUrl(uri)) return uri;
+        JSONArray arr = pa.optJSONArray("url_list");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String raw = arr.optString(i, "");
+                if (isMusicUrl(clean(raw))) return clean(raw);
+                String inner = unwrapAudioUrl(raw);
+                if (!inner.isEmpty()) return inner;
+            }
+        }
+        String inner = unwrapAudioUrl(pa.optString("uri", ""));
+        return inner;
+    }
+
+    /** 从 play_addr 里取真正的视频直链；如果它其实是配乐 mp3 则返回空串 */
+    public static String videoFromPlayAddr(JSONObject pa) {
+        if (pa == null) return "";
+        JSONArray arr = pa.optJSONArray("url_list");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String raw = arr.optString(i, "");
+                if (isAudioLike(raw)) continue;
+                String u = clean(raw);
+                if (!u.isEmpty()) return u;
+            }
+        }
+        String rawUri = pa.optString("uri", "");
+        if (isAudioLike(rawUri)) return "";
+        String u = clean(rawUri);
+        return isAudioUrlPath(u) ? "" : u;
+    }
+
+    private static boolean isAudioUrlPath(String u) {
+        return isMusicUrl(u);
+    }
+
     // ===================== 配乐（背景音乐）解析：只下载 BGM 用 =====================
 
     /** 配乐音频直链判定：ies-music 路径 / 常见音频后缀，且不是视频 */
-    private static boolean isMusicUrl(String u) {
+    public static boolean isMusicUrl(String u) {
         if (u == null) return false;
         String s = u.trim().toLowerCase(Locale.ROOT);
         if (s.isEmpty() || !(s.startsWith("http://") || s.startsWith("https://"))) return false;
@@ -678,7 +956,13 @@ public class DouyinParser {
         JSONObject video = img.optJSONObject("video");
         if (video != null) {
             JSONObject pa = video.optJSONObject("play_addr");
-            String u = clean(firstUrl(pa == null ? null : pa.optJSONArray("url_list")));
+            String raw = firstUrl(pa == null ? null : pa.optJSONArray("url_list"));
+            if (isAudioLike(raw)) {
+                String da = directAudioFromPlayAddr(pa);
+                if (!da.isEmpty() && (r.musicUrl == null || r.musicUrl.isEmpty())) r.musicUrl = da;
+                return;
+            }
+            String u = clean(raw);
             if (!u.isEmpty() && !hasUrl(r.videos, u)) r.videos.add(new Quality("实况动图", u));
         }
     }
@@ -704,7 +988,7 @@ public class DouyinParser {
     }
 
     /** 去水印：playwm → play，并尽量要求 watermark=0；同时堵掉 JSON null 被解析成字符串 "null" 的情况 */
-    private static String clean(String url) {
+    public static String clean(String url) {
         if (url == null) return "";
         String u = url.trim();
         if (!validUrl(u)) return "";

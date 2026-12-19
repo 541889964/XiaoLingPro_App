@@ -90,6 +90,12 @@ public final class DouyinAudioFetcher {
     public static boolean fetch(String rawUrl, File out, Stage cb) throws Exception {
         if (out == null) throw new IOException("输出文件为空");
         String url = normalize(rawUrl);
+        // 图集/长文章的 play_addr 常直接给 mp3/m4a 音频直链：跳过 MP4 探针，直接整段下载
+        if (isDirectAudio(url)) {
+            stage(cb, "正在下载背景音乐音频…");
+            downloadFull(url, out, cb);
+            return false;
+        }
         Probe p = probe(url);
         if (p.range && p.total >= 1024L * 1024L) {
             try {
@@ -101,6 +107,17 @@ public final class DouyinAudioFetcher {
         }
         downloadFull(url, out, cb);
         return false;
+    }
+
+    private static boolean isDirectAudio(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(Locale.ROOT);
+        int q = u.indexOf('?');
+        if (q >= 0) u = u.substring(0, q);
+        if (u.endsWith(".mp4") || u.contains("douyinvod") || u.contains("video/tos")) return false;
+        return u.endsWith(".mp3") || u.endsWith(".m4a") || u.endsWith(".aac")
+                || u.endsWith(".wav") || u.endsWith(".flac") || u.endsWith(".ogg")
+                || u.contains("/ies-music/") || u.contains("ies-music-hj");
     }
 
     /** 强制整段下载（稀疏文件读取失败时的兜底）。 */

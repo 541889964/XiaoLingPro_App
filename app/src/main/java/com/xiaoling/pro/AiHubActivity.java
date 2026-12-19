@@ -507,7 +507,7 @@ public class AiHubActivity extends AppCompatActivity {
             if (cd == null || cd.getItemCount() == 0) return "";
             CharSequence cs = cd.getItemAt(0).coerceToText(this);
             String raw = cs == null ? "" : cs.toString();
-            if (raw.contains("douyin.com") || raw.contains("iesdouyin.com")) return raw;
+            if (DouyinParser.hasDouyinContent(raw)) return raw;
             return "";
         } catch (Exception e) {
             return "";
@@ -540,7 +540,7 @@ public class AiHubActivity extends AppCompatActivity {
 
         // 抖音解析：明确说“解析抖音链接”时只提取并保存背景音乐，不交给 AI 去识曲/找歌
         if (DouyinBgmSaver.isParseRequest(t)) {
-            String link = DouyinParser.firstLink(t);
+            String link = DouyinParser.bestInput(t);
             if (link == null || link.isEmpty()) link = readClipboardForParse();
             etInput.setText("");
             welcomePanel.setVisibility(View.GONE);
@@ -551,7 +551,7 @@ public class AiHubActivity extends AppCompatActivity {
             final TextView linkBubble = addBubble("assistant", "");
             scrollBottom(true);
             if (link == null || link.isEmpty()) {
-                String tip = "剪贴板里没有找到抖音链接，先复制抖音分享链接再叫我解析";
+                String tip = "剪贴板里没有找到抖音链接或口令，先复制抖音分享内容再叫我解析";
                 linkBubble.setText(tip);
                 AiChatStore.append(this, "assistant", tip);
                 scrollBottom(true);

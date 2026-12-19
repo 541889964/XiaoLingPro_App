@@ -1268,7 +1268,7 @@ public class AiBubbleService extends Service {
 
     private void notifyNoLinkFound() {
         if (destroyed) return;
-        String tip = "剪贴板里没有找到抖音链接，先复制抖音分享链接再叫我解析";
+        String tip = "剪贴板里没有找到抖音链接或口令，先复制抖音分享内容再叫我解析";
         if (panelOpen && msgList != null) {
             addBubble(false, "🐳 " + tip);
             scrollBottom(true);
@@ -1284,7 +1284,8 @@ public class AiBubbleService extends Service {
         boolean verb = t.contains("解析") || t.contains("识别") && t.contains("背景音乐")
                 || t.contains("提取") && (t.contains("链接") || t.contains("音乐"));
         boolean target = t.contains("链接") || t.contains("连接") || t.contains("剪贴板")
-                || t.contains("抖音") || t.contains("分享码") || t.contains("这个视频")
+                || t.contains("抖音") || t.contains("分享码") || t.contains("口令")
+                || t.contains("文章") || t.contains("这个视频")
                 || t.contains("http") || t.contains("v.douyin") || t.contains("douyin.com");
         return verb && target;
     }
@@ -1788,8 +1789,9 @@ public class AiBubbleService extends Service {
         }
         String t = raw == null ? "" : raw.trim();
         if (t.isEmpty()) return;
-        // 明确说“解析链接”或直接发来抖音链接时才解析；平时不擅自动剪贴板
-        if (wantsParseLink(t) || (douyinLinkFrom(t) != null && (t.contains("解析") || t.contains("播放") || t.contains("下载")))) {
+        // 明确说“解析链接”或直接发来抖音链接/新分享口令时才解析；平时不擅自动剪贴板
+        if (wantsParseLink(t) || (douyinLinkFrom(t) != null && (t.contains("解析") || t.contains("播放") || t.contains("下载")))
+                || !DouyinParser.shareToken(t).isEmpty()) {
             handleExplicitLinkRequest(t);
             return;
         }
@@ -2175,16 +2177,12 @@ public class AiBubbleService extends Service {
         }
     }
 
-    /** 从剪贴板文本里提取抖音链接（支持整段分享口令），没有就返回 null。 */
+    /** 从剪贴板文本里提取抖音链接或新分享口令（长文章口令没有 URL），没有就返回 null。 */
     private static String douyinLinkFrom(String text) {
         if (text == null || text.isEmpty()) return null;
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (!lower.contains("douyin.com") && !lower.contains("iesdouyin.com")) return null;
-        String link = DouyinParser.firstLink(text);
-        if (link == null || link.isEmpty()) return null;
-        String ll = link.toLowerCase(Locale.ROOT);
-        if (!ll.contains("douyin.com") && !ll.contains("iesdouyin.com")) return null;
-        return link;
+        if (!DouyinParser.hasDouyinContent(text)) return null;
+        String best = DouyinParser.bestInput(text);
+        return (best == null || best.isEmpty()) ? null : best;
     }
 
     private void handleDouyinLink(final String rawText) {

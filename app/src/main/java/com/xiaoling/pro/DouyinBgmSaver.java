@@ -28,16 +28,19 @@ public final class DouyinBgmSaver {
                 || (t.contains("提取") && (t.contains("链接") || t.contains("音乐") || t.contains("背景")))
                 || (t.contains("保存") && t.contains("背景音乐"));
         boolean target = t.contains("链接") || t.contains("连接") || t.contains("剪贴板")
-                || t.contains("抖音") || t.contains("分享码") || t.contains("这个视频")
+                || t.contains("抖音") || t.contains("分享码") || t.contains("口令")
+                || t.contains("文章") || t.contains("这个视频")
                 || t.contains("http") || t.contains("v.douyin") || t.contains("douyin.com");
         if (verb && target) return true;
-        // 直接把抖音链接发过来，也算明确要解析
-        return DouyinParser.firstLink(t).toLowerCase(Locale.ROOT).contains("douyin.com");
+        // 直接把抖音链接 / 整段新分享口令发过来，也算明确要解析
+        String link = DouyinParser.firstLink(text);
+        if (!link.isEmpty() && link.toLowerCase(Locale.ROOT).contains("douyin.com")) return true;
+        return !DouyinParser.shareToken(text).isEmpty();
     }
 
     public static void save(final Context ctx, final String rawText, final Callback cb) {
         if (ctx == null || rawText == null || rawText.trim().isEmpty()) {
-            if (cb != null) cb.onError("没有收到抖音链接");
+            if (cb != null) cb.onError("没有收到抖音链接或分享口令");
             return;
         }
         final Context app = ctx.getApplicationContext();
@@ -94,7 +97,7 @@ public final class DouyinBgmSaver {
                     return;
                 }
                 if (!DouyinAudioExtractor.canUse(videoUrl)) {
-                    main.post(() -> { if (cb != null) cb.onError("这条内容没有可提取的背景音乐音频（图集或纯图片不提供配乐）"); });
+                    main.post(() -> { if (cb != null) cb.onError("这条内容没有可提取的背景音乐音频（如果口令过期，重新复制一次再试）"); });
                     return;
                 }
                 main.post(() -> { if (cb != null) cb.onStage("正在把作品里的背景音乐提取成音频文件…"); });

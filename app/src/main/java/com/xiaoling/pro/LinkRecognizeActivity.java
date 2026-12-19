@@ -110,7 +110,7 @@ public class LinkRecognizeActivity extends Activity {
         head.addView(tag);
         root.addView(head);
 
-        TextView sub = Icons.label(this, "复制抖音分享口令 → 先查汽水音乐，再多引擎识别背景音乐", 12f, 0x99F7F0EB);
+        TextView sub = Icons.label(this, "复制抖音分享口令/文章口令 → 先查汽水音乐，再多引擎识别背景音乐", 12f, 0x99F7F0EB);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Icons.dp(this, 52);
@@ -136,7 +136,7 @@ public class LinkRecognizeActivity extends Activity {
         Icons.bold(gTitle);
         guideCard.addView(gTitle);
         TextView gBody = Icons.label(this,
-                "① 抖音里点「分享」→「复制链接」，复制整段口令也可以\n"
+                "① 抖音里点「分享」→「复制链接」，整段口令或文章口令也可以\n"
                 + "② 回到这里会自动读取剪贴板；也可以手动粘贴到下面\n"
                 + "③ 点「开始识曲」，认出后点「播放这首歌」",
                 11.5f, 0xCCF7F0EB);
@@ -196,8 +196,8 @@ public class LinkRecognizeActivity extends Activity {
                 return;
             }
             input.setText(t);
-            if (!SongRecognize.firstUrl(t).isEmpty()) startRecognize();
-            else toast("剪贴板里没有找到链接");
+            if (SongRecognize.hasDouyinInput(t)) startRecognize();
+            else toast("剪贴板里没有找到抖音链接或口令");
         });
         tools.addView(btnRead, rlp);
         card.addView(tools);
@@ -416,8 +416,7 @@ public class LinkRecognizeActivity extends Activity {
         // Android 10+ 只有页面真正拿到焦点后才能读剪贴板，放在这里才不会读到空
         String clip = readClipboard();
         if (clip == null || clip.trim().isEmpty()) return;
-        String url = SongRecognize.firstUrl(clip);
-        if (url.isEmpty()) return;
+        if (!SongRecognize.hasDouyinInput(clip)) return;
         if (input.getText() == null || input.getText().toString().trim().isEmpty()) input.setText(clip);
         String lower = clip.toLowerCase();
         if (!running && !autoTried && (lower.contains("douyin") || lower.contains("iesdouyin") || clip.contains("抖音"))) {
@@ -431,13 +430,13 @@ public class LinkRecognizeActivity extends Activity {
 
     private void saveBgmOnly() {
         String text = input.getText() == null ? "" : input.getText().toString().trim();
-        if (SongRecognize.firstUrl(text).isEmpty()) {
+        if (!SongRecognize.hasDouyinInput(text)) {
             String clip = readClipboard();
-            if (clip != null && !SongRecognize.firstUrl(clip).isEmpty()) {
+            if (clip != null && SongRecognize.hasDouyinInput(clip)) {
                 text = clip;
                 input.setText(clip);
             } else {
-                toast("先粘贴抖音链接 / 分享口令，或先复制抖音分享链接");
+                toast("先粘贴抖音链接 / 分享口令，或先复制抖音分享内容");
                 return;
             }
         }
@@ -541,8 +540,8 @@ public class LinkRecognizeActivity extends Activity {
     private void startRecognize() {
         if (running) return;
         String text = input.getText() == null ? "" : input.getText().toString().trim();
-        if (SongRecognize.firstUrl(text).isEmpty()) {
-            showStatus("没找到链接，请先粘贴抖音分享口令或短链", true);
+        if (!SongRecognize.hasDouyinInput(text)) {
+            showStatus("没找到链接或口令，请先粘贴抖音分享文案", true);
             return;
         }
         Haptics.tap(this);

@@ -3178,8 +3178,8 @@ public class MainActivity extends AppCompatActivity {
             }
             CharSequence t = cm.getPrimaryClip().getItemAt(0).getText();
             if (t == null) return;
-            String link = DouyinParser.firstLink(t.toString());
-            etLink.setText(link.isEmpty() ? t.toString() : link);
+            String parsed = DouyinParser.bestInput(t.toString());
+            etLink.setText(parsed.isEmpty() ? t.toString() : parsed);
             toast("已读取剪贴板");
         } catch (Exception e) {
             toast("读取剪贴板失败");
@@ -3523,7 +3523,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (r.videos == null || r.videos.isEmpty()) {
-            toast("这条是图集/图片，没有可提取的背景音乐音频");
+            toast("这条内容没有可提取的背景音乐音频");
             return;
         }
         final String title = r.musicTitle == null || r.musicTitle.trim().isEmpty()
@@ -3588,11 +3588,11 @@ public class MainActivity extends AppCompatActivity {
         String raw = etLink == null ? "" : etLink.getText().toString();
         List<String> links = new ArrayList<>();
         for (String piece : raw.split("[\\n,，;；]")) {
-            String l = DouyinParser.firstLink(piece.trim());
+            String l = DouyinParser.bestInput(piece.trim());
             if (!l.isEmpty() && !links.contains(l)) links.add(l);
         }
         if (links.isEmpty()) {
-            toast("没识别到链接，可逐行粘贴多条分享口令");
+            toast("没识别到链接或口令，可逐行粘贴多条分享文案");
             return;
         }
         if (links.size() == 1) {
@@ -4150,8 +4150,9 @@ public class MainActivity extends AppCompatActivity {
             if (cm == null || !cm.hasPrimaryClip()) return;
             CharSequence t = cm.getPrimaryClip().getItemAt(0).getText();
             if (t == null) return;
-            String link = DouyinParser.firstLink(t.toString());
-            if (!link.isEmpty()) etLink.setText(link);
+            String parsed = DouyinParser.bestInput(t.toString());
+            if (parsed.isEmpty()) parsed = t.toString().trim();
+            if (DouyinParser.hasDouyinContent(parsed)) etLink.setText(parsed);
         } catch (Exception ignored) {
         }
     }
@@ -4204,18 +4205,19 @@ public class MainActivity extends AppCompatActivity {
             btnAudioOnly.setText("解析完成后可「只下载背景音乐」");
         }
         new Thread(() -> {
-            final String id = DouyinParser.extractId(raw);
+            final String input = DouyinParser.bestInput(raw);
             final String link = DouyinParser.firstLink(raw);
-            lastRawLink = link;
-            if (link.isEmpty()) {
+            final String id = DouyinParser.extractId(raw);
+            lastRawLink = input.isEmpty() ? raw.trim() : input;
+            if (input.isEmpty()) {
                 parsing = false;
                 ui.post(() -> showParseFail(
-                        "没找到作品链接 · 在抖音里「分享 → 复制链接」，整段贴过来就行"));
+                        "没找到作品链接或口令 · 在抖音里「分享 → 复制链接」，整段贴过来就行"));
                 releaseLatch(latch);
                 return;
             }
-            if (etLink != null && !raw.equals(link)) {
-                ui.post(() -> etLink.setText(link));
+            if (etLink != null && !raw.equals(input)) {
+                ui.post(() -> etLink.setText(input));
             }
             try {
                 DouyinParser.Result pr = DouyinParser.parse(raw);
@@ -4255,11 +4257,12 @@ public class MainActivity extends AppCompatActivity {
         AiMemory.recordParsed(this, r.title);
 
         boolean usable = r.hasUsable();
-        btnParseDl.setVisibility(usable ? View.VISIBLE : View.GONE);
-        btnParseWall.setVisibility(usable ? View.VISIBLE : View.GONE);
+        boolean hasMedia = !r.videos.isEmpty() || r.isImageSet();
+        btnParseDl.setVisibility(hasMedia ? View.VISIBLE : View.GONE);
+        btnParseWall.setVisibility(hasMedia ? View.VISIBLE : View.GONE);
         btnParseFav.setVisibility(View.VISIBLE);
         btnParseCover.setVisibility(r.cover != null && !r.cover.isEmpty() ? View.VISIBLE : View.GONE);
-        btnParseAudio.setVisibility(usable ? View.VISIBLE : View.GONE);
+        btnParseAudio.setVisibility(hasMedia ? View.VISIBLE : View.GONE);
         if (btnAudioOnly != null) {
             btnAudioOnly.setVisibility(View.VISIBLE);
             btnAudioOnly.setEnabled(usable || !r.images.isEmpty() || !r.gifs.isEmpty());
@@ -4270,6 +4273,17 @@ public class MainActivity extends AppCompatActivity {
             btnParsePlay.setVisibility(View.GONE);
             btnParseQuality.setVisibility(View.GONE);
             showParseFail("解析到作品，但没拿到下载地址 · 多半是链接过期了");
+            return;
+        }
+        if (!hasMedia) {
+            // 长文章 / 纯音频内容：没有视频图集可下，只保留「只下载背景音乐」
+            btnParsePlay.setVisibility(View.GONE);
+            btnParseQuality.setVisibility(View.GONE);
+            hideGallery();
+            boolean hasBgm = r.musicUrl != null && !r.musicUrl.trim().isEmpty();
+            tvParseStatus.setText(hasBgm
+                    ? "已解析文章 · 点下方「只下载背景音乐」保存配乐"
+                    : "已解析文章 · 这条内容没有背景音乐");
             return;
         }
         if (r.isImageSet()) {
@@ -4374,8 +4388,10 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder("已解析：");
         sb.append(r.title);
         if (!r.author.isEmpty()) sb.append(" · @").append(r.author);
-        if (r.isImageSet()) sb.append(" · 图集 ").append(r.images.size()).append(" 张");
+        if (r.article) sb.append(" · 文章");
+        else if (r.isImageSet()) sb.append(" · 图集 ").append(r.images.size()).append(" 张");
         else if (r.videos.size() > 1) sb.append(" · ").append(r.videos.size()).append(" 个清晰度");
+        else if (r.videos.isEmpty()) sb.append(" · 纯音频");
         else sb.append(" · 已去水印");
         if (!r.musicTitle.isEmpty()) sb.append(" · 配乐 ").append(r.musicTitle);
         else if (r.musicUrl != null && !r.musicUrl.isEmpty()) sb.append(" · 配乐已就绪");
