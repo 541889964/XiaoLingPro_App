@@ -79,16 +79,6 @@ public class AiBubbleService extends Service {
     private Runnable captionHideRunnable;
     private int captionWidth;
 
-    // 桌宠旁的迷你音乐控制条：上一首 / 播放暂停 / 下一首（有歌时自动出现，不占屏幕）
-    private LinearLayout petBar;
-    private WindowManager.LayoutParams petBarLp;
-    private ImageView petBarPlay;
-    private TextView petBarTitle;
-    private boolean petBarAttached = false;
-    private boolean shotHidPetBar = false;
-    private BroadcastReceiver musicBarReceiver;
-    private int petBarWidth;
-
     // 桌宠触摸/拖动
     private boolean petHoldStarted = false;
     private boolean petStopOnRelease = false;
@@ -231,8 +221,6 @@ public class AiBubbleService extends Service {
         registerShotReceiver();
         initPetPowerState();
         addPet();
-        registerMusicBarReceiver();
-        refreshPetBar();
         startPetForeground();
         prewarmRecognizer();
     }
@@ -640,7 +628,6 @@ public class AiBubbleService extends Service {
         } catch (Exception ignored) {
         }
         savePetPos();
-        updatePetBarPosition();
     }
 
     public void setPetHidden(boolean hide) {
@@ -658,7 +645,6 @@ public class AiBubbleService extends Service {
                 } catch (Exception ignored) {
                 }
                 hideCaption();
-                hidePetBar();
             } else {
                 pet.setAnimated(true);
                 applyPetSize();
@@ -672,8 +658,7 @@ public class AiBubbleService extends Service {
                     wm.updateViewLayout(pet, petLp);
                 } catch (Exception ignored) {
                 }
-                refreshPetBar();
-            }
+                    }
             applyPetPowerMode();
         });
     }
@@ -934,7 +919,6 @@ public class AiBubbleService extends Service {
             }
         }
         captionAttached = false;
-        updatePetBarPosition();
     }
 
     /** 设置里切了气泡大小：浮层气泡实时缩放、变宽，不打断当前显示。 */
@@ -960,7 +944,6 @@ public class AiBubbleService extends Service {
     }
 
     private void updateCaptionPosition() {
-        updatePetBarPosition();
         if (!captionAttached || captionView == null || captionLp == null || petLp == null || petSize <= 0) return;
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
@@ -983,254 +966,6 @@ public class AiBubbleService extends Service {
             wm.updateViewLayout(captionView, captionLp);
         } catch (Exception ignored) {
         }
-    }
-
-    // ==================== 桌宠迷你音乐控制条 ====================
-
-    private void registerMusicBarReceiver() {
-        if (musicBarReceiver != null) return;
-        musicBarReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (destroyed) return;
-                ui.post(() -> {
-                    if (!destroyed) refreshPetBar();
-                });
-            }
-        };
-        try {
-            IntentFilter f = new IntentFilter(MusicService.ACTION_STATE);
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(musicBarReceiver, f, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                registerReceiver(musicBarReceiver, f);
-            }
-        } catch (Throwable t) {
-            musicBarReceiver = null;
-        }
-    }
-
-    private void unregisterMusicBarReceiver() {
-        if (musicBarReceiver != null) {
-            try {
-                unregisterReceiver(musicBarReceiver);
-            } catch (Throwable ignored) {
-            }
-            musicBarReceiver = null;
-        }
-    }
-
-    private ImageView petBarButton(String icon, String desc, final Runnable click) {
-        ImageView iv = new ImageView(this);
-        int s = dp(32);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
-        iv.setLayoutParams(lp);
-        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setPadding(dp(6), dp(6), dp(6), dp(6));
-        Icons.set(iv, icon, Icons.TEXT);
-        iv.setContentDescription(desc);
-        iv.setOnClickListener(v -> {
-            Haptics.tap(this);
-            click.run();
-        });
-        return iv;
-    }
-
-    private void ensurePetBar() {
-        if (petBar != null) return;
-        int sw = getResources().getDisplayMetrics().widthPixels;
-        petBarWidth = Math.min(dp(228), Math.max(dp(156), sw - dp(16)));
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), 0, dp(6), 0);
-        Glass.apply(bar, 24f);
-
-        ImageView note = new ImageView(this);
-        int ns = dp(16);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ns, ns);
-        nlp.rightMargin = dp(5);
-        note.setLayoutParams(nlp);
-        Icons.set(note, "music", Icons.TEXT);
-        note.setContentDescription("正在播放");
-        bar.addView(note);
-
-        TextView title = new TextView(this);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        title.setTextColor(Icons.TEXT);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setIncludeFontPadding(false);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(2);
-        tlp.rightMargin = dp(4);
-        title.setLayoutParams(tlp);
-        title.setText("正在播放");
-        bar.addView(title);
-        petBarTitle = title;
-
-        bar.addView(petBarButton("prev", "上一首", this::prevMusicFromPetBar));
-        petBarPlay = petBarButton("play", "播放或暂停", this::toggleMusicFromPetBar);
-        bar.addView(petBarPlay);
-        bar.addView(petBarButton("next", "下一首", this::nextMusicFromPetBar));
-
-        petBar = bar;
-        petBarLp = new WindowManager.LayoutParams(petBarWidth, dp(40),
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                PixelFormat.TRANSLUCENT);
-        petBarLp.gravity = Gravity.TOP | Gravity.START;
-    }
-
-    private void refreshPetBar() {
-        if (destroyed || wm == null) return;
-        if (petHidden) {
-            hidePetBar();
-            return;
-        }
-        String[] snap = null;
-        boolean hasSong = false;
-        try {
-            if (MusicService.alive) {
-                snap = MusicService.snapshot(this);
-                hasSong = snap != null && snap.length >= 2 && snap[0] != null && !snap[0].isEmpty();
-            }
-        } catch (Throwable ignored) {
-        }
-        if (!hasSong) {
-            hidePetBar();
-            return;
-        }
-        ensurePetBar();
-        if (petBar == null || petBarLp == null) return;
-        String name = snap[0];
-        String singer = snap.length > 1 && snap[1] != null ? snap[1] : "";
-        petBarTitle.setText(singer.isEmpty() ? name : name + " · " + singer);
-        boolean playing = snap.length >= 3 && "1".equals(snap[2]);
-        Icons.set(petBarPlay, playing ? "pause" : "play", Icons.TEXT);
-        petBarPlay.setContentDescription(playing ? "暂停" : "播放");
-        if (!petBarAttached) {
-            try {
-                wm.addView(petBar, petBarLp);
-                petBarAttached = true;
-                petBar.setVisibility(View.VISIBLE);
-                petBar.setAlpha(0f);
-                petBar.animate().alpha(1f).setDuration(150).start();
-            } catch (Throwable t) {
-                petBarAttached = false;
-                return;
-            }
-        }
-        if (petBar.getVisibility() != View.VISIBLE) petBar.setVisibility(View.VISIBLE);
-        updatePetBarPosition();
-    }
-
-    private void hidePetBar() {
-        shotHidPetBar = false;
-        if (petBar != null && petBarAttached && wm != null) {
-            try {
-                wm.removeView(petBar);
-            } catch (Throwable ignored) {
-            }
-        }
-        petBarAttached = false;
-    }
-
-    private void updatePetBarPosition() {
-        if (!petBarAttached || petBar == null || petBarLp == null || petLp == null || petSize <= 0 || petHidden) return;
-        int sw = getResources().getDisplayMetrics().widthPixels;
-        int sh = getResources().getDisplayMetrics().heightPixels;
-        int w = petBarWidth > 0 ? petBarWidth : dp(228);
-        int h = dp(40);
-        int x = petLp.x + petSize / 2 - w / 2;
-        x = clamp(x, dp(8), Math.max(dp(8), sw - w - dp(8)));
-        int y = petLp.y + petSize + dp(4);
-        if (y + h > sh - dp(36)) y = petLp.y - h - dp(4);
-        if (captionAttached && captionView != null && captionLp != null) {
-            int ch = captionView.getHeight();
-            if (ch <= 0) ch = dp(46);
-            int cy = captionLp.y;
-            if (y < cy + ch && y + h > cy) {
-                int alt = petLp.y - h - dp(4);
-                if (alt < cy + ch && alt + h > cy) alt = cy - h - dp(4);
-                if (alt < dp(30)) alt = cy + ch + dp(4);
-                y = alt;
-            }
-        }
-        y = clamp(y, dp(30), Math.max(dp(30), sh - h - dp(36)));
-        if (petBarLp.x == x && petBarLp.y == y) return;
-        petBarLp.x = x;
-        petBarLp.y = y;
-        try {
-            if (petBar.isAttachedToWindow()) wm.updateViewLayout(petBar, petBarLp);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void sendMusicAction(String action) {
-        try {
-            Intent i = new Intent(this, MusicService.class);
-            i.setAction(action);
-            startService(i);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void toggleMusicFromPetBar() {
-        if (destroyed) return;
-        if (!MusicService.alive) {
-            hidePetBar();
-            return;
-        }
-        boolean playing = false;
-        try {
-            String[] snap = MusicService.snapshot(this);
-            playing = snap != null && snap.length >= 3 && "1".equals(snap[2]);
-        } catch (Throwable ignored) {
-        }
-        if (playing) {
-            noteMusicUserPause();
-            sendMusicAction("PAUSE");
-            if (petBarPlay != null) {
-                Icons.set(petBarPlay, "play", Icons.TEXT);
-                petBarPlay.setContentDescription("播放");
-            }
-        } else {
-            noteMusicUserResume();
-            sendMusicAction("RESUME");
-            if (petBarPlay != null) {
-                Icons.set(petBarPlay, "pause", Icons.TEXT);
-                petBarPlay.setContentDescription("暂停");
-            }
-        }
-        if (pet != null) pet.playTapBounce();
-        ui.postDelayed(() -> {
-            if (!destroyed) refreshPetBar();
-        }, 420);
-    }
-
-    private void prevMusicFromPetBar() {
-        if (destroyed) return;
-        noteMusicUserResume();
-        sendMusicAction("PREV");
-        if (pet != null) pet.playTapBounce();
-        ui.postDelayed(() -> {
-            if (!destroyed) refreshPetBar();
-        }, 420);
-    }
-
-    private void nextMusicFromPetBar() {
-        if (destroyed) return;
-        noteMusicUserResume();
-        sendMusicAction("NEXT");
-        if (pet != null) pet.playTapBounce();
-        ui.postDelayed(() -> {
-            if (!destroyed) refreshPetBar();
-        }, 420);
     }
 
     // ==================== 开麦/桌宠说话时自动暂停音乐，结束后续上 ====================
@@ -2200,10 +1935,6 @@ public class AiBubbleService extends Service {
                 captionView.setVisibility(View.INVISIBLE);
                 shotHidCaption = true;
             }
-            if (petBar != null && petBarAttached) {
-                petBar.setVisibility(View.INVISIBLE);
-                shotHidPetBar = true;
-            }
         } catch (Throwable ignored) {
         }
     }
@@ -2217,10 +1948,6 @@ public class AiBubbleService extends Service {
             if (shotHidCaption) {
                 if (captionView != null && captionAttached) captionView.setVisibility(View.VISIBLE);
                 shotHidCaption = false;
-            }
-            if (shotHidPetBar) {
-                if (petBar != null && petBarAttached) petBar.setVisibility(View.VISIBLE);
-                shotHidPetBar = false;
             }
             if (shotHidPet) {
                 if (pet != null) pet.setVisibility(panelOpen ? View.INVISIBLE : View.VISIBLE);
@@ -2884,8 +2611,6 @@ public class AiBubbleService extends Service {
         destroyed = true;
         shotFlowActive = false;
         unregisterPetPowerReceivers();
-        unregisterMusicBarReceiver();
-        hidePetBar();
         if (shotReceiver != null) {
             try {
                 unregisterReceiver(shotReceiver);

@@ -649,6 +649,10 @@ public class MusicService extends Service {
                 updateNotification();
                 break;
             }
+            case "LYRIC_REFRESH_NOTIFY": {
+                updateNotification();
+                break;
+            }
             case "LOOP":
                 loopMode = (loopMode + 1) % 3;
                 MusicStore.setInt(this, "loop", loopMode);

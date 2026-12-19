@@ -194,9 +194,9 @@ public class KuwoHomeActivity extends KuwoBaseActivity {
             List<KuwoApi.Banner> valid = new ArrayList<>();
             if (banners != null) {
                 for (KuwoApi.Banner b : banners) {
-                    if (b != null && b.pid != null && !b.pid.isEmpty() && b.img != null && !b.img.isEmpty()) {
+                    if (b != null && b.img != null && !b.img.isEmpty()) {
                         valid.add(b);
-                        if (valid.size() >= 5) break;
+                        if (valid.size() >= 6) break;
                     }
                 }
             }
@@ -271,8 +271,13 @@ public class KuwoHomeActivity extends KuwoBaseActivity {
                 Haptics.tap(this);
                 if (b.pid != null && !b.pid.isEmpty()) {
                     startActivity(KuwoSongListActivity.intent(this, "playlist", b.pid, b.title));
+                } else if (b.url != null && b.url.startsWith("http")) {
+                    Intent wi = new Intent(this, WebViewActivity.class);
+                    wi.putExtra(WebViewActivity.EXTRA_URL, b.url);
+                    wi.putExtra(WebViewActivity.EXTRA_TITLE, b.title == null || b.title.isEmpty() ? "酷我官方" : b.title);
+                    startActivity(wi);
                 } else {
-                    KuwoUi.toast(this, "这个官方活动页暂时不能在 App 内打开");
+                    KuwoUi.toast(this, b.title == null || b.title.isEmpty() ? "这个活动暂时没有可打开的内容" : b.title);
                 }
             });
             row.addView(card);

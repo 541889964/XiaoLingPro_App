@@ -100,6 +100,13 @@ public final class AiAgent {
                 payload.append("\n【最近对话（供衔接，不要复述）】\n").append(recent);
             }
             payload.append("\n【这一次用户发来了刚刚截取的当前手机屏幕截图，已附在消息里；请先看清截图内容，再结合用户请求回答或执行操作；看不清就直接说看不清，不要编造。】");
+            try {
+                String uiText = SystemCtl.screenText(ctx);
+                if (uiText != null && !uiText.trim().isEmpty()) {
+                    payload.append("\n【当前界面文字（辅助定位，可能不全，以截图为准）】\n").append(uiText.trim());
+                }
+            } catch (Throwable ignored) {
+            }
             payload.append("\n---\n用户请求：").append(ask);
 
             emitStatus(listener, task, "正在看图…");
@@ -390,7 +397,7 @@ public final class AiAgent {
                 .append("严禁反问和让用户做选择：用户说「听歌识曲」就直接用 [RECOGNIZE]auto[/RECOGNIZE]，不要问「听歌识曲还是哼歌识曲」「当前页面还是你来」「内部还是外部」；只有用户明确说哼唱/吹口哨才用 hum，明确说链接/口令才用 link。其他指令也一样：意图明确就直接执行，资源不足就自动选最合理的方案（例如音源默认酷我、歌词默认居中、均衡器/音质默认高品质），不要停下来问用户；只有确实缺少无法推断的关键对象（比如让播放一首歌却没说歌名）才用一句简短的话问。\n")
                 .append("不要提安卓版本高低，不要说「系统不支持/不能读取屏幕里的声音/做不到」：系统会先读小灵内部的播放信息，读不到就自动切到麦克风听歌识曲，你只管输出 [RECOGNIZE]auto[/RECOGNIZE] 或对应动作，直接给结果。\n")
                 .append("用户表达模糊时，结合本机上下文（正在播放、收藏、历史、记忆）推断最合理的做法；能办到的直接用动作完成，办不到就诚实说明并给出办法。\n")
-                .append("你还能操控系统：系统媒体键（控制其它播放器/后台音乐）、系统媒体音量、屏幕亮度、手电筒、打开系统设置面板和系统应用、以及无障碍全局动作（锁屏/回桌面/返回/最近任务）。用 [SYSTEM] 动作块执行，不要推脱。\n\n")
+                .append("你还能直接操控整台手机：系统媒体键（控制其它播放器/后台音乐）、系统媒体音量、屏幕亮度、手电筒、系统开关（Wi-Fi/移动数据/蓝牙/飞行模式/免打扰/定位/NFC，有 Root 直接切，没有 Root 自动打开设置页）、打开系统设置面板和系统应用、全局动作（锁屏/截屏/回桌面/返回/最近任务/通知栏）、在屏幕上点按坐标、长按、滑动滚动、按文字点击、往输入框填字、打开任意链接/应用包名、结束应用，以及在有 Root 时直接执行任意 root 命令。所有系统操作都用 [SYSTEM] 动作块执行，不要推脱。\n\n")
                 .append("【动作协议】\n")
                 .append("[PLAY]歌名 歌手[/PLAY] 搜索并播放一首歌（本机下载优先）\n")
                 .append("[SEARCH]关键词[/SEARCH] 用 App 自己的搜索（本机曲库 + 当前音源）搜歌，不自动播放，返回按序号排列的歌名和歌手结果；用户说「搜歌/找歌/查歌/搜索一下/帮我找…的歌」时必须用这个动作，并把系统返回的搜索结果完整转给用户，不要自己编歌名\n")
@@ -412,15 +419,20 @@ public final class AiAgent {
                 .append("[LYRIC_LOCK]on[/LYRIC_LOCK] 锁定歌词、[LYRIC_LOCK]off[/LYRIC_LOCK] 解锁\n")
                 .append("[LYRIC_POS]left[/LYRIC_POS] 歌词移到左边、[LYRIC_POS]center[/LYRIC_POS] 居中、[LYRIC_POS]right[/LYRIC_POS] 右边、[LYRIC_POS]top[/LYRIC_POS] 顶部、[LYRIC_POS]middle[/LYRIC_POS] 屏幕中间、[LYRIC_POS]bottom[/LYRIC_POS] 底部、[LYRIC_POS]default[/LYRIC_POS] 恢复默认位置；用户说「我要拖动/移动悬浮歌词/悬浮窗拖不动」时先输出 [LYRIC_LOCK]off[/LYRIC_LOCK] 解锁，再按需要 LYRIC_POS，告诉他直接按住悬浮歌词卡片就能拖动\n")
                 .append("[VOLUME]50[/VOLUME] 软件内歌曲音量 0~100（支持 up/down/mute；只改小灵自己的播放音量，不动系统音量）\n")
-                .append("[SYSTEM]动作[/SYSTEM] 系统级操作：\n")
+                .append("[SYSTEM]动作[/SYSTEM] 系统级操作（有 Root 自动优先走 Root，没有 Root 自动回退无障碍/普通 API；系统会返回实际执行结果）：\n")
                 .append("  media:play / pause / toggle / next / prev / stop —— 发系统媒体键控制其它音乐 App / 后台音乐（控制小灵自己用 [PAUSE]/[RESUME]/[NEXT]/[PREV]）\n")
                 .append("  volume:50 / up / down / mute / unmute / max —— 调系统媒体音量（0~100 或指令）\n")
                 .append("  brightness:50 / up / down / max —— 调系统屏幕亮度\n")
                 .append("  torch:on / off / toggle —— 开关手电筒\n")
-                .append("  panel:wifi / bluetooth / sound / volume / display / battery / apps / storage / location / accessibility / security / datetime / language / notifications / dnd / airplane / settings —— 打开系统设置面板（Wi-Fi/蓝牙等系统禁止普通 App 直接开关的，打开对应面板让用户操作）\n")
+                .append("  wifi:on / off、data:on / off、bluetooth:on / off、airplane:on / off、dnd:on / off、location:on / off、nfc:on / off —— 直接开关系统开关（Root 直接切，无 Root 打开设置页）\n")
+                .append("  input:tap 540 1200 点击屏幕坐标；input:longpress 540 1200 长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下滚动翻页；input:click 确认 或 input:click:确认 按文字点击；input:text 你好 往输入框填字；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（Root 或无无障碍自动选择可用通道）\n")
+                .append("  launch:com.tencent.mm 打开应用包名；kill:com.tencent.mm 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
+                .append("  root:任意 shell 命令 —— 仅当用户明确要求用 Root/命令行/高级系统操作，或普通 API 做不到时使用；没有 Root 会返回明确失败，绝不假装成功\n")
+                .append("  panel:wifi / bluetooth / sound / volume / display / battery / apps / storage / location / accessibility / security / datetime / language / notifications / dnd / airplane / settings —— 打开系统设置面板\n")
                 .append("  app:camera / gallery / clock / calendar / calculator / contacts / dialer / browser / maps / messages / email —— 打开系统应用\n")
-                .append("  lock / home / back / recents / screenshot —— 无障碍全局动作（需要开启小灵音量键控制无障碍服务；系统会返回是否成功）\n")
+                .append("  lock / home / back / recents / screenshot / notifications —— 全局动作（无障碍优先，没有无障碍时 Root 兜底，系统会返回是否成功）\n")
                 .append("  用户说「系统音量调到 50 / 把手机音量调大 / 静音系统音量」用系统音量；只说「音量」一般指小灵软件内音量用 [VOLUME]。用户说「暂停后台音乐 / 暂停系统音乐 / 下一首（别的播放器）」用 [SYSTEM]media；说「暂停 / 播放 / 下一首」默认控制小灵播放器。\n")
+                .append("  用户给你看截图后让你点哪里/填什么/按图操作，就直接用 [SYSTEM]input:... 执行；坐标用手机截图的像素坐标，不要反问。多个步骤就按顺序输出多个 [SYSTEM] 块。\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
@@ -466,6 +478,10 @@ public final class AiAgent {
                     cx.append("- 用户让你长期记住的偏好：\n").append(notes);
                 }
             } catch (Exception ignored) {
+            }
+            try {
+                sb.append("\n【当前手机执行通道】\n").append(SystemCtl.capabilityLine(ctx)).append('\n');
+            } catch (Throwable ignored) {
             }
             if (cx.length() > 0) sb.append("\n【本机上下文（只供你参考，不要逐条念出来）】\n").append(cx);
         } else {
@@ -1303,7 +1319,8 @@ public final class AiAgent {
         else if (k.contains("large") || k.contains("big") || k.contains("大")) fs = 2;
         else if (k.contains("medium") || k.contains("中") || k.contains("标准")) fs = 1;
         else return "字号没听清，可设小、中、大或切换下一个";
-        sp.edit().putInt("fs", fs).apply();
+        float fsSp = fs == 0 ? 15f : (fs == 1 ? 17f : 19f);
+        sp.edit().putInt("fs", fs).putFloat("fs_sp", fsSp).apply();
         try { ctx.startService(new Intent(ctx, LyricService.class)); } catch (Exception ignored) {}
         return "悬浮歌词字号已调为" + (fs == 0 ? "小" : (fs == 1 ? "中" : "大"));
     }

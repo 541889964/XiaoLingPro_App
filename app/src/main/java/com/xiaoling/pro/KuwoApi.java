@@ -28,11 +28,23 @@ import okhttp3.ResponseBody;
  */
 public final class KuwoApi {
 
+    /** 酷我官方 PC 网页 UA：移动 UA 请求首页会被 302 到 m.kuwo.cn，导致 Set-Cookie 丢失。 */
+    private static final String KW_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(16, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build();
+
+    /** 取 cookie 用的客户端：不跟随 302，确保能拿到第一跳响应头里的 Hm_Iuvt_*。 */
+    private static final OkHttpClient NO_REDIRECT = new OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
 
@@ -148,31 +160,39 @@ public final class KuwoApi {
     private static boolean ensureCookie() {
         long now = System.currentTimeMillis();
         if (cookieName != null && cookieVal != null && now - cookieAt < 8 * 60_000L) return true;
-        Response resp = null;
-        try {
-            pace();
-            Request req = new Request.Builder()
-                    .url("https://www.kuwo.cn/")
-                    .header("User-Agent", Src.UA)
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .build();
-            resp = HTTP.newCall(req).execute();
-            lastCallAt = System.currentTimeMillis();
-            if (!resp.isSuccessful()) return false;
-            for (String sc : resp.headers("Set-Cookie")) {
-                if (sc == null || !sc.startsWith("Hm_Iuvt_")) continue;
-                int semi = sc.indexOf(';');
-                String pair = semi > 0 ? sc.substring(0, semi) : sc;
-                int eq = pair.indexOf('=');
-                if (eq <= 0 || eq >= pair.length() - 1) continue;
-                cookieName = pair.substring(0, eq);
-                cookieVal = pair.substring(eq + 1);
-                cookieAt = System.currentTimeMillis();
-                return true;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Response resp = null;
+            try {
+                pace();
+                Request req = new Request.Builder()
+                        .url("https://www.kuwo.cn/")
+                        .header("User-Agent", KW_UA)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        .build();
+                resp = NO_REDIRECT.newCall(req).execute();
+                lastCallAt = System.currentTimeMillis();
+                for (String sc : resp.headers("Set-Cookie")) {
+                    if (sc == null || !sc.startsWith("Hm_Iuvt_")) continue;
+                    int semi = sc.indexOf(';');
+                    String pair = semi > 0 ? sc.substring(0, semi) : sc;
+                    int eq = pair.indexOf('=');
+                    if (eq <= 0 || eq >= pair.length() - 1) continue;
+                    cookieName = pair.substring(0, eq);
+                    cookieVal = pair.substring(eq + 1);
+                    cookieAt = System.currentTimeMillis();
+                    return true;
+                }
+                if (resp.isSuccessful()) {
+                    // 有些地区/版本首页 200 也会带 Set-Cookie；没带就退避重试
+                    sleepQuiet(250L * (attempt + 1));
+                } else {
+                    sleepQuiet(400L * (attempt + 1));
+                }
+            } catch (Throwable ignored) {
+                sleepQuiet(400L * (attempt + 1));
+            } finally {
+                if (resp != null) resp.close();
             }
-        } catch (Throwable ignored) {
-        } finally {
-            if (resp != null) resp.close();
         }
         return false;
     }
@@ -213,7 +233,7 @@ public final class KuwoApi {
                     pace();
                     Request req = new Request.Builder()
                             .url(b.build())
-                            .header("User-Agent", Src.UA)
+                            .header("User-Agent", KW_UA)
                             .header("Secret", secret)
                             .header("Cookie", cookieName + "=" + cookieVal)
                             .header("Referer", "https://www.kuwo.cn/")
@@ -235,7 +255,7 @@ public final class KuwoApi {
                     if (text.isEmpty()) continue;
                     JSONObject j = new JSONObject(text);
                     int code = j.optInt("code", 0);
-                    if (code == 200) return j;
+                    if (code == 200 || code == 2001) return j;
                     String msg = j.optString("msg", "");
                     if (msg.toLowerCase(Locale.ROOT).contains("illegal")) {
                         invalidateCookie();
@@ -263,7 +283,7 @@ public final class KuwoApi {
                     pace();
                     Request req = new Request.Builder()
                             .url(url)
-                            .header("User-Agent", Src.UA)
+                            .header("User-Agent", KW_UA)
                             .header("Referer", "https://www.kuwo.cn/")
                             .header("Accept", "application/json, text/plain, */*")
                             .build();
