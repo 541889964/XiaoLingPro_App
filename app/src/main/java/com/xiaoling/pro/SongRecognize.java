@@ -142,6 +142,8 @@ public class SongRecognize {
                 run(app, rawText == null ? "" : rawText, out, cb);
             } catch (Exception e) {
                 out.error = friendly(e);
+            } catch (Throwable t) {
+                out.error = "识别失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
             }
             if (out.primary == null && (out.error == null || out.error.isEmpty())) {
                 out.error = "几家引擎都没认出来：视频可能是纯说话/环境音，或音乐太短。换一段音乐更完整的视频试试。";
@@ -236,12 +238,31 @@ public class SongRecognize {
         String mediaUrl = !videoUrl.isEmpty() ? videoUrl : musicUrl;
         if (mediaUrl.isEmpty()) throw new Exception("页面里没有可提取的音频地址");
 
-        // 3) 下载到缓存并解出 48k 单声道 PCM
+        // 3) 只拉音频轨（稀疏文件）并解出 48k 单声道 PCM；个别机型读稀疏文件失败再整段下载兜底
         stage(cb, "正在提取背景音乐…");
         File f = new File(ctx.getCacheDir(), "xl_song_recognize.tmp");
-        download(mediaUrl, f);
-        float[] pcm = decodePcm48k(f, MAX_DECODE_SEC);
-        try { f.delete(); } catch (Exception ignore) {}
+        boolean sparse = false;
+        float[] pcm = null;
+        try {
+            sparse = DouyinAudioFetcher.fetch(mediaUrl, f, new DouyinAudioFetcher.Stage() {
+                @Override public void onStage(String stage) {
+                    if (stage != null) SongRecognize.stage(cb, stage);
+                }
+            });
+            pcm = decodePcm48k(f, MAX_DECODE_SEC);
+        } catch (Exception first) {
+            if (!sparse) throw first;
+            try { f.delete(); } catch (Exception ignore) {}
+            SongRecognize.stage(cb, "正在下载完整视频后重新提取…");
+            DouyinAudioFetcher.fetchFull(mediaUrl, f, new DouyinAudioFetcher.Stage() {
+                @Override public void onStage(String stage) {
+                    if (stage != null) SongRecognize.stage(cb, stage);
+                }
+            });
+            pcm = decodePcm48k(f, MAX_DECODE_SEC);
+        } finally {
+            try { f.delete(); } catch (Exception ignore) {}
+        }
         if (pcm == null || pcm.length < TARGET_RATE * 3) throw new Exception("提取到的音频太短，识别不了");
 
         analyzePcm(pcm, out, cb);

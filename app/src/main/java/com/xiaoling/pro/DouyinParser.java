@@ -178,38 +178,58 @@ public class DouyinParser {
         final String shareLink = link;
         final String awemeId = id;
 
-        // 接口池来自云端配置（RemoteConfig），云端不可用时回退本地默认
+        // 1) 官方分享页优先：实测最稳定，一次请求拿到标题/作者/视频直链，不并发轰炸第三方死接口
+        if (!awemeId.isEmpty()) {
+            try {
+                Result r = fromPage(awemeId);
+                if (r != null && r.hasUsable()) {
+                    putCache(cacheKey, r);
+                    return r;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 2) 官方其它入口 + 保底接口小并发；不再在后台调用 enrichMusicAsync 找配乐：
+        //    实测配乐直链只剩视频内的音轨，交给 DouyinAudioExtractor 稀疏拉取更快，也避免慢源覆盖结果。
+        List<ParserTask> official = new ArrayList<>();
+        if (!awemeId.isEmpty()) {
+            official.add(() -> fromItemInfo(awemeId));
+            official.add(() -> fromMobileDetail(awemeId));
+        }
+        official.add(() -> fromBugpk(shareLink));
+        Result r = race(official, 6000);
+        if (r != null) {
+            putCache(cacheKey, r);
+            return r;
+        }
+
+        // 3) 第三方候选接口池（云端配置，云端不可用时回退本地默认）
         final List<String> peers = RemoteConfig.douyinPeers();
         int split = Math.min(9, peers.size());
-
-        // 第一波：已验证接口 + 官方接口 + 前 9 个候选
         List<ParserTask> wave1 = new ArrayList<>();
-        wave1.add(() -> fromBugpk(shareLink));
-        wave1.add(() -> awemeId.isEmpty() ? null : fromItemInfo(awemeId));
-        wave1.add(() -> awemeId.isEmpty() ? null : fromMobileDetail(awemeId));
-        wave1.add(() -> awemeId.isEmpty() ? null : fromPage(awemeId));
         for (int i = 0; i < split; i++) {
             final String base = peers.get(i);
             wave1.add(() -> fromGeneric(base, shareLink));
         }
-        Result r = race(wave1, 10000);
-        if (r != null) {
-            putCache(cacheKey, r);
-            enrichMusicAsync(r, shareLink, awemeId);
-            return r;
+        if (!wave1.isEmpty()) {
+            r = race(wave1, 8000);
+            if (r != null) {
+                putCache(cacheKey, r);
+                return r;
+            }
         }
-
-        // 第二波：剩余候选接口
         List<ParserTask> wave2 = new ArrayList<>();
         for (int i = split; i < peers.size(); i++) {
             final String base = peers.get(i);
             wave2.add(() -> fromGeneric(base, shareLink));
         }
-        r = race(wave2, 10000);
-        if (r != null) {
-            putCache(cacheKey, r);
-            enrichMusicAsync(r, shareLink, awemeId);
-            return r;
+        if (!wave2.isEmpty()) {
+            r = race(wave2, 8000);
+            if (r != null) {
+                putCache(cacheKey, r);
+                return r;
+            }
         }
         throw new Exception("解析失败：抖音没返回数据");
     }
@@ -284,11 +304,13 @@ public class DouyinParser {
             c.setReadTimeout(10000);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Accept", "*/*");
-            String real = c.getURL().toString();
+            int code = c.getResponseCode();
+            String real = c.getURL() == null ? "" : c.getURL().toString();
             Matcher m = VIDEO_ID.matcher(real);
             if (m.find()) return m.group(1);
+            if (code >= 400) return "";
             String body = read(c);
-            m = VIDEO_ID.matcher(body);
+            m = VIDEO_ID.matcher(real + "\n" + body);
             if (m.find()) return m.group(1);
         } finally {
             c.disconnect();

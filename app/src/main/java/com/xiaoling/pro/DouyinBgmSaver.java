@@ -109,7 +109,7 @@ public final class DouyinBgmSaver {
                         main.post(() -> { if (cb != null) cb.onError("提取背景音乐失败：" + safeText(e2, "音轨读取失败")); });
                     }
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 final String msg = safeText(e.getMessage(), "网络或解析服务异常");
                 main.post(() -> { if (cb != null) cb.onError(msg); });
             }

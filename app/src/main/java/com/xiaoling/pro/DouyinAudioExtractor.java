@@ -9,10 +9,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.ByteBuffer;
 
 /**
@@ -27,7 +23,6 @@ public final class DouyinAudioExtractor {
         void onError(String msg);
     }
 
-    private static final String UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private DouyinAudioExtractor() {}
@@ -50,11 +45,31 @@ public final class DouyinAudioExtractor {
             File dst = new File(app.getCacheDir(), "xl_bgm_out_" + System.currentTimeMillis() + ".m4a");
             try {
                 if (cb != null) MAIN.post(() -> cb.onStage("正在提取背景音乐音频…"));
-                download(videoUrl, src);
-                extractAudio(src, dst);
+                boolean sparse = DouyinAudioFetcher.fetch(videoUrl, src, new DouyinAudioFetcher.Stage() {
+                    @Override public void onStage(String stage) {
+                        if (cb != null && stage != null) MAIN.post(() -> cb.onStage(stage));
+                    }
+                });
+                try {
+                    if (cb != null) MAIN.post(() -> cb.onStage("正在封装音频文件…"));
+                    extractAudio(src, dst);
+                } catch (Exception first) {
+                    if (!sparse) throw first;
+                    // 个别机型 MediaExtractor 对稀疏文件支持不好：整段下回来再抽一次，保证成功
+                    try { src.delete(); } catch (Exception ignored) {}
+                    try { if (dst.exists()) dst.delete(); } catch (Exception ignored) {}
+                    if (cb != null) MAIN.post(() -> cb.onStage("正在下载完整视频后重新提取…"));
+                    DouyinAudioFetcher.fetchFull(videoUrl, src, new DouyinAudioFetcher.Stage() {
+                        @Override public void onStage(String stage) {
+                            if (cb != null && stage != null) MAIN.post(() -> cb.onStage(stage));
+                        }
+                    });
+                    if (cb != null) MAIN.post(() -> cb.onStage("正在封装音频文件…"));
+                    extractAudio(src, dst);
+                }
                 String path = DownloadUtil.saveFile(app, dst, safeTitle + ".m4a", "audio/mp4");
                 if (cb != null) MAIN.post(() -> cb.onDone(path));
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 String msg = e.getMessage() == null ? "音频提取失败" : e.getMessage();
                 if (cb != null) MAIN.post(() -> cb.onError(msg));
             } finally {
@@ -62,33 +77,6 @@ public final class DouyinAudioExtractor {
                 try { if (dst.exists()) dst.delete(); } catch (Exception ignored) {}
             }
         }, "xl-bgm-extract").start();
-    }
-
-    private static void download(String url, File out) throws Exception {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", UA);
-            c.setRequestProperty("Referer", "https://www.douyin.com/");
-            int code = c.getResponseCode();
-            if (code >= 400) throw new Exception("视频下载失败 " + code);
-            long total = 0;
-            try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(out)) {
-                byte[] buf = new byte[128 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    total += n;
-                    if (total > 120L * 1024 * 1024) throw new Exception("视频太大，已放弃");
-                    fo.write(buf, 0, n);
-                }
-            }
-            if (total < 4096) throw new Exception("视频内容为空");
-        } finally {
-            if (c != null) c.disconnect();
-        }
     }
 
     private static void extractAudio(File src, File dst) throws Exception {
@@ -114,12 +102,27 @@ public final class DouyinAudioExtractor {
                 int m = fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE);
                 if (m > maxSize) maxSize = m;
             } catch (Exception ignored) {}
+            MediaFormat outFmt = new MediaFormat();
+            String mime = fmt.getString(MediaFormat.KEY_MIME);
+            outFmt.setString(MediaFormat.KEY_MIME, mime);
+            if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                outFmt.setInteger(MediaFormat.KEY_SAMPLE_RATE, fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE));
+            }
+            if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                outFmt.setInteger(MediaFormat.KEY_CHANNEL_COUNT, fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT));
+            }
+            if (fmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                outFmt.setInteger(MediaFormat.KEY_BIT_RATE, fmt.getInteger(MediaFormat.KEY_BIT_RATE));
+            }
+            if (fmt.containsKey("csd-0")) outFmt.setByteBuffer("csd-0", fmt.getByteBuffer("csd-0"));
+            if (fmt.containsKey("csd-1")) outFmt.setByteBuffer("csd-1", fmt.getByteBuffer("csd-1"));
             mux = new MediaMuxer(dst.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            int outTrack = mux.addTrack(fmt);
+            int outTrack = mux.addTrack(outFmt);
             mux.start();
             ByteBuffer buf = ByteBuffer.allocate(maxSize);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             while (true) {
+                buf.clear();
                 int size = ex.readSampleData(buf, 0);
                 if (size < 0) break;
                 info.offset = 0;
