@@ -395,7 +395,7 @@ public class LinkRecognizeActivity extends Activity {
 
         // 底部说明
         TextView foot = Icons.label(this,
-                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：先查汽水音乐官方曲目（有 mid 时直连）→ 提取音频 → AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗/酷我曲库 · 页面标注 · SongFinder 交叉比对",
+                "支持抖音短链 / 分享口令 / 完整分享文案\n识别顺序：先查汽水音乐官方曲目（有 mid 时直连）→ 提取音频 → AHA/ACRCloud · Shazam · 网易云指纹 · 酷狗听歌识曲 · 酷我曲库 · 页面标注 · SongFinder 交叉比对\n抖音常见 DJ / Remix / 加速 / 降调版：会保留版本标记并优先匹配同版本",
                 11f, 0x59F7F0EB);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(Icons.dp(this, 2), 1f);

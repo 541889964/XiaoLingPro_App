@@ -528,6 +528,21 @@ public class SongRecognize {
 
         if (out.primary != null) {
             Candidate p = out.primary;
+            // 抖音音频大量是 DJ / Remix / 加速 / 降调版：只要有一路引擎明确标出了版本，就保留下来，
+            // 后续酷狗标准名校验和酷我找 rid 都按这个版本优先，不再一律改回录音室原版。
+            inheritRemix(p, aha);
+            inheritRemix(p, shazam);
+            inheritRemix(p, netTop);
+            inheritRemix(p, kgTop);
+            inheritRemix(p, kgAha);
+            inheritRemix(p, kgShazam);
+            inheritRemix(p, kgNet);
+            inheritRemix(p, kgMeta);
+            inheritRemix(p, hum);
+            inheritRemix(p, sf);
+            inheritRemix(p, meta);
+            for (Candidate k : kgList) inheritRemix(p, k);
+            for (Candidate n : netList) inheritRemix(p, n);
             p.title = cleanDisplayTitle(p.title);
             if (p.artist == null || p.artist.trim().isEmpty() || p.weird())
                 p.artist = p.weird() ? "未知歌手" : p.artist;
@@ -795,24 +810,40 @@ public class SongRecognize {
 
     static void resolveRid(Candidate c) {
         if (c == null) return;
-        String base = cleanDisplayTitle(c.title);
-        String artist = c.artist == null || c.weird() ? "" : c.artist;
+        String display = cleanDisplayTitle(c.title);
+        String artist = c.artist == null || c.weird() ? "" : c.artist.trim();
+        String wantKey = versionKey(display, artist);
+        String base = baseTitle(display);
         try {
-            List<String[]> res = MusicApi.search((base + " " + artist).trim());
-            String[] hit = pickSearch(res, base, null);
-            if (hit == null && !artist.isEmpty()) {
-                res = MusicApi.search(base);
-                hit = pickSearch(res, base, null);
-            }
-            // 酷我搜不到时，用酷狗找标准名，再回酷我按标准名找可播 rid
+            String[] hit = null;
+            // 1) 完整版本名 + 歌手：例如「奢香夫人 (DJ版) 凤凰传奇」；酷我若有该 DJ 版直接命中
+            List<String[]> res = MusicApi.search((display + " " + artist).trim());
+            hit = pickSearchVersion(res, display, artist, wantKey);
+            // 2) 完整版本名不带歌手
             if (hit == null) {
-                KuGouApi.Song kg = KuGouApi.pickBest(KuGouApi.search((base + " " + artist).trim()), base, artist);
-                if (kg == null) kg = KuGouApi.pickBest(KuGouApi.search(base), base, artist);
+                res = MusicApi.search(display);
+                hit = pickSearchVersion(res, display, artist, wantKey);
+            }
+            // 3) 回到基础歌名（去掉 DJ/Remix/括号后）+ 歌手：搜索词太具体搜不到时兜底，但打分仍按版本优先，能选到 DJ 版就不选原版
+            if (hit == null && !base.isEmpty() && !base.equalsIgnoreCase(display)) {
+                res = MusicApi.search((base + " " + artist).trim());
+                hit = pickSearchVersion(res, base, artist, wantKey);
+            }
+            if (hit == null && !base.isEmpty()) {
+                res = MusicApi.search(base);
+                hit = pickSearchVersion(res, base, artist, wantKey);
+            }
+            // 4) 酷我搜不到时，用酷狗找标准名，再回酷我按标准名找可播 rid
+            if (hit == null) {
+                String q = display.isEmpty() ? base : display;
+                KuGouApi.Song kg = KuGouApi.pickBest(KuGouApi.search((q + " " + artist).trim()), q, artist);
+                if (kg == null) kg = KuGouApi.pickBest(KuGouApi.search(q), q, artist);
                 if (kg != null) {
                     res = MusicApi.search((kg.title + " " + kg.artist).trim());
-                    hit = pickSearch(res, kg.title, null);
+                    hit = pickSearchVersion(res, kg.title, kg.artist, wantKey);
                     if (hit != null) {
-                        if (!kg.title.isEmpty()) c.title = kg.title;
+                        boolean keepVersion = !wantKey.isEmpty() && versionKey(kg.title, kg.artist).isEmpty();
+                        if (!kg.title.isEmpty() && !keepVersion) c.title = kg.title;
                         if (!kg.artist.isEmpty()) c.artist = kg.artist;
                         if (!kg.album.isEmpty() && (c.album == null || c.album.isEmpty())) c.album = kg.album;
                         c.kgVerified = true;
@@ -842,7 +873,7 @@ public class SongRecognize {
         t = t.replaceAll("[\\(（\\[【].*?[\\)）\\]】]", "");
         int cut = t.indexOf(" - ");
         if (cut > 0) t = t.substring(0, cut);
-        t = t.replaceAll("(?i)(remix|dj|mix|cover|live|伴奏|翻唱|现场|完整版|纯音乐|铃声|版|feat.*|ft\\..*)", "");
+        t = t.replaceAll("(?i)(remix|dj|mix|cover|live|伴奏|翻唱|现场|完整版|纯音乐|铃声|版|feat.*|ft\\..*|加速|倍速|降调|慢放|\\d+(?:\\.\\d+)?x)", "");
         t = t.replaceAll("[\\p{Punct}\\s·・、，,。.!！?？'\"“”‘’]", "");
         return t;
     }
@@ -850,6 +881,128 @@ public class SongRecognize {
     static boolean agree(String a, String b) {
         String na = baseTitle(a), nb = baseTitle(b);
         return !na.isEmpty() && !nb.isEmpty() && na.equals(nb);
+    }
+
+    // ── DJ / Remix / 加速 / 降调 版本识别 ─────────────────────
+    // 抖音上的音频很多不是录音室原版，而是 DJ 版、Remix、1.1X 加速、降调版等。
+    // 版本标记既不能把歌名弄乱（比较投票时仍用 baseTitle），也不能在校验/找歌时被洗掉。
+
+    private static final Pattern DJ_TAG = Pattern.compile("(^|[^a-z])dj");
+    private static final Pattern SPEED_TAG = Pattern.compile("(加速|倍速|加快|speed\\s*up|sped\\s*up|[1-9](?:\\.\\d+)?\\s*x)");
+    private static final Pattern SLOW_TAG = Pattern.compile("(降调|慢放|慢速|slowed|0\\.\\d+\\s*x)");
+
+    /** 标题里的版本标记，按固定顺序用 + 连接：dj / remix / speedup / slowed / live / cover / inst / female / male */
+    static String versionKey(String title) {
+        return versionKey(title, null);
+    }
+
+    /** 标题没有写版本时，再看歌手名是不是「DJ某某（中文）」这种抖音热歌改编号 */
+    static String versionKey(String title, String artist) {
+        String s = title == null ? "" : title.toLowerCase(Locale.ROOT);
+        StringBuilder b = new StringBuilder();
+        if (DJ_TAG.matcher(s).find()) addTag(b, "dj");
+        if (s.contains("remix") || s.contains("混音") || s.contains("串烧") || s.contains("mashup") || s.contains("改编"))
+            addTag(b, "remix");
+        if (SPEED_TAG.matcher(s).find()) addTag(b, "speedup");
+        if (SLOW_TAG.matcher(s).find()) addTag(b, "slowed");
+        if (s.contains("live") || s.contains("现场")) addTag(b, "live");
+        if (s.contains("翻唱") || s.contains("cover")) addTag(b, "cover");
+        if (s.contains("伴奏") || s.contains("纯音乐") || s.contains("instrumental") || s.contains("karaoke"))
+            addTag(b, "inst");
+        if (s.contains("女声版") || s.contains("女版")) addTag(b, "female");
+        if (s.contains("男声版") || s.contains("男版")) addTag(b, "male");
+        if (b.length() == 0 && artist != null) {
+            String a = artist.toLowerCase(Locale.ROOT);
+            if (hasCjk(a) && DJ_TAG.matcher(a).find()) addTag(b, "dj");
+        }
+        return b.toString();
+    }
+
+    /** 只保留 DJ/Remix/加速/降调 这类「改编版本」标记（Live/伴奏/翻唱不算，不能随便改主结果） */
+    static String remixKey(String title, String artist) {
+        String k = versionKey(title, artist);
+        if (k.isEmpty()) return "";
+        StringBuilder b = new StringBuilder();
+        for (String t : k.split("\\+")) {
+            if ("dj".equals(t) || "remix".equals(t) || "speedup".equals(t) || "slowed".equals(t)) addTag(b, t);
+        }
+        return b.toString();
+    }
+
+    /** 两个版本 key 是否有共同标签（例如 dj 与 dj+remix 算匹配） */
+    static boolean sharesTag(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        for (String x : a.split("\\+")) {
+            if (x.isEmpty()) continue;
+            for (String y : b.split("\\+")) if (x.equals(y)) return true;
+        }
+        return false;
+    }
+
+    private static void addTag(StringBuilder b, String tag) {
+        for (String x : b.toString().split("\\+")) if (tag.equals(x)) return;
+        if (b.length() > 0) b.append('+');
+        b.append(tag);
+    }
+
+    private static String normName(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT).replaceAll("[\\s·・、，,。/&]+", "").trim();
+    }
+
+    /** 多引擎结论一致时，从别家候选里继承标题中明确写出的 DJ/Remix/加速/降调 版本标记 */
+    private static void inheritRemix(Candidate p, Candidate r) {
+        if (p == null || r == null || r == p || r.weird()) return;
+        if (agree(p.title, r.title)) {
+            if (!remixKey(p.title, p.artist).isEmpty()) return;
+            if (remixKey(r.title, null).isEmpty()) return;
+            p.title = cleanDisplayTitle(r.title);
+            if ((p.artist == null || p.artist.trim().isEmpty() || "未知歌手".equals(p.artist))
+                    && r.artist != null && !r.artist.trim().isEmpty()) p.artist = r.artist;
+        }
+    }
+
+    /** 版本优先的搜索命中：标题匹配是前提，带 DJ/Remix 要求时优先挑同版本结果 */
+    private static String[] pickSearchVersion(List<String[]> res, String hint, String artist, String wantKey) {
+        if (res == null || res.isEmpty()) return null;
+        String rawHint = hint == null ? "" : hint.trim();
+        String h = cleanDisplayTitle(rawHint).toLowerCase(Locale.ROOT);
+        String hb = baseTitle(rawHint);
+        if (h.isEmpty() && hb.isEmpty()) return null;
+        String wantArtist = normName(artist);
+        String[] best = null;
+        double bestScore = -1e9;
+        int lim = Math.min(res.size(), 30);
+        for (int i = 0; i < lim; i++) {
+            String[] x = res.get(i);
+            if (x == null || x.length < 3 || x[1] == null || x[1].trim().isEmpty()) continue;
+            String name = x[1].trim();
+            String nl = name.toLowerCase(Locale.ROOT);
+            String nb = baseTitle(name);
+            double sc = 0;
+            boolean titleOk = false;
+            if (!h.isEmpty() && nl.equals(h)) { sc += 10; titleOk = true; }
+            else if (!hb.isEmpty() && nb.equals(hb)) { sc += 5; titleOk = true; }
+            else if (!h.isEmpty() && (nl.startsWith(h + "-") || nl.startsWith(h + "（") || nl.startsWith(h + "(")
+                    || nl.startsWith(h + " ") || nl.startsWith(h + "《"))) { sc += 6; titleOk = true; }
+            if (!titleOk) continue;
+            String ck = versionKey(name, x[2]);
+            if (wantKey != null && !wantKey.isEmpty()) {
+                if (ck.equals(wantKey)) sc += 9;
+                else if (sharesTag(wantKey, ck)) sc += 5;
+                else sc -= 6.5;
+            } else if (!ck.isEmpty()) {
+                sc -= 1.2;
+            }
+            if (!wantArtist.isEmpty()) {
+                String ca = normName(x[2]);
+                if (!ca.isEmpty() && (ca.equals(wantArtist) || ca.contains(wantArtist) || wantArtist.contains(ca))) sc += 4.0;
+                else if (shareChar(wantArtist, ca)) sc += 1.0;
+            }
+            sc -= i * 0.02;
+            if (sc > bestScore) { bestScore = sc; best = x; }
+        }
+        return best;
     }
 
     // ── 链接 ──────────────────────────────────────────────

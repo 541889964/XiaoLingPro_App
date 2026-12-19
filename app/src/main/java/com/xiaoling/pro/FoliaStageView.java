@@ -174,8 +174,18 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     private Runnable onRetry;
     private Runnable onTap;
+    private Runnable onOffsetLongPress;
     private OnSeekListener onSeek;
     private OnVolumeListener onVolume;
+    private boolean longPressFired = false;
+    private final Runnable longPressTask = new Runnable() {
+        @Override public void run() {
+            if (dragActive || volDrag) return;
+            longPressFired = true;
+            Haptics.hold(getContext());
+            if (onOffsetLongPress != null) onOffsetLongPress.run();
+        }
+    };
     private int volumePct = 100;
     private boolean volDrag = false;
     private float volDownY = 0f;
@@ -215,6 +225,11 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     public void setOnSeekListener(OnSeekListener l) {
         onSeek = l;
+    }
+
+    /** 长按舞台主句：打开歌词校时 / 字号菜单（和普通歌词页长按一致） */
+    public void setOnOffsetLongPressListener(Runnable r) {
+        onOffsetLongPress = r;
     }
 
     public void setOnVolumeListener(OnVolumeListener l) {
@@ -778,6 +793,7 @@ public class FoliaStageView extends View implements SensorEventListener {
 
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(longPressTask);
         stopSensors();
         super.onDetachedFromWindow();
     }
@@ -1609,12 +1625,16 @@ public class FoliaStageView extends View implements SensorEventListener {
                 dragVelYaw = 0f;
                 dragVelPitch = 0f;
                 volDrag = getWidth() > 0 && downX > getWidth() * 0.84f;
+                longPressFired = false;
+                removeCallbacks(longPressTask);
                 if (volDrag) {
                     volDownY = downY;
                     volStartPct = volumePct;
                     volShowPct = volumePct;
                     volHudUntil = SystemClock.uptimeMillis() + 900;
                     invalidate();
+                } else if (state == STATE_READY) {
+                    postDelayed(longPressTask, 520);
                 }
                 return true;
             case MotionEvent.ACTION_MOVE: {
@@ -1636,6 +1656,7 @@ public class FoliaStageView extends View implements SensorEventListener {
                     float tx = x - downX, ty = y - downY;
                     if (tx * tx + ty * ty > Icons.dp(getContext(), 10f) * Icons.dp(getContext(), 10f)) {
                         dragActive = true;          // 超过阈值：改成 3D 拖拽旋转舞台
+                        removeCallbacks(longPressTask);
                     }
                 }
                 if (dragActive) {
@@ -1653,10 +1674,19 @@ public class FoliaStageView extends View implements SensorEventListener {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPressTask);
+                longPressFired = false;
                 dragActive = false;
                 volDrag = false;
                 return true;
             case MotionEvent.ACTION_UP: {
+                removeCallbacks(longPressTask);
+                if (longPressFired) {
+                    longPressFired = false;
+                    dragActive = false;
+                    volDrag = false;
+                    return true;
+                }
                 if (volDrag) {
                     volDrag = false;
                     if (onVolume != null) onVolume.onVolume(volumePct);

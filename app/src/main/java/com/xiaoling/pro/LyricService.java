@@ -36,6 +36,8 @@ import java.util.List;
 public class LyricService extends Service {
 
     public static final String ACTION_TOGGLE_LOCK = "com.xiaoling.pro.LYRIC_TOGGLE_LOCK";
+    /** 播放页长按歌词校时后发出，让桌面悬浮歌词当场跟着改偏移 */
+    public static final String ACTION_LYRIC_OFFSET = "com.xiaoling.pro.action.LYRIC_OFFSET";
 
     public static final int STYLE_CAPSULE = 0;
     public static final int STYLE_MINIMAL = 1;
@@ -118,6 +120,7 @@ public class LyricService extends Service {
     private boolean attached = false;
 
     private BroadcastReceiver musicReceiver;
+    private BroadcastReceiver offsetReceiver;
     private boolean locked = false;
     private String currentRid = "";
     private float pace = LyricTiming.DEFAULT_PACE;
@@ -688,6 +691,25 @@ public class LyricService extends Service {
         } else {
             registerReceiver(musicReceiver, f);
         }
+        if (offsetReceiver == null) {
+            offsetReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    String rid = intent.getStringExtra("rid");
+                    if (rid != null && !rid.isEmpty() && currentRid != null && !currentRid.isEmpty()
+                            && !rid.equals(currentRid)) return;
+                    offsetMs = intent.getIntExtra("offset", 0);
+                    if (lyricCard != null) lyricCard.setOffset(offsetMs);
+                }
+            };
+            IntentFilter of = new IntentFilter(ACTION_LYRIC_OFFSET);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(offsetReceiver, of, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(offsetReceiver, of);
+            }
+        }
     }
 
     private void loadLyric(final String rid, final String name, final String singer) {
@@ -919,6 +941,11 @@ public class LyricService extends Service {
         } catch (Throwable ignored) {
         }
         musicReceiver = null;
+        try {
+            if (offsetReceiver != null) unregisterReceiver(offsetReceiver);
+        } catch (Throwable ignored) {
+        }
+        offsetReceiver = null;
         removeWindow();
     }
 }

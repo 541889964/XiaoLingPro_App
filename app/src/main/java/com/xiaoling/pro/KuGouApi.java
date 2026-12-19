@@ -75,12 +75,14 @@ public final class KuGouApi {
         return out;
     }
 
-    /** 从酷狗结果里挑最贴合的一首；标题归一化相等才认，优先歌手一致、非 Live/DJ 版本。 */
+    /** 从酷狗结果里挑最贴合的一首；标题归一化相等才认，歌手一致优先。
+     *  输入本身是 DJ / Remix / 加速 / 降调版时，优先选同版本结果，不再一律避开 DJ 版。 */
     public static Song pickBest(List<Song> list, String title, String artist) {
         if (list == null || list.isEmpty() || title == null || title.trim().isEmpty()) return null;
         String wantTitle = SongRecognize.baseTitle(SongRecognize.cleanDisplayTitle(title));
         if (wantTitle.isEmpty()) return null;
         String wantArtist = norm(artist);
+        String wantKey = SongRecognize.versionKey(title, artist);
         Song best = null;
         double bestScore = 0;
         for (int i = 0; i < Math.min(list.size(), 8); i++) {
@@ -89,11 +91,18 @@ public final class KuGouApi {
             String st = SongRecognize.baseTitle(s.title);
             if (st.isEmpty() || !st.equals(wantTitle)) continue;
             double sc = 3.0;
-            // 完全同名的录音室版本优先
-            if (SongRecognize.baseTitle(s.title).equals(SongRecognize.baseTitle(title))) sc += 0.5;
+            // 完全同名的版本优先（含括号里的版本标记）
+            if (s.title.trim().equalsIgnoreCase(title.trim())) sc += 0.7;
             String rawLower = s.title.toLowerCase(Locale.ROOT);
-            if (rawLower.contains("live") || rawLower.contains("现场") || rawLower.contains("dj")
-                    || rawLower.contains("remix") || rawLower.contains("伴奏") || rawLower.contains("翻唱")) sc -= 1.2;
+            String sKey = SongRecognize.versionKey(s.title, s.artist);
+            if (!wantKey.isEmpty()) {
+                if (sKey.equals(wantKey)) sc += 2.8;
+                else if (SongRecognize.sharesTag(wantKey, sKey)) sc += 1.5;
+                else sc -= 1.5;
+            } else if (rawLower.contains("live") || rawLower.contains("现场") || rawLower.contains("dj")
+                    || rawLower.contains("remix") || rawLower.contains("伴奏") || rawLower.contains("翻唱")) {
+                sc -= 1.2;
+            }
             if (s.artist.contains("网友改编")) sc -= 1.5;
             String sa = norm(s.artist);
             if (!wantArtist.isEmpty() && !sa.isEmpty()) {
@@ -129,7 +138,11 @@ public final class KuGouApi {
             hit = pickBest(search(queries.get(i)), title, artist);
         }
         if (hit == null) return false;
-        if (!hit.title.isEmpty()) c.title = hit.title;
+        // 输入是 DJ/Remix/加速/降调版，而酷狗只找到普通版时：保留原版本名，不能把抖音的 DJ 版洗成录音室版
+        String inKey = SongRecognize.versionKey(c.title, c.artist);
+        String hitKey = SongRecognize.versionKey(hit.title, hit.artist);
+        boolean keepVersion = !inKey.isEmpty() && (hitKey.isEmpty() || !SongRecognize.sharesTag(inKey, hitKey));
+        if (!hit.title.isEmpty() && !keepVersion) c.title = hit.title;
         if (!hit.artist.isEmpty()) c.artist = hit.artist;
         if (!hit.album.isEmpty() && (c.album == null || c.album.trim().isEmpty())) c.album = hit.album;
         c.kgVerified = true;
@@ -174,10 +187,14 @@ public final class KuGouApi {
     public static SongRecognize.Candidate pickAgree(List<SongRecognize.Candidate> list,
                                                    SongRecognize.Candidate ref) {
         if (list == null || ref == null) return null;
+        String refKey = SongRecognize.versionKey(ref.title, ref.artist);
+        SongRecognize.Candidate fallback = null;
         for (SongRecognize.Candidate c : list) {
-            if (c != null && !c.weird() && SongRecognize.agree(c.title, ref.title)) return c;
+            if (c == null || c.weird() || !SongRecognize.agree(c.title, ref.title)) continue;
+            if (!refKey.isEmpty() && refKey.equals(SongRecognize.versionKey(c.title, c.artist))) return c;
+            if (fallback == null) fallback = c;
         }
-        return null;
+        return fallback;
     }
 
     private static List<SongRecognize.Candidate> callFingerprint(String baseUrl, short[] pcm16, boolean hum) {

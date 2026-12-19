@@ -479,6 +479,7 @@ public class MusicPlayerActivity extends AppCompatActivity {
         folia.addView(foliaLyric, llp);
         foliaLyric.setOnRetryListener(this::forceReloadLyric);
         foliaLyric.setOnTapListener(() -> send("TOGGLE"));
+        foliaLyric.setOnOffsetLongPressListener(() -> showOffsetDialog(lyricView.getOffset()));
         foliaLyric.setOnSeekListener(ms -> seekTo(ms));
         foliaLyric.setOnVolumeListener(pct -> {
             MusicService.setAppVolume(this, pct / 100f);
@@ -1221,7 +1222,17 @@ public class MusicPlayerActivity extends AppCompatActivity {
     }
 
     private void saveOffset(String rid, int off) {
+        if (rid == null || rid.isEmpty()) return;
         getSharedPreferences("lyric_off", MODE_PRIVATE).edit().putInt(rid, off).apply();
+        // 桌面悬浮歌词在 LyricService 里跑，通知它立刻换上新偏移，不用等下一首才生效
+        try {
+            Intent it = new Intent(LyricService.ACTION_LYRIC_OFFSET);
+            it.setPackage(getPackageName());
+            it.putExtra("rid", rid);
+            it.putExtra("offset", off);
+            sendBroadcast(it);
+        } catch (Exception ignored) {
+        }
     }
 
     private int offsetOf(String rid) {
