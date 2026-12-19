@@ -38,6 +38,9 @@ public final class DailyRecommend {
     private static final String K_DATE = "date";
     private static final String K_LIST = "list";
     private static final String K_SALT = "salt";
+    private static final String K_VER = "ver";
+    /** 缓存版本：推荐源从自研混合改成酷我官方后 +1，旧版当天缓存立即作废 */
+    private static final int CACHE_VER = 2;
     private static final int TARGET = 30;
 
     /** 酷我官方「每日最新单曲推荐」歌单（酷小编维护，每天更新） */
@@ -74,6 +77,7 @@ public final class DailyRecommend {
     /** 同步取当天列表（只读缓存，不联网；没有就返回空） */
     public static List<String[]> cached(Context c) {
         SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        if (sp.getInt(K_VER, 0) != CACHE_VER) return new ArrayList<>();
         if (!today().equals(sp.getString(K_DATE, ""))) return new ArrayList<>();
         return decode(sp.getString(K_LIST, ""));
     }
@@ -97,6 +101,7 @@ public final class DailyRecommend {
             List<String[]> list = build(ctx);
             if (!list.isEmpty()) {
                 SharedPreferences.Editor e = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit();
+                e.putInt(K_VER, CACHE_VER);
                 e.putString(K_DATE, today());
                 e.putString(K_LIST, encode(list));
                 e.apply();
