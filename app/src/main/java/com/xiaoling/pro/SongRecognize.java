@@ -869,7 +869,12 @@ public class SongRecognize {
     /** 链接识曲输入校验：普通分享链接/整段口令/无 URL 的新文章分享码都算有效输入 */
     public static boolean hasDouyinInput(String text) {
         if (text == null) return false;
-        if (!firstUrl(text).isEmpty()) return true;
+        String u = firstUrl(text);
+        if (!u.isEmpty()) {
+            String low = u.toLowerCase(Locale.ROOT);
+            if (low.contains("douyin.com") || low.contains("iesdouyin.com")
+                    || low.contains("amemv.com") || low.contains("snssdk.com")) return true;
+        }
         return !DouyinParser.shareToken(text).isEmpty();
     }
 

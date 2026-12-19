@@ -343,7 +343,12 @@ public class DouyinParser {
     /** 是否包含可解析的抖音链接或新分享口令（用于输入框/剪贴板校验，不做网络请求）。 */
     public static boolean hasDouyinContent(String text) {
         if (text == null || text.trim().isEmpty()) return false;
-        if (!firstLink(text).isEmpty()) return true;
+        String link = firstLink(text);
+        if (!link.isEmpty()) {
+            String low = link.toLowerCase(Locale.ROOT);
+            if (low.contains("douyin.com") || low.contains("iesdouyin.com")
+                    || low.contains("amemv.com") || low.contains("snssdk.com")) return true;
+        }
         return !shareToken(text).isEmpty();
     }
 
