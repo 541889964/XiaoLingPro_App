@@ -73,7 +73,7 @@ public final class SystemCtl {
             return globalAction(ctx, afterColon(k));
         }
         if (k.startsWith("root:") || k.startsWith("root ") || k.startsWith("shell:")) {
-            return rootCommand(ctx, afterColon(k));
+            return rootCommand(ctx, afterColon(raw));
         }
         if (k.startsWith("freeze:") || k.startsWith("freeze ") || k.startsWith("disable_app:") || k.startsWith("冻结")) {
             return setAppFrozen(ctx, stripPrefix(raw, new String[]{"freeze:", "freeze ", "disable_app:", "冻结"}), true);
@@ -153,7 +153,8 @@ public final class SystemCtl {
             return radioToggle(ctx, "nfc", afterColon(k));
         }
         if (k.startsWith("input:") || k.startsWith("input ")) {
-            return inputAction(ctx, afterColon(k));
+            // 保留原始大小写：input:text Hello / input:click 确认 不能被转成小写
+            return inputAction(ctx, afterColon(raw).trim());
         }
         if (k.startsWith("kill:") || k.startsWith("kill ") || k.startsWith("force_stop:")) {
             return killApp(ctx, afterColon(k));
@@ -162,7 +163,7 @@ public final class SystemCtl {
             return launchPackage(ctx, afterColon(raw));
         }
         if (k.startsWith("url:") || k.startsWith("openurl:")) {
-            return openUrl(ctx, afterColon(k));
+            return openUrl(ctx, afterColon(raw));
         }
         if (k.startsWith("root_status") || k.startsWith("rootstatus") || k.contains("root状态")) {
             return RootShell.status(ctx);
@@ -870,7 +871,7 @@ public final class SystemCtl {
         String raw = arg == null ? "" : arg.trim();
         String k = raw.toLowerCase(Locale.ROOT);
         int[] nums = numbersOf(raw);
-        boolean root = RootShell.isAvailable(ctx);
+        boolean root = RootShell.state(ctx) == RootShell.ST_GRANTED;
 
         if (k.startsWith("tap") || k.startsWith("点击") || k.startsWith("点按")) {
             // 支持 input:click 文字（无坐标时）
@@ -988,20 +989,31 @@ public final class SystemCtl {
             return clickTextSmart(ctx, target);
         }
 
+        if (k.startsWith("focus") || k.equals("editable") || k.equals("输入框") || k.equals("输入框聚焦")
+                || k.equals("聚焦输入框") || k.equals("点输入框") || k.startsWith("点输入框")) {
+            boolean ok = PetKeyAccessibilityService.isConnected() && PetKeyAccessibilityService.focusEditable();
+            if (!ok && root) ok = rootFocusEditable();
+            if (ok) {
+                sleepQuiet(280);
+                return "已点击输入框并让它获得焦点" + (PetKeyAccessibilityService.isConnected() ? "（无障碍）" : "（root）");
+            }
+            return "当前界面没找到可编辑的输入框：先用 [SYSTEM]screen[/SYSTEM] 看界面有没有输入框，或者先点开评论/搜索入口";
+        }
+
         if (k.startsWith("text:") || k.startsWith("text ") || k.startsWith("type:") || k.startsWith("type ") || k.startsWith("输入文字")) {
             String text = stripPrefix(raw, new String[]{"text:", "text ", "type:", "type ", "输入文字"});
             if (text.isEmpty()) return "要输入什么文字？";
             if (PetKeyAccessibilityService.inputText(text)) return "已把文字填进当前输入框（无障碍）";
+            boolean ascii = text.matches("[\\x20-\\x7E]+");
+            if (!ascii) {
+                return "输入文字失败：当前没有找到可编辑的输入框（中文也不能靠 root input 输入）。先发 [SYSTEM]input:focus[/SYSTEM] 点一下输入框，再重新输入";
+            }
             if (root) {
                 String escaped = text.replace(" ", "%s").replace("'", "'\\''");
                 RootShell.Result r = RootShell.exec("input text '" + escaped + "'");
-                if (r.ok()) {
-                    boolean ascii = text.matches("[\\x20-\\x7E]+");
-                    return ascii ? "已输入文字（root）" : "已通过 root 尝试输入；中文在部分机型上 root input 可能填不进去，建议开启无障碍服务";
-                }
-                return "输入文字失败：" + clip(r.text(), 80);
+                return r.ok() ? "已输入文字（root）" : "输入文字失败：" + clip(r.text(), 80);
             }
-            return "输入文字失败：没有可用的输入框让无障碍填字，且没有 Root";
+            return "输入文字失败：当前没有可用的输入框，且无障碍未开启/没找到；先 input:focus 点输入框再输入";
         }
 
         if (k.equals("clear") || k.equals("clearinput") || k.equals("清空输入框") || k.equals("清空文字")) {
@@ -1040,7 +1052,7 @@ public final class SystemCtl {
                 if (i == 0) sleepQuiet(140);
             }
         }
-        if (RootShell.isAvailable(ctx) && rootClickText(t)) return "已点击页面上的「" + t + "」（root）";
+        if (RootShell.state(ctx) == RootShell.ST_GRANTED && rootClickText(t)) return "已点击页面上的「" + t + "」（root）";
         if (PetKeyAccessibilityService.clickText(t)) return "已点击页面上的「" + t + "」（无障碍）";
         return "没点到「" + t + "」：页面里没找到这段文字，或无障碍未开启且 Root 未授权；可以先用 [SYSTEM]screen[/SYSTEM] 看看当前可点控件";
     }
@@ -1051,7 +1063,7 @@ public final class SystemCtl {
             float[] c = PetKeyAccessibilityService.findTextCenter(target);
             if (c != null) return c;
         }
-        if (RootShell.isAvailable(ctx)) {
+        if (RootShell.state(ctx) == RootShell.ST_GRANTED) {
             int[] c = rootFindTextCenter(target);
             if (c != null) return new float[]{c[0], c[1]};
         }
@@ -1061,7 +1073,7 @@ public final class SystemCtl {
     private static String scrollToText(Context ctx, String target, boolean backward) {
         int sw = ctx.getResources().getDisplayMetrics().widthPixels;
         int sh = ctx.getResources().getDisplayMetrics().heightPixels;
-        boolean root = RootShell.isAvailable(ctx);
+        boolean root = RootShell.state(ctx) == RootShell.ST_GRANTED;
         for (int step = 0; step <= 5; step++) {
             float[] c = findCenterAny(ctx, target);
             if (c != null) return clickTextSmart(ctx, target) + (step > 0 ? "（找了 " + step + " 屏）" : "");
@@ -1168,7 +1180,8 @@ public final class SystemCtl {
             for (String tag : rootNodeTags(xml)) {
                 String t = tagAttr(tag, "text");
                 String d = tagAttr(tag, "content-desc");
-                int sc = Math.max(scoreText(t, q), scoreText(d, q));
+                String h = tagAttr(tag, "hint");
+                int sc = Math.max(scoreText(t, q), Math.max(scoreText(d, q), scoreText(h, q)));
                 if (sc < 0) continue;
                 int[] b = tagBounds(tag);
                 if (b == null) continue;
@@ -1204,6 +1217,45 @@ public final class SystemCtl {
         return -1;
     }
 
+    private static boolean rootFocusEditable() {
+        try {
+            String xml = rootDumpUi();
+            if (xml.isEmpty()) return false;
+            for (String tag : rootNodeTags(xml)) {
+                String cls = tagAttr(tag, "class");
+                boolean ed = cls.contains("EditText") || "true".equalsIgnoreCase(tagAttr(tag, "editable"));
+                if (!ed) continue;
+                int[] b = tagBounds(tag);
+                if (b == null) continue;
+                int cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+                RootShell.Result r = RootShell.exec("input tap " + cx + " " + cy, 4000L);
+                return r.ok();
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 给界面状态栏用的简短动作描述，让用户知道小灵现在在干什么。 */
+    public static String describeAction(String arg) {
+        String k = arg == null ? "" : arg.trim().toLowerCase(Locale.ROOT);
+        if (k.startsWith("screen") || k.equals("ui") || k.contains("读屏")) return "正在读取当前屏幕…";
+        if (k.startsWith("wait")) return "正在等界面加载…";
+        if (k.startsWith("launch:") || k.startsWith("open:") || k.startsWith("open_pkg:") || k.startsWith("start:")) return "正在打开应用…";
+        if (k.startsWith("input:focus") || k.equals("focus")) return "正在点击输入框…";
+        if (k.startsWith("input:text") || k.startsWith("input:type") || k.startsWith("input:输入")) return "正在输入文字…";
+        if (k.startsWith("input:click") || k.startsWith("input:tap") || k.startsWith("input:点击")) return "正在点击屏幕…";
+        if (k.startsWith("input:scroll") || k.startsWith("input:swipe")) return "正在滑动屏幕…";
+        if (k.startsWith("input:find") || k.startsWith("input:scrollto")) return "正在查找界面元素…";
+        if (k.startsWith("input:key")) return "正在发送按键…";
+        if (k.startsWith("root:")) return "正在执行 Root 命令…";
+        if (k.startsWith("kill:") || k.startsWith("freeze:") || k.startsWith("unfreeze:")
+                || k.startsWith("clear_data:") || k.startsWith("grant:") || k.startsWith("revoke:")) return "正在执行系统操作…";
+        if (k.startsWith("back") || k.startsWith("global:back")) return "正在返回上一页…";
+        if (k.startsWith("home") || k.startsWith("global:home")) return "正在回到桌面…";
+        return "正在执行系统操作…";
+    }
+
     private static boolean rootClickText(String target) {
         int[] c = rootFindTextCenter(target);
         if (c == null) return false;
@@ -1223,20 +1275,27 @@ public final class SystemCtl {
             for (String tag : rootNodeTags(xml)) {
                 String t = tagAttr(tag, "text").trim();
                 String d = tagAttr(tag, "content-desc").trim();
-                String label = !t.isEmpty() ? t : d;
+                String h = tagAttr(tag, "hint").trim();
+                String cls = tagAttr(tag, "class");
+                boolean editable = cls.contains("EditText") || "true".equalsIgnoreCase(tagAttr(tag, "editable"));
+                String label = !t.isEmpty() ? t : (!d.isEmpty() ? d : h);
+                if (label.isEmpty() && editable) label = "输入框";
                 if (label.isEmpty()) continue;
                 if (seenText.add(label)) {
                     if (texts.length() > 0) texts.append(" | ");
                     texts.append(label);
                 }
-                if (clicks < 20 && "true".equalsIgnoreCase(tagAttr(tag, "clickable"))) {
+                boolean clickable = "true".equalsIgnoreCase(tagAttr(tag, "clickable"));
+                if (clicks < 26 && (clickable || editable)) {
                     int[] b = tagBounds(tag);
                     if (b != null) {
                         int cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
                         String key = label + "@" + cx + "," + cy;
                         if (seenClick.add(key)) {
                             if (click.length() > 0) click.append("；");
-                            click.append(label).append(" @(").append(cx).append(',').append(cy).append(')');
+                            click.append(label);
+                            if (editable) click.append("（输入框）");
+                            click.append(" @(").append(cx).append(',').append(cy).append(')');
                             clicks++;
                         }
                     }
@@ -1260,7 +1319,7 @@ public final class SystemCtl {
         } catch (Throwable ignored) {
         }
         if (t != null && !t.trim().isEmpty()) return t.trim();
-        if (ctx == null || !RootShell.isAvailable(ctx)) return "";
+        if (ctx == null || RootShell.state(ctx) != RootShell.ST_GRANTED) return "";
         try {
             String xml = rootDumpUi();
             if (xml.isEmpty()) return "";
@@ -1269,7 +1328,8 @@ public final class SystemCtl {
             for (String tag : rootNodeTags(xml)) {
                 String t1 = tagAttr(tag, "text").trim();
                 String d1 = tagAttr(tag, "content-desc").trim();
-                String add = !t1.isEmpty() ? t1 : d1;
+                String h1 = tagAttr(tag, "hint").trim();
+                String add = !t1.isEmpty() ? t1 : (!d1.isEmpty() ? d1 : h1);
                 if (add.isEmpty() || !seen.add(add)) continue;
                 if (sb.length() > 0) sb.append(" | ");
                 sb.append(add);
@@ -1286,11 +1346,11 @@ public final class SystemCtl {
     public static String screenSummary(Context ctx) {
         if (PetKeyAccessibilityService.isConnected()) {
             String info = PetKeyAccessibilityService.screenInfo();
-            if (info != null && !info.trim().isEmpty()) return clip(info, 1600);
+            if (info != null && !info.trim().isEmpty()) return clip(info, 2400);
         }
         if (ctx != null && RootShell.isAvailable(ctx)) {
             String info = rootScreenSummary("");
-            if (info != null && !info.trim().isEmpty()) return clip(info, 1600);
+            if (info != null && !info.trim().isEmpty()) return clip(info, 2400);
         }
         boolean pending = RootShell.state(ctx) == RootShell.ST_PENDING;
         if (pending) return "Root 授权弹窗正在等你点「允许」；或者开启无障碍服务后我就能读取界面";

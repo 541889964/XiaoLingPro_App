@@ -230,9 +230,13 @@ public class PetKeyAccessibilityService extends AccessibilityService {
         if (n == null) return "";
         try {
             CharSequence t = n.getText();
-            if (t != null && t.length() > 0) return t.toString().trim();
+            if (t != null && t.length() > 0 && t.toString().trim().length() > 0) return t.toString().trim();
             CharSequence d = n.getContentDescription();
-            if (d != null && d.length() > 0) return d.toString().trim();
+            if (d != null && d.length() > 0 && d.toString().trim().length() > 0) return d.toString().trim();
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                CharSequence h = n.getHintText();
+                if (h != null && h.length() > 0 && h.toString().trim().length() > 0) return h.toString().trim();
+            }
         } catch (Throwable ignored) {
         }
         return "";
@@ -432,6 +436,41 @@ public class PetKeyAccessibilityService extends AccessibilityService {
         return inputText("");
     }
 
+    /** 找到当前页面第一个可见可编辑输入框并点一下让它聚焦（评论框/搜索框/聊天框通用）。 */
+    public static boolean focusEditable() {
+        PetKeyAccessibilityService s = instance;
+        if (s == null || !connected) return false;
+        final AtomicBoolean ok = new AtomicBoolean(false);
+        onMain(s.main, () -> {
+            try {
+                AccessibilityNodeInfo root = s.getRootInActiveWindow();
+                AccessibilityNodeInfo target = findEditable(root, 0);
+                if (target == null) return;
+                Rect r = new Rect();
+                target.getBoundsInScreen(r);
+                try { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS); } catch (Throwable ignored) {}
+                boolean clicked = false;
+                try { clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK); } catch (Throwable ignored) {}
+                if (!clicked && r.width() > 0 && r.height() > 0) {
+                    final float cx = r.exactCenterX(), cy = r.exactCenterY();
+                    s.main.post(() -> {
+                        try {
+                            Path p = new Path();
+                            p.moveTo(cx, cy);
+                            GestureDescription.StrokeDescription st =
+                                    new GestureDescription.StrokeDescription(p, 0L, 55L);
+                            s.dispatchGesture(new GestureDescription.Builder().addStroke(st).build(), null, null);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                }
+                ok.set(true);
+            } catch (Throwable ignored) {
+            }
+        }, 1800L);
+        return ok.get();
+    }
+
     private static AccessibilityNodeInfo findEditable(AccessibilityNodeInfo n, int depth) {
         if (n == null || depth > 24) return null;
         try {
@@ -467,6 +506,17 @@ public class PetKeyAccessibilityService extends AccessibilityService {
             if (!n.isVisibleToUser()) return;
             CharSequence t = n.getText();
             String v = t == null ? "" : t.toString().trim();
+            if (v.isEmpty()) {
+                CharSequence d = n.getContentDescription();
+                if (d != null) v = d.toString().trim();
+            }
+            if (v.isEmpty() && android.os.Build.VERSION.SDK_INT >= 26) {
+                try {
+                    CharSequence h = n.getHintText();
+                    if (h != null) v = h.toString().trim();
+                } catch (Throwable ignored) {
+                }
+            }
             if (!v.isEmpty() && seen.add(v)) {
                 if (out.length() > 0) out.append(" | ");
                 out.append(v);
@@ -503,30 +553,35 @@ public class PetKeyAccessibilityService extends AccessibilityService {
     private static void collectScreenInfo(AccessibilityNodeInfo n, int depth, StringBuilder click,
                                           StringBuilder texts, HashSet<String> seenClick,
                                           HashSet<String> seenText, int[] clickCount) {
-        if (n == null || depth > 26 || seenText.size() > 220 || clickCount[0] > 24) return;
+        if (n == null || depth > 26 || seenText.size() > 220 || clickCount[0] > 30) return;
         try {
             if (!n.isVisibleToUser()) return;
+            boolean editable = false;
+            try { editable = n.isEditable(); } catch (Throwable ignored) {}
             String label = labelOf(n);
+            if (label.isEmpty() && editable) label = "输入框";
             if (!label.isEmpty()) {
                 if (seenText.add(label)) {
                     if (texts.length() > 0) texts.append(" | ");
                     texts.append(label);
                 }
                 boolean clickable = isClickableEffective(n);
-                if (clickable && clickCount[0] < 20) {
+                if ((clickable || editable) && clickCount[0] < 30) {
                     Rect r = new Rect();
                     n.getBoundsInScreen(r);
                     long cx = Math.round(r.exactCenterX()), cy = Math.round(r.exactCenterY());
                     String key = label + "@" + cx + "," + cy;
                     if (r.width() > 0 && r.height() > 0 && seenClick.add(key)) {
                         if (click.length() > 0) click.append("；");
-                        click.append(label).append(" @(").append(cx).append(',').append(cy).append(')');
+                        click.append(label);
+                        if (editable) click.append("（输入框）");
+                        click.append(" @(").append(cx).append(',').append(cy).append(')');
                         clickCount[0]++;
                     }
                 }
             }
             int cnt = n.getChildCount();
-            for (int i = 0; i < cnt && clickCount[0] <= 24; i++) {
+            for (int i = 0; i < cnt && clickCount[0] <= 30; i++) {
                 collectScreenInfo(n.getChild(i), depth + 1, click, texts, seenClick, seenText, clickCount);
             }
         } catch (Throwable ignored) {
@@ -567,9 +622,15 @@ public class PetKeyAccessibilityService extends AccessibilityService {
         try {
             if (event == null) return;
             CharSequence p = event.getPackageName();
-            if (p != null && p.length() > 0) currentPkg = p.toString();
             CharSequence c = event.getClassName();
-            if (c != null && c.length() > 0) currentCls = c.toString();
+            String pkg = p == null ? "" : p.toString();
+            String cls = c == null ? "" : c.toString();
+            if (pkg.isEmpty()) return;
+            // 输入法弹窗、小灵自己的悬浮窗/气泡事件不算前台应用，避免把当前应用误判成键盘或小灵
+            if (cls.contains("InputMethod") || pkg.toLowerCase(java.util.Locale.ROOT).contains("inputmethod")) return;
+            if (pkg.equals(getPackageName()) && !cls.endsWith("Activity")) return;
+            currentPkg = pkg;
+            currentCls = cls;
             lastEventAt = System.currentTimeMillis();
         } catch (Throwable ignored) {
         }

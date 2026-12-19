@@ -7,6 +7,7 @@ import android.os.Looper;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +33,7 @@ public final class AiAgent {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int MAX_ROUNDS = 3;
+    private static final int MAX_ROUNDS = 6;
 
     private AiAgent() {
     }
@@ -121,6 +122,8 @@ public final class AiAgent {
             String full = r.text == null ? "" : r.text;
             String cid = r.convId == null ? "" : r.convId;
             int rounds = 0;
+            String goal = ask == null ? "" : ask;
+            StringBuilder trace = new StringBuilder();
             while (rounds < MAX_ROUNDS && !task.isCanceled()) {
                 List<Action> acts = parseActions(full);
                 if (acts.isEmpty()) break;
@@ -129,8 +132,14 @@ public final class AiAgent {
                 if (task.isCanceled()) return;
                 rounds++;
 
-                String follow = "动作执行结果：" + result
-                        + "\n请根据执行结果用自然中文回复用户（一两句就够），不要输出任何动作块。";
+                if (trace.length() > 0) trace.append("\n");
+                trace.append("第").append(rounds + 1).append("轮：").append(result);
+                if (trace.length() > 3600) trace.delete(0, trace.length() - 3600);
+                boolean canContinue = rounds < MAX_ROUNDS;
+                String follow = "【用户原始请求】" + goal + "\n【已执行记录】\n" + trace
+                        + (canContinue
+                        ? "\n请判断用户的任务是否已经全部完成：如果还需要继续（读取界面、点击、输入、等待加载、换一种方式重试），直接输出下一步动作块（例如 [SYSTEM]...[/SYSTEM]），系统会自动执行并把新的结果再发给你；只有已经全部完成，或者确实被系统拦住无法继续时，才用自然中文一两句回复用户、不要输出动作块。绝不能任务没完成就回复已完成，也不能在动作返回失败时谎称成功。"
+                        : "\n已达到本次连续操作步数上限，请用自然中文一两句告诉用户现在做到哪一步、结果是什么，不要输出动作块。");
                 String t2 = AiAuth.activeToken(ctx);
                 if (t2.isEmpty()) t2 = token;
                 AiClient.Result r2 = askWithRetry(ctx, t2, cid, follow, networking,
@@ -244,6 +253,8 @@ public final class AiAgent {
             String full = r.text == null ? "" : r.text;
             String cid = r.convId == null ? "" : r.convId;
             int rounds = 0;
+            String goal = userText == null ? "" : userText;
+            StringBuilder trace = new StringBuilder();
 
             while (rounds < MAX_ROUNDS && !task.isCanceled()) {
                 List<Action> acts = parseActions(full);
@@ -253,8 +264,14 @@ public final class AiAgent {
                 if (task.isCanceled()) return;
                 rounds++;
 
-                String follow = "动作执行结果：" + result
-                        + "\n请根据执行结果用自然中文回复用户（一两句就够），不要输出任何动作块。";
+                if (trace.length() > 0) trace.append("\n");
+                trace.append("第").append(rounds + 1).append("轮：").append(result);
+                if (trace.length() > 3600) trace.delete(0, trace.length() - 3600);
+                boolean canContinue = rounds < MAX_ROUNDS;
+                String follow = "【用户原始请求】" + goal + "\n【已执行记录】\n" + trace
+                        + (canContinue
+                        ? "\n请判断用户的任务是否已经全部完成：如果还需要继续（读取界面、点击、输入、等待加载、换一种方式重试），直接输出下一步动作块（例如 [SYSTEM]...[/SYSTEM]），系统会自动执行并把新的结果再发给你；只有已经全部完成，或者确实被系统拦住无法继续时，才用自然中文一两句回复用户、不要输出动作块。绝不能任务没完成就回复已完成，也不能在动作返回失败时谎称成功。"
+                        : "\n已达到本次连续操作步数上限，请用自然中文一两句告诉用户现在做到哪一步、结果是什么，不要输出动作块。");
                 String t2 = AiAuth.activeToken(ctx);
                 if (t2.isEmpty()) t2 = token;
                 AiClient.Result r2 = askWithRetry(ctx, t2, cid, follow, networking,
@@ -428,7 +445,12 @@ public final class AiAgent {
                 .append("  wifi:on / off、data:on / off、bluetooth:on / off、airplane:on / off、dnd:on / off、location:on / off、nfc:on / off —— 直接开关系统开关（Root 直接切，无 Root 打开设置页）\n")
                 .append("  screen —— 读取当前界面：返回当前应用、可点控件文字+屏幕坐标、界面文字；没有截图时也可以先 screen 再操作，精准不瞎点\n")
                 .append("  wait:500 —— 等页面加载/动画稳定（50~8000 毫秒）；多个操作之间可以穿插，系统也会在点击/启动后自动等 UI 稳定\n")
-                .append("  input:tap 540 1200 点击屏幕坐标；input:doubletap 540 1200 或 input:doubletap 消息 双击；input:longpress 540 1200 或 input:longpress 复制 按坐标/文字长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下翻页；input:scrollto 设置 滚动找到文字并点击（加 up 向上找）；input:find 设置 只查文字坐标不点击；input:click 确认 或 input:click:确认 按文字点击；input:text 你好 往输入框填字；input:clear 清空输入框；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（无障碍节点优先，Root 自动兜底；坐标用屏幕像素坐标）\n")
+                .append("  input:tap 540 1200 点击屏幕坐标；input:doubletap 540 1200 或 input:doubletap 消息 双击；input:longpress 540 1200 或 input:longpress 复制 按坐标/文字长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下翻页；input:scrollto 设置 滚动找到文字并点击（加 up 向上找）；input:find 设置 只查文字坐标不点击；input:click 确认 或 input:click:确认 按文字/无字图标的内容描述点击（例如 input:click 评论）；input:focus 点击并聚焦当前页面第一个输入框/评论框；input:text 你好 往输入框填字；input:clear 清空输入框；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（无障碍节点优先，Root 自动兜底；坐标用屏幕像素坐标）\n")
+                .append("  【跨应用操作标准流程】用户让你操作别的 App（例如「打开抖音 → 打开评论区 → 发一条评论/信息」）时，必须边看屏幕边推进，系统会自动连续执行多轮并把每一步结果发回给你：\n")
+                .append("    第 1 步先打开并看界面：[SYSTEM]launch:抖音[/SYSTEM][SYSTEM]wait:1600[/SYSTEM][SYSTEM]screen[/SYSTEM]。看到返回的当前应用和可点控件后再决定下一步；有开屏广告/弹窗就先点掉或返回。\n")
+                .append("    第 2 步进评论区：screen 结果里找「评论」或评论图标，有就 [SYSTEM]input:click 评论[/SYSTEM][SYSTEM]wait:900[/SYSTEM][SYSTEM]screen[/SYSTEM]；没找到就再用 [SYSTEM]screen[/SYSTEM] 看真实控件，绝不猜坐标瞎点。\n")
+                .append("    第 3 步发内容：screen 里标了「（输入框）」的控件就是评论框/输入框，先 [SYSTEM]input:focus[/SYSTEM][SYSTEM]input:text 要发的内容[/SYSTEM][SYSTEM]wait:350[/SYSTEM]，再看/点发送按钮：常见文字是「发送」「发布」「回复」；[SYSTEM]input:click 发送[/SYSTEM][SYSTEM]wait:700[/SYSTEM][SYSTEM]screen[/SYSTEM] 确认发出去。\n")
+                .append("    每轮执行结果会回给你，任务没完成就继续输出下一轮动作块（最多 6 轮），完成后再自然回复；动作失败就换方法重试或如实说，绝不准谎报完成。\n")
                 .append("  launch:微信 / open:抖音 / launch:com.tencent.mm 打开任意应用（支持应用名或包名，系统会直接拉起并校验真正到了前台）；kill:微信 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
                 .append("  打开应用返回「已打开并确认在前台」才能说开好了；如果返回失败或「没确认到前台」，如实告诉用户没打开，绝不能说开好了。\n")
                 .append("  freeze:微信 冻结应用（隐藏并禁止后台运行）；unfreeze:微信 解冻恢复；clear_data:微信 清空该应用全部数据（仅在用户明确要求清空数据时用）\n")
@@ -441,7 +463,7 @@ public final class AiAgent {
                 .append("  app:camera / gallery / clock / calendar / calculator / contacts / dialer / browser / maps / messages / email —— 打开系统应用\n")
                 .append("  lock / home / back / recents / screenshot / notifications —— 全局动作（无障碍优先，没有无障碍时 Root 兜底，系统会返回是否成功）\n")
                 .append("  用户说「系统音量调到 50 / 把手机音量调大 / 静音系统音量」用系统音量；只说「音量」一般指小灵软件内音量用 [VOLUME]。用户说「暂停后台音乐 / 暂停系统音乐 / 下一首（别的播放器）」用 [SYSTEM]media；说「暂停 / 播放 / 下一首」默认控制小灵播放器。\n")
-                .append("  用户给你看截图后让你点哪里/填什么/按图操作，就直接用 [SYSTEM]input:... 执行；坐标用手机截图的像素坐标，不要反问。多个步骤就按顺序输出多个 [SYSTEM] 块，页面变化快时在中间加 [SYSTEM]wait:400[/SYSTEM]。不截图时也可以先 [SYSTEM]screen[/SYSTEM] 看可点控件再点，不要瞎猜坐标。\n")
+                .append("  用户给你看截图后让你点哪里/填什么/按图操作，就直接用 [SYSTEM]input:... 执行；坐标用手机截图的像素坐标，不要反问。多个步骤就按顺序输出多个 [SYSTEM] 块，页面变化快时在中间加 [SYSTEM]wait:400[/SYSTEM]。不截图时也先 [SYSTEM]screen[/SYSTEM] 看可点控件再点，不要瞎猜坐标；看到动作结果说没找到「X」，就重新看屏幕换个叫法，不要硬说点过了。\n")
                 .append("[CLEAR]history[/CLEAR] 清空最近播放；[CLEAR]keywords[/CLEAR] 清空搜索历史\n")
                 .append("[SOURCE]酷我[/SOURCE] 切换音源，可选 酷我 / 酷狗 / QQ音乐 / 网易云\n")
                 .append("[REMEMBER]用户明确要你长期记住的偏好[/REMEMBER]\n")
@@ -595,69 +617,80 @@ public final class AiAgent {
             "\\[SYSTEM\\]([\\s\\S]*?)\\[/SYSTEM\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern P_CLEAR = Pattern.compile("\\[CLEAR\\]([\\s\\S]*?)\\[/CLEAR\\]", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern P_PAIRED_ANY = Pattern.compile(
+            "\\[([A-Za-z_]+)\\]([\\s\\S]*?)\\[/\\1\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern P_BARE_ANY = Pattern.compile(
+            "\\[(PAUSE|RESUME|NEXT|PREV|FAVORITE|OPEN_PLAYER)\\]", Pattern.CASE_INSENSITIVE);
+
+    private static final class RawAct {
+        final int pos;
+        final String type;
+        final String inner;
+
+        RawAct(int pos, String type, String inner) {
+            this.pos = pos;
+            this.type = type;
+            this.inner = inner == null ? "" : inner;
+        }
+    }
+
+    private static boolean isPairedType(String t) {
+        switch (t) {
+            case "PLAYLIST": case "PLAY": case "SEARCH": case "PLAY_INDEX": case "REMEMBER":
+            case "OPEN": case "LYRIC": case "VOLUME": case "SEEK": case "SPEED": case "LOOP":
+            case "SLEEP": case "QUALITY": case "LYRIC_STYLE": case "LYRIC_SIZE": case "LYRIC_LOCK":
+            case "LYRIC_POS": case "RECOGNIZE": case "SOURCE": case "PLAYLIST_PLAY": case "PLAYLIST_DEL":
+            case "PET": case "SYSTEM": case "CLEAR":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** 按模型输出的原始先后顺序解析所有动作块，保证「打开应用 → 等界面 → 点击 → 输入」不会被重排。 */
     static List<Action> parseActions(String full) {
         List<Action> out = new ArrayList<>();
         if (full == null || full.isEmpty()) return out;
-        Matcher m = P_PLAYLIST.matcher(full);
+        List<RawAct> raw = new ArrayList<>();
+        Matcher m = P_PAIRED_ANY.matcher(full);
         while (m.find()) {
-            String inner = m.group(1).trim();
-            if (!inner.isEmpty()) out.add(new Action("PLAYLIST", inner));
+            String type = m.group(1).toUpperCase(Locale.ROOT);
+            if (!isPairedType(type)) continue;
+            raw.add(new RawAct(m.start(), type, m.group(2)));
         }
-        m = P_PLAY.matcher(full);
+        m = P_BARE_ANY.matcher(full);
         while (m.find()) {
-            String inner = cleanArg(m.group(1));
-            if (!inner.isEmpty()) out.add(new Action("PLAY", inner));
+            raw.add(new RawAct(m.start(), m.group(1).toUpperCase(Locale.ROOT), ""));
         }
-        m = P_SEARCH.matcher(full);
-        while (m.find()) {
-            String inner = cleanArg(m.group(1));
-            if (!inner.isEmpty()) out.add(new Action("SEARCH", inner));
-        }
-        m = P_PLAY_INDEX.matcher(full);
-        while (m.find()) {
-            String inner = cleanArg(m.group(1));
-            if (!inner.isEmpty()) out.add(new Action("PLAY_INDEX", inner));
-        }
-        m = P_REMEMBER.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).replace('\n', ' ').trim();
-            if (!inner.isEmpty()) out.add(new Action("REMEMBER", inner));
-        }
-        m = P_OPEN.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
-            if (!inner.isEmpty()) out.add(new Action("OPEN", inner));
-        }
-        m = P_LYRIC.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
-            out.add(new Action("LYRIC", inner));
-        }
-        m = P_VOLUME.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).trim().toLowerCase(Locale.ROOT);
-            out.add(new Action("VOLUME", inner));
-        }
-        addMatches(out, P_SEEK, full, "SEEK");
-        addMatches(out, P_SPEED, full, "SPEED");
-        addMatches(out, P_LOOP, full, "LOOP");
-        addMatches(out, P_SLEEP, full, "SLEEP");
-        addMatches(out, P_QUALITY, full, "QUALITY");
-        addMatches(out, P_LYRIC_STYLE, full, "LYRIC_STYLE");
-        addMatches(out, P_LYRIC_SIZE, full, "LYRIC_SIZE");
-        addMatches(out, P_LYRIC_LOCK, full, "LYRIC_LOCK");
-        addMatches(out, P_LYRIC_POS, full, "LYRIC_POS");
-        addMatches(out, P_RECOGNIZE, full, "RECOGNIZE");
-        addMatches(out, P_SOURCE, full, "SOURCE");
-        addMatches(out, P_PLAYLIST_PLAY, full, "PLAYLIST_PLAY");
-        addMatches(out, P_PLAYLIST_DEL, full, "PLAYLIST_DEL");
-        addMatches(out, P_PET, full, "PET");
-        addMatches(out, P_SYSTEM, full, "SYSTEM");
-        addMatches(out, P_CLEAR, full, "CLEAR");
-        m = P_SIMPLE.matcher(full);
-        while (m.find()) {
-            String inner = m.group(1).toUpperCase(Locale.ROOT);
-            out.add(new Action(inner, ""));
+        Collections.sort(raw, (a, b) -> Integer.compare(a.pos, b.pos));
+        for (RawAct ra : raw) {
+            String arg;
+            switch (ra.type) {
+                case "PLAYLIST":
+                    arg = ra.inner.trim();
+                    if (arg.isEmpty()) continue;
+                    break;
+                case "PLAY":
+                case "SEARCH":
+                case "PLAY_INDEX":
+                    arg = cleanArg(ra.inner);
+                    if (arg.isEmpty()) continue;
+                    break;
+                case "REMEMBER":
+                    arg = ra.inner.replace('\n', ' ').trim();
+                    if (arg.isEmpty()) continue;
+                    break;
+                case "SYSTEM":
+                    // 保留原始大小写：输入的文字、应用名、URL、root 路径都区分大小写
+                    arg = ra.inner.trim();
+                    if (arg.isEmpty()) continue;
+                    break;
+                default:
+                    arg = ra.inner.trim().toLowerCase(Locale.ROOT);
+                    if ("OPEN".equals(ra.type) && arg.isEmpty()) continue;
+                    break;
+            }
+            out.add(new Action(ra.type, arg));
         }
         return out;
     }
@@ -788,7 +821,7 @@ public final class AiAgent {
                     r = executeVolume(ctx, a.arg);
                     break;
                 case "SYSTEM":
-                    emitStatus(l, task, "正在执行系统操作…");
+                    emitStatus(l, task, SystemCtl.describeAction(a.arg));
                     r = SystemCtl.handle(ctx, a.arg);
                     break;
                 case "SEEK":
