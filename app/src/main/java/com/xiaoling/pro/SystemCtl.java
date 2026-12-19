@@ -2,9 +2,11 @@ package com.xiaoling.pro;
 
 import android.app.SearchManager;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
@@ -21,6 +23,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 小灵的系统级操作能力：系统媒体键、系统音量、屏幕亮度、手电筒、系统设置面板、
@@ -154,8 +158,8 @@ public final class SystemCtl {
         if (k.startsWith("kill:") || k.startsWith("kill ") || k.startsWith("force_stop:")) {
             return killApp(ctx, afterColon(k));
         }
-        if (k.startsWith("launch:") || k.startsWith("open_pkg:") || k.startsWith("start:")) {
-            return launchPackage(ctx, afterColon(k));
+        if (k.startsWith("launch:") || k.startsWith("open_pkg:") || k.startsWith("start:") || k.startsWith("open:") || k.startsWith("open_app:")) {
+            return launchPackage(ctx, afterColon(raw));
         }
         if (k.startsWith("url:") || k.startsWith("openurl:")) {
             return openUrl(ctx, afterColon(k));
@@ -621,7 +625,8 @@ public final class SystemCtl {
         } else if (k.contains("settings") || k.contains("设置")) {
             return openPanel(ctx, "settings");
         } else {
-            return "不认识的系统应用：" + arg;
+            String opened = openAppByName(ctx, arg);
+            return opened != null ? opened : "不认识的系统应用：" + arg;
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
@@ -1650,27 +1655,215 @@ public final class SystemCtl {
         return r.ok() ? "已结束「" + input + "」（" + pkg + "）的后台进程（root）" : "结束应用失败：" + clip(r.text(), 100);
     }
 
+    /** 给 AI 的 [OPEN] / [SYSTEM]app: 兜底：按应用名打开任意已安装应用，找不到返回 null。 */
+    public static String openAppByName(Context ctx, String text) {
+        String n = text == null ? "" : text.trim();
+        if (n.isEmpty()) return null;
+        n = n.replaceFirst("^(打开|启动|运行|开一下|帮我打开|给我打开)[:： ]*", "").trim();
+        if (n.isEmpty()) return null;
+        String pkg = resolvePackage(ctx, n);
+        if (pkg.isEmpty()) return null;
+        return launchPackage(ctx, pkg);
+    }
+
     private static String launchPackage(Context ctx, String arg) {
         String input = arg == null ? "" : arg.trim();
         if (input.isEmpty()) return "要打开哪个应用？可以写应用名或包名";
         String pkg = resolvePackage(ctx, input);
-        if (pkg.isEmpty() && input.matches("[a-zA-Z0-9._]+")) pkg = input;
+        if (pkg.isEmpty() && input.matches("[a-zA-Z0-9._]+")) {
+            try {
+                ctx.getPackageManager().getApplicationInfo(input, 0);
+                pkg = input;
+            } catch (Throwable ignored) {
+            }
+        }
         if (pkg.isEmpty()) return "手机里没找到叫「" + clip(input, 30) + "」的应用";
+        String shown = input;
         try {
-            Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
-                return "已打开应用「" + input + "」（" + pkg + "）";
+            CharSequence lbl = ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(pkg, 0));
+            if (lbl != null && lbl.length() > 0 && input.matches("[a-zA-Z0-9._]+")) shown = lbl.toString();
+        } catch (Throwable ignored) {
+        }
+        Intent launch = null;
+        try {
+            launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) launch = ctx.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        } catch (Throwable ignored) {
+        }
+        if (launch == null) return "找到了「" + shown + "」（" + pkg + "），但它没有可启动的界面";
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        return launchAppVerified(ctx, pkg, launch, shown);
+    }
+
+    /**
+     * 12.26.44：真正把应用切到前台，并且校验结果。
+     * 之前直接 startActivity 在 Android 10+ 后台会被系统静默拦截，调用不抛异常却根本没打开，
+     * 结果还回复「已打开」——现在按 直接启动→前台校验→Root am start/monkey→PendingIntent 的顺序兜底，
+     * 每一步都尽量确认应用真的到了前台，确认不了就如实说，不再假成功。
+     */
+    private static String launchAppVerified(Context ctx, String pkg, Intent launch, String shown) {
+        // 1) 普通 startActivity（放在主线程，部分 ROM 只在主线程放行）
+        directStartActivity(ctx, launch);
+        sleepQuiet(280);
+        boolean accConnected = PetKeyAccessibilityService.isConnected();
+        if (accConnected) {
+            if (verifyForeground(ctx, pkg, 1100L, false)) {
+                return "已打开「" + shown + "」";
+            }
+        } else if (RootShell.state(ctx) == RootShell.ST_GRANTED) {
+            if (verifyForeground(ctx, pkg, 900L, true)) {
+                return "已打开「" + shown + "」";
+            }
+        }
+
+        // 2) Root 直接启动（am start，失败再用 monkey），并校验真正到了前台
+        if (RootShell.request(ctx)) {
+            RootShell.Result r = RootShell.exec("am start --user 0 " + buildAmStartArgs(launch), 6500L);
+            boolean amOk = amOutputOk(r);
+            if (amOk && verifyForeground(ctx, pkg, 1500L, true)) {
+                return "已打开「" + shown + "」（root 启动并已确认在前台）";
+            }
+            // am start 没报错但没检测到前台，或者报错了：再用 monkey 兜底一次
+            RootShell.Result m = RootShell.exec("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1", 6000L);
+            boolean monkeyOk = m.ok() && m.text() != null && m.text().toLowerCase(Locale.ROOT).contains("events injected");
+            if (monkeyOk && verifyForeground(ctx, pkg, 1500L, true)) {
+                return "已打开「" + shown + "」（root 启动并已确认在前台）";
+            }
+            if (amOk && !accConnected && !hasRootTop()) {
+                // 有些 ROM 的 dumpsys 格式读不到前台，但 am start 明确返回 Starting 且无报错，先如实标为已发出
+                String at = r.text() == null ? "" : r.text().toLowerCase(Locale.ROOT);
+                if (at.contains("starting:") || at.contains("status: ok")) {
+                    return "已用 root 启动「" + shown + "」，但没读到前台状态；如果画面没切过去就再让我打开一次";
+                }
+            }
+            String err = !amOk ? clip(r.text(), 100) : (!monkeyOk ? clip(m.text(), 100) : "前台没有检测到 " + pkg);
+            return "打开「" + shown + "」失败：" + err;
+        }
+
+        // 3) 没 Root：PendingIntent 再试一次（部分系统对 PendingIntent 启动更宽松）
+        try {
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, 0, launch,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+            pi.send();
+            sleepQuiet(350);
+            if (accConnected && verifyForeground(ctx, pkg, 1000L, false)) {
+                return "已打开「" + shown + "」";
             }
         } catch (Throwable ignored) {
         }
-        if (RootShell.isAvailable(ctx)) {
-            RootShell.Result r = RootShell.exec("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
-            if (r.ok()) return "已通过 root 启动应用「" + input + "」（" + pkg + "）";
-            return "启动应用失败：" + clip(r.text(), 100);
+
+        if (accConnected) {
+            return "没能把「" + shown + "」切到前台：系统拦截了后台启动（小灵现在不在前台）。把小灵的无障碍服务打开，或者授权 Root 后我就能直接拉起它";
         }
-        return "找到了「" + input + "」（" + pkg + "），但它没有可启动的界面";
+        return "已向系统发出打开「" + shown + "」的请求，但小灵没连无障碍、也没有 Root，确认不了它有没有弹到前台；如果没打开，把无障碍或 Root 打开后我再试一次就能直接拉起";
+    }
+
+    private static void directStartActivity(Context ctx, final Intent intent) {
+        if (ctx == null || intent == null) return;
+        Runnable run = () -> {
+            try {
+                ctx.startActivity(intent);
+            } catch (Throwable ignored) {
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            run.run();
+            return;
+        }
+        try {
+            final CountDownLatch latch = new CountDownLatch(1);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                run.run();
+                latch.countDown();
+            });
+            latch.await(900L, TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String buildAmStartArgs(Intent intent) {
+        StringBuilder a = new StringBuilder();
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            a.append("-n ").append(shellQuote(cn.flattenToShortString()));
+        } else if (intent.getPackage() != null) {
+            a.append("-p ").append(shellQuote(intent.getPackage()));
+        } else if (intent.getSelector() != null) {
+            // 少见，不处理 selector
+        }
+        if (intent.getAction() != null) a.append(" -a ").append(shellQuote(intent.getAction()));
+        if (intent.getData() != null) a.append(" -d ").append(shellQuote(intent.getDataString()));
+        if (intent.getType() != null) a.append(" -t ").append(shellQuote(intent.getType()));
+        if (intent.getCategories() != null) {
+            for (String c : intent.getCategories()) {
+                if (c != null) a.append(" -c ").append(shellQuote(c));
+            }
+        }
+        a.append(" -f ").append(intent.getFlags() | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            Bundle ex = intent.getExtras();
+            if (ex != null) {
+                for (String key : ex.keySet()) {
+                    if (key == null) continue;
+                    Object v = ex.get(key);
+                    if (v instanceof String) a.append(" --es ").append(shellQuote(key)).append(' ').append(shellQuote((String) v));
+                    else if (v instanceof Integer) a.append(" --ei ").append(shellQuote(key)).append(' ').append(((Integer) v).intValue());
+                    else if (v instanceof Boolean) a.append(" --ez ").append(shellQuote(key)).append(' ').append(((Boolean) v).booleanValue());
+                    else if (v instanceof Long) a.append(" --el ").append(shellQuote(key)).append(' ').append(((Long) v).longValue());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return a.toString();
+    }
+
+    private static boolean amOutputOk(RootShell.Result r) {
+        if (r == null || !r.ok()) return false;
+        String t = r.text();
+        t = t == null ? "" : t.toLowerCase(Locale.ROOT);
+        return !t.contains("error") && !t.contains("does not exist") && !t.contains("permission denial")
+                && !t.contains("exception") && !t.contains("unable to") && !t.contains("no activities found");
+    }
+
+    private static boolean hasRootTop() {
+        return !rootTopDump().isEmpty();
+    }
+
+    private static String rootTopDump() {
+        try {
+            RootShell.Result r = RootShell.exec("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity|mFocusedApp' | head -6; "
+                    + "dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | head -4", 2500L);
+            return r.ok() && r.out != null ? r.out : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static boolean verifyForeground(Context ctx, String pkg, long timeoutMs, boolean allowRoot) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        long end = android.os.SystemClock.uptimeMillis() + Math.max(200L, timeoutMs);
+        int rootChecks = 0;
+        while (true) {
+            try {
+                if (PetKeyAccessibilityService.isConnected()) {
+                    String cp = PetKeyAccessibilityService.currentPackage();
+                    if (pkg.equals(cp)) return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (allowRoot && rootChecks < 3) {
+                String top = rootTopDump();
+                if (!top.isEmpty() && top.contains(pkg)) return true;
+                rootChecks++;
+            }
+            if (android.os.SystemClock.uptimeMillis() >= end) break;
+            sleepQuiet(180);
+        }
+        if (allowRoot) {
+            String top = rootTopDump();
+            if (top.contains(pkg)) return true;
+        }
+        return false;
     }
 
     private static String openUrl(Context ctx, String arg) {
@@ -1822,6 +2015,16 @@ public final class SystemCtl {
             if (act.contains("打扰") || act.contains("勿扰")) return radioToggle(ctx, "dnd", m.group(1));
             if (act.contains("nfc")) return radioToggle(ctx, "nfc", m.group(1));
             return radioToggle(ctx, "location", m.group(1));
+        }
+
+        // 任意已安装应用：「打开抖音 / 启动微信 / 打开 QQ」——本地直接走可靠启动，不等云端
+        m = java.util.regex.Pattern.compile("^(打开|启动|运行|开一下|打开一下|帮我打开|给我打开)(.{2,30})$").matcher(low);
+        if (m.matches()) {
+            String appName = m.group(2).replaceAll("(这个|那个)?(应用|软件|app)$", "").trim();
+            if (appName.length() >= 2) {
+                String pkg = resolvePackage(ctx, appName);
+                if (!pkg.isEmpty()) return launchPackage(ctx, pkg);
+            }
         }
 
         // 系统设置面板

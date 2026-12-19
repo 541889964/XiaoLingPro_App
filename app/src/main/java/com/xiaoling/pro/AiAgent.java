@@ -429,7 +429,8 @@ public final class AiAgent {
                 .append("  screen —— 读取当前界面：返回当前应用、可点控件文字+屏幕坐标、界面文字；没有截图时也可以先 screen 再操作，精准不瞎点\n")
                 .append("  wait:500 —— 等页面加载/动画稳定（50~8000 毫秒）；多个操作之间可以穿插，系统也会在点击/启动后自动等 UI 稳定\n")
                 .append("  input:tap 540 1200 点击屏幕坐标；input:doubletap 540 1200 或 input:doubletap 消息 双击；input:longpress 540 1200 或 input:longpress 复制 按坐标/文字长按；input:swipe 540 1800 540 600 300 滑动；input:scroll up / down 上下翻页；input:scrollto 设置 滚动找到文字并点击（加 up 向上找）；input:find 设置 只查文字坐标不点击；input:click 确认 或 input:click:确认 按文字点击；input:text 你好 往输入框填字；input:clear 清空输入框；input:key ENTER / DELETE / HOME / BACK / RECENTS —— 屏幕操作（无障碍节点优先，Root 自动兜底；坐标用屏幕像素坐标）\n")
-                .append("  launch:微信 或 launch:com.tencent.mm 打开应用（支持应用名）；kill:微信 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
+                .append("  launch:微信 / open:抖音 / launch:com.tencent.mm 打开任意应用（支持应用名或包名，系统会直接拉起并校验真正到了前台）；kill:微信 结束后台应用（需要 Root）；url:https://… 打开任意链接\n")
+                .append("  打开应用返回「已打开并确认在前台」才能说开好了；如果返回失败或「没确认到前台」，如实告诉用户没打开，绝不能说开好了。\n")
                 .append("  freeze:微信 冻结应用（隐藏并禁止后台运行）；unfreeze:微信 解冻恢复；clear_data:微信 清空该应用全部数据（仅在用户明确要求清空数据时用）\n")
                 .append("  grant:微信 CAMERA 授予权限（CAMERA/麦克风/定位/通讯录/短信/电话/存储/悬浮窗等，也可写完整 android.permission.XXX）；revoke:微信 CAMERA 收回权限\n")
                 .append("  anim:0.5 调系统动画缩放（0 关闭、0.5 更快、1 恢复默认）；dark:on / off / auto 切换深色模式；perf 性能加速（动画 0.5x + 结束空闲后台 + 清缓存）；trim_cache 清应用缓存\n")
@@ -994,6 +995,9 @@ public final class AiAgent {
             openActivity(ctx, MainActivity.class);
             return "已回到首页";
         }
+        // 模型把「打开抖音」写成 [OPEN]抖音[/OPEN] 时的兜底：按应用名直接拉起
+        String external = SystemCtl.openAppByName(ctx, raw);
+        if (external != null) return external;
         return "不认识要打开的功能：" + raw;
     }
 
