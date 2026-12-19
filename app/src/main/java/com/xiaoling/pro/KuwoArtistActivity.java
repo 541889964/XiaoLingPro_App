@@ -237,7 +237,7 @@ public class KuwoArtistActivity extends KuwoBaseActivity {
             if (sb.length() == 0) sb.append("酷我官方歌手");
             h.sub.setText(sb.toString());
             h.itemView.setOnClickListener(v -> {
-                Haptics.tap(this);
+                Haptics.tap(KuwoArtistActivity.this);
                 startActivity(KuwoSongListActivity.intent(KuwoArtistActivity.this, "artist", a.id, a.name));
             });
         }

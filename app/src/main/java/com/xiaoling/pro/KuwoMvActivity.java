@@ -221,7 +221,7 @@ public class KuwoMvActivity extends KuwoBaseActivity {
             }
             h.sub.setText(sb.toString());
             h.itemView.setOnClickListener(v -> {
-                Haptics.tap(this);
+                Haptics.tap(KuwoMvActivity.this);
                 playMv(mv);
             });
         }

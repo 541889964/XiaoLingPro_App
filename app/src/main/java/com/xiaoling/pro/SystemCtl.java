@@ -435,7 +435,8 @@ public final class SystemCtl {
             i = new Intent(Settings.ACTION_LOCALE_SETTINGS);
         } else if (k.contains("notification") || k.contains("通知")) {
             label = "通知设置";
-            i = new Intent(Settings.ACTION_NOTIFICATION_SETTINGS);
+            i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            i.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
         } else if (k.contains("dnd") || k.contains("免打扰") || k.contains("勿扰")) {
             label = "免打扰设置";
             i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
@@ -479,7 +480,7 @@ public final class SystemCtl {
             label = "时钟";
             i = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
             if (!canStart(ctx, i)) {
-                i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CLOCK);
+                i = new Intent(Settings.ACTION_SETTINGS);
             }
         } else if (k.contains("calendar") || k.contains("日历") || k.contains("日程")) {
             label = "日历";

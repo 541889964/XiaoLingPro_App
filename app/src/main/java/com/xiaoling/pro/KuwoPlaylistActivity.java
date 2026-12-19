@@ -244,7 +244,7 @@ public class KuwoPlaylistActivity extends KuwoBaseActivity {
             }
             h.sub.setText(sub);
             h.itemView.setOnClickListener(v -> {
-                Haptics.tap(this);
+                Haptics.tap(KuwoPlaylistActivity.this);
                 startActivity(KuwoSongListActivity.intent(KuwoPlaylistActivity.this, "playlist", p.id, p.name));
             });
         }
