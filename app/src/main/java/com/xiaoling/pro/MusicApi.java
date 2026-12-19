@@ -281,9 +281,10 @@ public class MusicApi {
         // 带逐字时间的候选先存着：就算它没赢得竞速，也可以把「逐字时间」移植到最终歌词上
         final java.util.concurrent.atomic.AtomicReference<List<String[]>> wordRef =
                 new java.util.concurrent.atomic.AtomicReference<>(null);
-        // 12.26.5：酷我行级 LRC 几十毫秒就回，以前竞速一结束就返回，根本没等酷狗 KRC / 网易 YRC，
-        // 逐字永远是 null → 退回字数均速估算，看起来永远慢半拍。
-        // 现在给两个逐字源一个信号：谁先拿到逐字（或两边都结束）就放行，最多多等 1.3s。
+        final java.util.concurrent.atomic.AtomicReference<String> wordSrc =
+                new java.util.concurrent.atomic.AtomicReference<>("");
+        // 逐字歌词只采用「原生带逐字时间」的那一份（酷狗 KRC / 网易云 YRC），不跨源改时间轴、不做自动对齐；
+        // 哪个源先拿到逐字就放行，最多等 1.3s；对不上就让用户手动校时。
         final java.util.concurrent.CountDownLatch wordSignal = new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.atomic.AtomicInteger wordDone = new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicBoolean wordSent = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -314,7 +315,10 @@ public class MusicApi {
             Thread t = new Thread(() -> {
                 try {
                     List<String[]> r = kugou(name, ar);
-                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) signalWord.run();
+                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) {
+                        wordSrc.set("酷狗");
+                        signalWord.run();
+                    }
                     if (r != null && !r.isEmpty()) {
                         if (won.compareAndSet(false, true)) {
                             winSrc.set("酷狗");
@@ -332,7 +336,10 @@ public class MusicApi {
             Thread t2 = new Thread(() -> {
                 try {
                     List<String[]> r = netease(name, ar);
-                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) signalWord.run();
+                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) {
+                        wordSrc.set("网易云");
+                        signalWord.run();
+                    }
                     if (r != null && !r.isEmpty()) {
                         if (won.compareAndSet(false, true)) {
                             winSrc.set("网易云");
@@ -378,8 +385,9 @@ public class MusicApi {
             List<String[]> r = box.poll(12, java.util.concurrent.TimeUnit.SECONDS);
             if (r == null) return empty;
             String src = winSrc.get();
-            // 先赢的是别家歌词？给酷我原版多等 420ms——别的版本可能和这条音源差半秒到几秒
-            if (hasRid && !"酷我".equals(src)) {
+            // 先赢的是没有逐字时间的别家歌词？给酷我原版多等 420ms——别的版本可能和这条音源差半秒到几秒。
+            // 已经拿到原生逐字歌词（KRC/YRC）就直接用，不让无逐字的酷我 LRC 覆盖掉它。
+            if (hasRid && !"酷我".equals(src) && !hasWords(r)) {
                 try {
                     List<String[]> k = kwBox.poll(420, java.util.concurrent.TimeUnit.MILLISECONDS);
                     if (k != null && !k.isEmpty()) {
@@ -390,23 +398,21 @@ public class MusicApi {
                 } catch (Exception ignored) {
                 }
             }
-            // 赢的是没有逐字时间的版本（多半是酷我直连），而别的源拿到了逐字时间：
-            // 等逐字源最多 1.3s（酷狗 KRC 实测 ~0.5s），再把逐字时间移植到最终歌词上。
-            // 行级时间轴仍用胜出源自己的；逐行匹配放宽到「忽略空白/标点、允许缺行」。
-            if (!hasWords(r)) {
-                if (hasName && wordRef.get() == null) {
+            // 当前歌词没有逐字时间：等酷狗 KRC / 网易云 YRC 最多 1.3s，谁先拿到就直接采用那一份
+            // 原生逐字歌词（文本、行时间、逐字时间全部用它自己的）。不做跨源时间移植/自动校准，
+            // 歌词对不上时由用户在歌词页长按手动校时。
+            if (!hasWords(r) && hasName) {
+                if (wordRef.get() == null) {
                     try {
                         wordSignal.await(1300, java.util.concurrent.TimeUnit.MILLISECONDS);
                     } catch (Exception ignored) {
                     }
                 }
                 List<String[]> wl = wordRef.get();
-                if (wl != null) {
-                    List<String[]> merged = transplantWords(r, wl);
-                    if (merged != null) {
-                        r = merged;
-                        src = (src == null ? "" : src) + "·逐字";
-                    }
+                if (wl != null && hasWords(wl)) {
+                    r = wl;
+                    String ws = wordSrc.get();
+                    src = (ws == null || ws.isEmpty()) ? "逐字歌词" : ws;
                 }
             }
             if (src != null && !src.isEmpty()) lastSource = src;
@@ -424,164 +430,6 @@ public class MusicApi {
         }
         return n >= 2;
     }
-
-    private static String normLine(String s) {
-        if (s == null) return "";
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (Character.isWhitespace(c) || c == '　') continue;
-            b.append(c);
-        }
-        return b.toString();
-    }
-
-    private static long numAt(String[] l) {
-        try {
-            return Long.parseLong(l[0]);
-        } catch (Exception e) {
-            return 0L;
-        }
-    }
-
-    /** 对齐用 key：只留字母/数字/汉字，忽略空白、标点、全半角符号和大小写差异 */
-    private static String alignKey(String s) {
-        if (s == null) return "";
-        StringBuilder b = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (Character.isLetterOrDigit(c)) b.append(Character.toLowerCase(c));
-        }
-        return b.toString();
-    }
-
-    private static boolean alignChar(char c) {
-        return Character.isLetterOrDigit(c);
-    }
-
-    /**
-     * 把逐字时间按「可对齐字符」重新铺到 base 行上：
-     * 两份歌词可能空格/标点不同（逐字数组长度=原文本长度），直接搬会因字数不等解码失败；
-     * 这里逐字对齐后重建一份长度恰好等于 baseLine.length() 的逐字串，空格/标点沿用前一个字的时间。
-     */
-    private static String retimeWords(String wordText, String wordLine, String baseLine) {
-        if (wordText == null || wordText.isEmpty() || wordLine == null || baseLine == null) return null;
-        String[] parts = wordText.split(";");
-        if (parts.length != wordLine.length()) return null;
-        long[] st = new long[parts.length];
-        long[] du = new long[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            int c = parts[i].indexOf(',');
-            if (c <= 0) return null;
-            try {
-                st[i] = Long.parseLong(parts[i].substring(0, c).trim());
-                du[i] = Long.parseLong(parts[i].substring(c + 1).trim());
-            } catch (Exception e) {
-                return null;
-            }
-            if (st[i] < 0) st[i] = 0;
-            if (du[i] < 0) du[i] = 0;
-        }
-        StringBuilder out = new StringBuilder(baseLine.length() * 9);
-        int wi = 0;
-        int outCount = 0;
-        long lastS = 0, lastD = 0;
-        boolean hasPrev = false;
-        for (int i = 0; i < baseLine.length(); i++) {
-            char bc = baseLine.charAt(i);
-            long s0, d0;
-            if (alignChar(bc)) {
-                while (wi < wordLine.length() && !alignChar(wordLine.charAt(wi))) wi++;
-                if (wi >= wordLine.length()
-                        || Character.toLowerCase(wordLine.charAt(wi)) != Character.toLowerCase(bc)) {
-                    return null;   // 可唱字符对不上，宁可不用这行逐字
-                }
-                s0 = st[wi];
-                d0 = du[wi];
-                lastS = s0;
-                lastD = d0;
-                hasPrev = true;
-                wi++;
-            } else {
-                // 标点/空格：跟着前一个字一起亮，时长为 0（不改变演唱节奏）
-                s0 = hasPrev ? lastS : 0;
-                d0 = 0;
-            }
-            if (outCount > 0) out.append(';');
-            out.append(s0).append(',').append(d0);
-            outCount++;
-        }
-        // wordLine 里还剩可唱字符 → 多出来的字没法映射，整行放弃
-        while (wi < wordLine.length() && !alignChar(wordLine.charAt(wi))) wi++;
-        if (wi < wordLine.length()) return null;
-        return out.toString();
-    }
-
-    /**
-     * 把 withWords 里的逐字时间搬到 base 上（12.26.5 放宽）：
-     *  - 不再要求行数完全一致或逐行全等：按顺序 + 去标点空白后的文本对齐，允许两边各有缺失行；
-     *  - 单行内按可唱字符逐字对齐，重新生成与 base 文本等长的逐字时间；
-     *  - 时间轴（行首毫秒）始终用 base 自己的，所以不会把整首歌词带偏。
-     */
-    private static List<String[]> transplantWords(List<String[]> base, List<String[]> withWords) {
-        if (base == null || withWords == null) return null;
-        int n = base.size(), m = withWords.size();
-        if (n < 2 || m < 2) return null;
-        String[] bk = new String[n];
-        String[] wk = new String[m];
-        for (int i = 0; i < n; i++) bk[i] = base.get(i) == null ? "" : alignKey(base.get(i)[1]);
-        for (int i = 0; i < m; i++) wk[i] = withWords.get(i) == null ? "" : alignKey(withWords.get(i)[1]);
-        int[] match = new int[n];
-        java.util.Arrays.fill(match, -1);
-        int bi = 0, wi = 0;
-        while (bi < n && wi < m) {
-            if (bk[bi].isEmpty()) { bi++; continue; }
-            if (bk[bi].equals(wk[wi])) {
-                match[bi] = wi;
-                bi++;
-                wi++;
-                continue;
-            }
-            int wf = -1;
-            for (int k = wi + 1; k < Math.min(m, wi + 8); k++) {
-                if (bk[bi].equals(wk[k])) { wf = k; break; }
-            }
-            if (wf >= 0) { wi = wf; continue; }
-            // 可能在 base 里多了一行（比如重复句/署名行），跳过 base 继续找
-            int bf = -1;
-            for (int k = bi + 1; k < Math.min(n, bi + 8); k++) {
-                if (bk[k].equals(wk[wi])) { bf = k; break; }
-            }
-            if (bf >= 0) { bi = bf; continue; }
-            bi++;
-        }
-        int moved = 0;
-        int totalWordsLines = 0;
-        for (int i = 0; i < n; i++) {
-            String[] b = base.get(i);
-            if (b != null && b.length > 2 && b[2] != null && !b[2].isEmpty()) totalWordsLines++;
-        }
-        List<String[]> out = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            String[] a = base.get(i);
-            if (a == null) continue;
-            String words = null;
-            int j = match[i];
-            if (j >= 0) {
-                String[] b = withWords.get(j);
-                if (b != null && b.length > 2 && b[2] != null && !b[2].isEmpty()) {
-                    words = retimeWords(b[2], b[1], a[1]);
-                    if (words != null) moved++;
-                }
-            }
-            if (words != null) out.add(new String[]{a[0], a[1], words});
-            else out.add(new String[]{a[0], a[1]});
-        }
-        if (moved < 2 && moved + totalWordsLines < 2) return null;
-        if (moved + totalWordsLines < 2) return null;
-        return out;
-    }
-
     /**
      * 酷我同名其他版本：同一首歌在酷我常有好几个 rid，
      * 当前这个没歌词不代表别的版本没有（“花海”“发如雪”都是这种）。
@@ -843,21 +691,7 @@ public class MusicApi {
             + "Mixed|Mastered|Written|Guitar|Bass|Drums|Strings|Keyboard|Recorded";
 
     private static boolean isMeta(String text) {
-        if (text == null) return true;
-        if (text.length() > 34) return false;
-        // KRC 首行常是「歌手 - 歌名」信息行（没有冒号，旧规则漏放进来当第一句歌词唱）
-        if (!text.contains("，") && !text.contains("。") && !text.contains("？") && !text.contains("！")
-                && !text.contains("?") && !text.contains("!")
-                && text.matches("^.{1,24}\\s+-\\s+.{1,30}$")) return true;
-        int colon = text.indexOf(':');
-        int colon2 = text.indexOf('：');
-        int p = colon < 0 ? colon2 : (colon2 < 0 ? colon : Math.min(colon, colon2));
-        if (p <= 0) return false;
-        String head = text.substring(0, p).trim();
-        for (String w : META_WORDS.split("\\|")) {
-            if (head.equalsIgnoreCase(w)) return true;
-        }
-        return false;
+        return MusicMeta.isMetaLine(text);
     }
 
     /**
@@ -968,10 +802,25 @@ public class MusicApi {
                 if (wStart < 0) wStart = 0;
                 if (wDur < 0) wDur = 0;
                 int chars = chunk.length();
+                // 网易云 YRC 经常把空格粘在词的末尾（如「都 」），空格不能分走一半时长，
+                // 否则「都」只亮一半就被下一字接上，看起来慢半拍；只把时长分给真正可见的字。
+                int units = 0;
+                for (int ci = 0; ci < chars; ci++) {
+                    if (!Character.isWhitespace(chunk.charAt(ci))) units++;
+                }
+                if (units == 0) units = chars;
+                int used = 0;
                 for (int ci = 0; ci < chars; ci++) {
                     char ch = chunk.charAt(ci);
-                    long cs = wStart + (long) (wDur * (double) ci / chars);
-                    long ce = wStart + (long) (wDur * (double) (ci + 1) / chars);
+                    long cs, ce;
+                    if (Character.isWhitespace(ch)) {
+                        cs = wStart + (long) (wDur * (double) used / units);
+                        ce = cs;
+                    } else {
+                        cs = wStart + (long) (wDur * (double) used / units);
+                        ce = wStart + (long) (wDur * (double) (used + 1) / units);
+                        used++;
+                    }
                     sb.append(ch);
                     st.add(cs);
                     du.add(Math.max(0, ce - cs));

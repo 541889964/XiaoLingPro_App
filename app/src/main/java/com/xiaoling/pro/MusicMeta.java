@@ -50,9 +50,9 @@ public class MusicMeta {
     public static void init(Context c) {
         if (dir == null && c != null) {
             appCtx = c.getApplicationContext();
-            // 缓存格式/歌词质量升级：目录加版本号，旧版缓存（12.26.3 及以前竞速早退留下的
-            // 「只有行级时间、没有逐字」歌词）直接作废，升级后第一次播放自动重拉。
-            dir = new File(c.getApplicationContext().getFilesDir(), "meta_v3");
+            // 缓存格式/歌词质量升级：目录加版本号，旧版缓存（含以前跨源自动移植逐字时间的歌词）
+            // 直接作废，升级后第一次播放自动重拉；12.26.49 起只缓存各源原生歌词。
+            dir = new File(c.getApplicationContext().getFilesDir(), "meta_v4");
             if (!dir.exists()) dir.mkdirs();
         }
     }
@@ -322,7 +322,13 @@ public class MusicMeta {
             "导演", "剪辑", "配唱", "人声编辑", "人声", "伴唱", "演唱", "演奏", "钢琴",
             "大提琴", "小提琴", "中提琴", "二胡", "古筝", "笛子", "笛", "箫", "萨克斯",
             "op", "sp", "isrc", "upc", "厂牌", "版权", "声明", "特别鸣谢", "鸣谢", "感谢",
-            "赞助", "技术支持", "宣传", "经纪", "词作者", "曲作者"
+            "赞助", "技术支持", "宣传", "经纪", "词作者", "曲作者",
+            "合声", "合声编写", "和音编写", "录音助理", "录音工程", "录音棚", "录音室",
+            "录音制作", "录音师助理", "人声录音", "人声录音师", "人声录音棚", "人声录音室",
+            "人声编辑", "人声制作", "特别支持", "词版权", "词版权管理方", "曲版权",
+            "曲版权管理方", "版权管理方", "出品监制", "联合出品", "制作统筹", "音乐制作",
+            "营销推广", "艺人统筹", "制作助理", "混音工程", "混音助理", "母带处理", "母带助理",
+            "发行公司", "推广", "协力", "协助", "致谢", "配唱制作人", "音乐编辑", "后期"
     };
 
     private static final String[] SHORT_KEYS = {"词", "曲", "鼓", "笛", "箫", "琴"};
@@ -331,7 +337,8 @@ public class MusicMeta {
             "未经许可", "请勿翻唱", "版权所有", "酷我音乐", "网易云音乐", "QQ音乐",
             "千千音乐", "歌词制作", "歌词编辑", "lrc by", "by:", "vocal edited",
             "mixed by", "mastered by", "produced by", "arranged by", "written by",
-            "composed by", "lyrics by", "recorded by", "℗", "©", "all rights reserved"
+            "composed by", "lyrics by", "recorded by", "℗", "©", "all rights reserved",
+            "未经著作人许可", "不得翻唱", "翻唱翻录", "翻录或使用", "未经允许", "禁止翻唱", "未经授权"
     };
 
     static boolean isMetaLine(String raw) {
@@ -347,6 +354,10 @@ public class MusicMeta {
         }
         // 带邮箱/工号的行基本是署名
         if (low.contains("@")) return true;
+        // 酷狗 KRC 首行常是「歌名 (xxx) - 歌手」信息行（没冒号，以前会当第一句歌词唱）
+        if (t.length() <= 50 && !t.contains("，") && !t.contains(",") && !t.contains("。")
+                && !t.contains("？") && !t.contains("！") && !t.contains("?") && !t.contains("!")
+                && t.matches("^.{1,42}\\s+-\\s+.{1,30}$")) return true;
 
         int cut = t.indexOf(':');
         int cut2 = t.indexOf('：');
@@ -367,6 +378,10 @@ public class MusicMeta {
         for (String k : META_KEYS) {
             if (k.length() >= 2 && (norm.equals(k) || norm.endsWith(k))) return true;
         }
+        // 「词版权管理方」「联合出品」「录音工程」等组合字段名
+        if (norm.contains("版权") || norm.contains("出品") || norm.startsWith("录音")
+                || norm.startsWith("人声") || norm.contains("统筹") || norm.contains("鸣谢")
+                || norm.contains("监制") || norm.contains("制作")) return true;
         return false;
     }
 
