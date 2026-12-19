@@ -252,12 +252,24 @@ public class MusicApi {
             "Mozilla/5.0 (Linux; Android 9; MI 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
     };
 
+    private static final class WordCand {
+        final String src;
+        final List<String[]> lines;
+        WordCand(String s, List<String[]> l) { src = s; lines = l; }
+    }
+
     /**
-     * 歌词取数：三路源同时起跑，谁先拿到有效歌词就用谁，总体不设短超时。
-     * 1) 酷我 songinfoandlrc：命中时 ~50~150ms，最快，但单次成功率只有 40%，所以 5 路并发 × 3 轮；
-     * 2) 酷狗 krc（搜歌→取 krc 候选→下载 base64 文本）：~550ms，实测 20/20 覆盖；
-     * 3) lrclib 公共库：~1.2s，实测 20/20 覆盖，作为最后兜底。
-     * 三源互相独立，全部失败的概率极低；最坏等 12s 也一定会拿到结果。
+     * 歌词取数：多源同时起跑，最后自动合成：
+     * 1) 酷我 songinfoandlrc：播放器放的就是酷我这条音源，它的行级时间轴最贴音频（命中 ~50~150ms）；
+     * 2) 酷狗 KRC：逐字时间最全最稳（实测 5/5 首都有逐字，~0.8s）；
+     * 3) 网易云 YRC：有则作为第二份逐字底稿；4) 酷我同名其他版本 / lrclib 兜底。
+     *
+     * 自动对齐（不靠用户手动校时）：
+     *  - 以「酷我原版行级 LRC」为底稿（拿不到才退到别的行级源，再没有才用原生逐字源）；
+     *  - 把 KRC/YRC 的逐字时间按文本逐行移植到底稿上：时间轴用酷我自己的行首时间，
+     *    每个字的相对起止时间来自 KRC/YRC，所以既跟当前音源对齐，又有逐字染色；
+     *  - 多份逐字源都拿到时，选「能对齐移植的行数最多」的那一份；移植覆盖太少就直接用完整原生逐字源，
+     *    不把整首歌词带偏。用户手动校时仍保留，但只是最后兜底，不再是必需步骤。
      */
     public static List<String[]> lyrics(final String rid, final String name, String artist) {
         final List<String[]> empty = new ArrayList<>();
@@ -278,29 +290,19 @@ public class MusicApi {
                 new java.util.concurrent.atomic.AtomicReference<>("");
         final java.util.concurrent.atomic.AtomicBoolean won =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
-        // 带逐字时间的候选先存着：就算它没赢得竞速，也可以把「逐字时间」移植到最终歌词上
-        final java.util.concurrent.atomic.AtomicReference<List<String[]>> wordRef =
-                new java.util.concurrent.atomic.AtomicReference<>(null);
-        final java.util.concurrent.atomic.AtomicReference<String> wordSrc =
-                new java.util.concurrent.atomic.AtomicReference<>("");
-        // 逐字歌词只采用「原生带逐字时间」的那一份（酷狗 KRC / 网易云 YRC），不跨源改时间轴、不做自动对齐；
-        // 哪个源先拿到逐字就放行，最多等 1.3s；对不上就让用户手动校时。
-        final java.util.concurrent.CountDownLatch wordSignal = new java.util.concurrent.CountDownLatch(1);
-        final java.util.concurrent.atomic.AtomicInteger wordDone = new java.util.concurrent.atomic.AtomicInteger(0);
-        final java.util.concurrent.atomic.AtomicBoolean wordSent = new java.util.concurrent.atomic.AtomicBoolean(false);
-        final Runnable signalWord = () -> {
-            if (wordSent.compareAndSet(false, true)) wordSignal.countDown();
-        };
+        // 酷狗 KRC / 网易云 YRC 两份逐字候选都收集起来，最后挑对齐覆盖最好的移植到底稿上
+        final List<WordCand> wordCands = java.util.Collections.synchronizedList(new ArrayList<WordCand>());
+        final java.util.concurrent.CountDownLatch wordDone = new java.util.concurrent.CountDownLatch(2);
 
         if (hasRid) {
             Thread t = new Thread(() -> {
-                for (int round = 0; round < 3 && !won.get(); round++) {
+                // 不因别家先赢就停：酷我原版 LRC 是自动对齐的底稿，即使别家先到了也继续抢到为止
+                for (int round = 0; round < 3; round++) {
                     List<String[]> r = race(rid, 5, 1100);
                     if (r != null && !r.isEmpty()) {
                         kwBox.offer(r);
                         if (won.compareAndSet(false, true)) {
                             winSrc.set("酷我");
-                            lastSource = "酷我";
                             box.offer(r);
                         }
                         return;
@@ -315,19 +317,15 @@ public class MusicApi {
             Thread t = new Thread(() -> {
                 try {
                     List<String[]> r = kugou(name, ar);
-                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) {
-                        wordSrc.set("酷狗");
-                        signalWord.run();
-                    }
+                    if (r != null && hasWords(r)) wordCands.add(new WordCand("酷狗", r));
                     if (r != null && !r.isEmpty()) {
                         if (won.compareAndSet(false, true)) {
                             winSrc.set("酷狗");
-                            lastSource = "酷狗";
                             box.offer(r);
                         }
                     }
                 } finally {
-                    if (wordDone.incrementAndGet() >= 2) signalWord.run();
+                    wordDone.countDown();
                 }
             });
             t.setDaemon(true);
@@ -336,19 +334,15 @@ public class MusicApi {
             Thread t2 = new Thread(() -> {
                 try {
                     List<String[]> r = netease(name, ar);
-                    if (r != null && hasWords(r) && wordRef.compareAndSet(null, r)) {
-                        wordSrc.set("网易云");
-                        signalWord.run();
-                    }
+                    if (r != null && hasWords(r)) wordCands.add(new WordCand("网易云", r));
                     if (r != null && !r.isEmpty()) {
                         if (won.compareAndSet(false, true)) {
                             winSrc.set("网易云");
-                            lastSource = "网易云";
                             box.offer(r);
                         }
                     }
                 } finally {
-                    if (wordDone.incrementAndGet() >= 2) signalWord.run();
+                    wordDone.countDown();
                 }
             });
             t2.setDaemon(true);
@@ -359,7 +353,6 @@ public class MusicApi {
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         winSrc.set("酷我(其他版本)");
-                        lastSource = "酷我(其他版本)";
                         box.offer(r);
                     }
                 }
@@ -372,7 +365,6 @@ public class MusicApi {
                 if (r != null && !r.isEmpty()) {
                     if (won.compareAndSet(false, true)) {
                         winSrc.set("lrclib");
-                        lastSource = "lrclib";
                         box.offer(r);
                     }
                 }
@@ -385,35 +377,58 @@ public class MusicApi {
             List<String[]> r = box.poll(12, java.util.concurrent.TimeUnit.SECONDS);
             if (r == null) return empty;
             String src = winSrc.get();
-            // 先赢的是没有逐字时间的别家歌词？给酷我原版多等 420ms——别的版本可能和这条音源差半秒到几秒。
-            // 已经拿到原生逐字歌词（KRC/YRC）就直接用，不让无逐字的酷我 LRC 覆盖掉它。
-            if (hasRid && !"酷我".equals(src) && !hasWords(r)) {
+            // 酷我原版是当前音源本身：不管先赢的是不是 KRC/YRC，都给它最多 650ms 作为底稿。
+            // 拿到后把逐字时间移植到酷我的行时间轴上，避免不同版本之间差半秒到几秒。
+            if (hasRid && !"酷我".equals(src)) {
                 try {
-                    List<String[]> k = kwBox.poll(420, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    List<String[]> k = kwBox.poll(650, java.util.concurrent.TimeUnit.MILLISECONDS);
                     if (k != null && !k.isEmpty()) {
-                        winSrc.set("酷我");
-                        src = "酷我";
                         r = k;
+                        src = "酷我";
+                        winSrc.set("酷我");
                     }
                 } catch (Exception ignored) {
                 }
             }
-            // 当前歌词没有逐字时间：等酷狗 KRC / 网易云 YRC 最多 1.3s，谁先拿到就直接采用那一份
-            // 原生逐字歌词（文本、行时间、逐字时间全部用它自己的）。不做跨源时间移植/自动校准，
-            // 歌词对不上时由用户在歌词页长按手动校时。
+            // 底稿没有逐字时间：等 KRC / YRC 两份逐字源（最多 1.5s；有结果后给另一份 220ms 收尾）。
             if (!hasWords(r) && hasName) {
-                if (wordRef.get() == null) {
-                    try {
-                        wordSignal.await(1300, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    } catch (Exception ignored) {
+                awaitWordCands(wordCands, wordDone, 1500);
+                List<WordCand> snapshot;
+                synchronized (wordCands) {
+                    snapshot = new ArrayList<>(wordCands);
+                }
+                List<String[]> bestMerged = null;
+                String bestMergeSrc = null;
+                int bestCovered = -1;
+                WordCand bestNative = null;
+                int bestNativeWords = -1;
+                for (WordCand wc : snapshot) {
+                    if (wc == null || wc.lines == null || !hasWords(wc.lines)) continue;
+                    int nw = countWordLines(wc.lines);
+                    if (nw > bestNativeWords) {
+                        bestNativeWords = nw;
+                        bestNative = wc;
+                    }
+                    List<String[]> merged = transplantWords(r, wc.lines);
+                    int cov = countWordLines(merged);
+                    if (merged != null && cov > bestCovered) {
+                        bestCovered = cov;
+                        bestMerged = merged;
+                        bestMergeSrc = wc.src;
                     }
                 }
-                List<String[]> wl = wordRef.get();
-                if (wl != null && hasWords(wl)) {
-                    r = wl;
-                    String ws = wordSrc.get();
-                    src = (ws == null || ws.isEmpty()) ? "逐字歌词" : ws;
+                // 移植覆盖至少一半的逐字行才用「底稿行时间 + 移植逐字」；否则用完整原生逐字源（也带逐字）
+                if (bestMerged != null && bestCovered >= 2
+                        && (bestNativeWords < 0 || bestCovered * 2 >= bestNativeWords)) {
+                    r = bestMerged;
+                    src = (src == null || src.isEmpty() ? "" : src + "·")
+                            + (bestMergeSrc == null ? "逐字" : bestMergeSrc + "逐字");
+                } else if (bestNative != null) {
+                    r = bestNative.lines;
+                    src = bestNative.src;
                 }
+            } else if (hasWords(r)) {
+                // 底稿本身就是原生逐字源（例如没有酷我 LRC 时酷狗 KRC 先命中）：已经带完整逐字，直接用
             }
             if (src != null && !src.isEmpty()) lastSource = src;
             return r;
@@ -422,14 +437,186 @@ public class MusicApi {
         return empty;
     }
 
-    private static boolean hasWords(List<String[]> r) {
-        if (r == null || r.isEmpty()) return false;
+    /** 等逐字候选：全部结束立即返回；有一份结果后最多再等 220ms 看另一份，总上限 maxMs */
+    private static void awaitWordCands(List<WordCand> cands, java.util.concurrent.CountDownLatch done, long maxMs) {
+        long end = System.currentTimeMillis() + maxMs;
+        long graceEnd = 0L;
+        while (System.currentTimeMillis() < end) {
+            int n;
+            synchronized (cands) {
+                n = cands.size();
+            }
+            if (n > 0) {
+                if (done.getCount() == 0) return;
+                if (graceEnd == 0L) graceEnd = System.currentTimeMillis() + 220;
+                if (System.currentTimeMillis() >= graceEnd) return;
+            } else if (done.getCount() == 0) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static int countWordLines(List<String[]> r) {
+        if (r == null) return 0;
         int n = 0;
         for (String[] l : r) {
             if (l != null && l.length > 2 && l[2] != null && !l[2].isEmpty()) n++;
         }
-        return n >= 2;
+        return n;
     }
+
+    private static boolean hasWords(List<String[]> r) {
+        return countWordLines(r) >= 2;
+    }
+
+    private static long numAt(String[] l) {
+        try {
+            return Long.parseLong(l[0]);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** 对齐用 key：只留字母/数字/汉字，忽略空白、标点、全半角符号和大小写差异 */
+    private static String alignKey(String s) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetterOrDigit(c)) b.append(Character.toLowerCase(c));
+        }
+        return b.toString();
+    }
+
+    private static boolean alignChar(char c) {
+        return Character.isLetterOrDigit(c);
+    }
+
+    /**
+     * 把逐字时间按「可对齐字符」重新铺到 base 行上：
+     * 两份歌词可能空格/标点不同（逐字数组长度=原文本长度），直接搬会因字数不等解码失败；
+     * 这里逐字对齐后重建一份长度恰好等于 baseLine.length() 的逐字串，空格/标点沿用前一个字的时间。
+     * 时间保持「相对本行行首」的偏移（KRC/YRC 解析后都是这个口径）。
+     */
+    private static String retimeWords(String wordText, String wordLine, String baseLine) {
+        if (wordText == null || wordText.isEmpty() || wordLine == null || baseLine == null) return null;
+        String[] parts = wordText.split(";");
+        if (parts.length != wordLine.length()) return null;
+        long[] st = new long[parts.length];
+        long[] du = new long[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            int c = parts[i].indexOf(',');
+            if (c <= 0) return null;
+            try {
+                st[i] = Long.parseLong(parts[i].substring(0, c).trim());
+                du[i] = Long.parseLong(parts[i].substring(c + 1).trim());
+            } catch (Exception e) {
+                return null;
+            }
+            if (st[i] < 0) st[i] = 0;
+            if (du[i] < 0) du[i] = 0;
+        }
+        StringBuilder out = new StringBuilder(baseLine.length() * 9);
+        int wi = 0;
+        int outCount = 0;
+        long lastS = 0, lastD = 0;
+        boolean hasPrev = false;
+        for (int i = 0; i < baseLine.length(); i++) {
+            char bc = baseLine.charAt(i);
+            long s0, d0;
+            if (alignChar(bc)) {
+                while (wi < wordLine.length() && !alignChar(wordLine.charAt(wi))) wi++;
+                if (wi >= wordLine.length()
+                        || Character.toLowerCase(wordLine.charAt(wi)) != Character.toLowerCase(bc)) {
+                    return null;   // 可唱字符对不上，宁可不用这行逐字
+                }
+                s0 = st[wi];
+                d0 = du[wi];
+                lastS = s0;
+                lastD = d0;
+                hasPrev = true;
+                wi++;
+            } else {
+                // 标点/空格：跟着前一个字一起亮，时长为 0（不改变演唱节奏）
+                s0 = hasPrev ? lastS : 0;
+                d0 = 0;
+            }
+            if (outCount > 0) out.append(';');
+            out.append(s0).append(',').append(d0);
+            outCount++;
+        }
+        // wordLine 里还剩可唱字符 → 多出来的字没法映射，整行放弃
+        while (wi < wordLine.length() && !alignChar(wordLine.charAt(wi))) wi++;
+        if (wi < wordLine.length()) return null;
+        return out.toString();
+    }
+
+    /**
+     * 把 withWords 里的逐字时间搬到 base 上：
+     *  - 按顺序 + 去标点空白后的文本对齐，允许两边各有缺失行（窗口 16 行）；
+     *  - 单行内按可唱字符逐字对齐，重新生成与 base 文本等长的逐字时间；
+     *  - 行首时间轴始终用 base 自己的（酷我原版），所以不会把整首歌词带偏；
+     *  - 至少成功移植 2 行才采用，否则返回 null 让调用方退回原生逐字源/行级估算。
+     */
+    private static List<String[]> transplantWords(List<String[]> base, List<String[]> withWords) {
+        if (base == null || withWords == null) return null;
+        int n = base.size(), m = withWords.size();
+        if (n < 2 || m < 2) return null;
+        String[] bk = new String[n];
+        String[] wk = new String[m];
+        for (int i = 0; i < n; i++) bk[i] = base.get(i) == null ? "" : alignKey(base.get(i)[1]);
+        for (int i = 0; i < m; i++) wk[i] = withWords.get(i) == null ? "" : alignKey(withWords.get(i)[1]);
+        int[] match = new int[n];
+        java.util.Arrays.fill(match, -1);
+        int bi = 0, wi = 0;
+        while (bi < n && wi < m) {
+            if (bk[bi].isEmpty()) { bi++; continue; }
+            if (wk[wi].isEmpty()) { wi++; continue; }
+            if (bk[bi].equals(wk[wi])) {
+                match[bi] = wi;
+                bi++;
+                wi++;
+                continue;
+            }
+            int wf = -1;
+            for (int k = wi + 1; k < Math.min(m, wi + 16); k++) {
+                if (bk[bi].equals(wk[k])) { wf = k; break; }
+            }
+            if (wf >= 0) { wi = wf; continue; }
+            // 可能在 base 里多了一行（比如重复句/署名行），跳过 base 继续找
+            int bf = -1;
+            for (int k = bi + 1; k < Math.min(n, bi + 16); k++) {
+                if (bk[k].equals(wk[wi])) { bf = k; break; }
+            }
+            if (bf >= 0) { bi = bf; continue; }
+            bi++;
+        }
+        int moved = 0;
+        List<String[]> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            String[] a = base.get(i);
+            if (a == null) continue;
+            String words = null;
+            int j = match[i];
+            if (j >= 0) {
+                String[] b = withWords.get(j);
+                if (b != null && b.length > 2 && b[2] != null && !b[2].isEmpty()) {
+                    words = retimeWords(b[2], b[1], a[1]);
+                    if (words != null) moved++;
+                }
+            }
+            if (words == null && a.length > 2 && a[2] != null && !a[2].isEmpty()) words = a[2];
+            if (words != null) out.add(new String[]{a[0], a[1], words});
+            else out.add(new String[]{a[0], a[1]});
+        }
+        if (moved < 2) return null;
+        return out;
+    }
+
     /**
      * 酷我同名其他版本：同一首歌在酷我常有好几个 rid，
      * 当前这个没歌词不代表别的版本没有（“花海”“发如雪”都是这种）。
@@ -466,25 +653,59 @@ public class MusicApi {
         return out;
     }
 
-    /** 网易云：搜索拿 id（带 os=pc cookie 才不被风控）→ 取官方歌词。实测 20 首中文歌 19/20、均 0.9s */
+    /** 网易云：搜索拿 id（带 os=pc cookie 才不被风控）→ 取官方歌词（有 YRC 就用逐字，没有就用 LRC）。 */
     private static List<String[]> netease(String name, String artist) {
         List<String[]> out = new ArrayList<>();
         if (name == null || name.trim().isEmpty()) return out;
         try {
             String q = name.trim() + (artist == null || artist.trim().isEmpty() ? "" : " " + artist.trim());
             String body = okhttp3Get("https://music.163.com/api/search/get/web?s="
-                    + URLEncoder.encode(q, "UTF-8") + "&type=1&limit=5&offset=0",
+                    + URLEncoder.encode(q, "UTF-8") + "&type=1&limit=15&offset=0",
                     "https://music.163.com/", "os=pc; appver=2.0.2");
             if (body == null) return out;
             JSONObject res = new JSONObject(body).optJSONObject("result");
             JSONArray songs = res == null ? null : res.optJSONArray("songs");
             if (songs == null || songs.length() == 0) return out;
-            int tries = Math.min(2, songs.length());
-            for (int i = 0; i < tries; i++) {
+            // 以前只盲取前 2 个：搜索常把翻唱/钢琴版排前面（晴天、Shape of You 都踩过），
+            // 真正带 YRC 的原版排在后面反而拿不到。现在先按歌名+歌手筛，再按匹配度排序取前 4 个。
+            String nameKey = alignKey(name);
+            String artistKey = alignKey(artist);
+            List<Object[]> ranked = new ArrayList<>();
+            for (int i = 0; i < songs.length(); i++) {
                 JSONObject sg = songs.optJSONObject(i);
                 if (sg == null) continue;
                 long id = sg.optLong("id", 0);
                 if (id == 0) continue;
+                String sn = sg.optString("name", "");
+                String sk = alignKey(sn);
+                StringBuilder asb = new StringBuilder();
+                JSONArray ars = sg.optJSONArray("artists");
+                if (ars == null) ars = sg.optJSONArray("ar");
+                if (ars != null) {
+                    for (int j = 0; j < ars.length(); j++) {
+                        JSONObject a = ars.optJSONObject(j);
+                        if (a != null) asb.append(a.optString("name", ""));
+                    }
+                }
+                String ak = alignKey(asb.toString());
+                double sc = 0;
+                if (!nameKey.isEmpty() && sk.equals(nameKey)) sc += 6;
+                else if (!nameKey.isEmpty() && (sk.contains(nameKey) || nameKey.contains(sk))) sc += 2.5;
+                else sc -= 5; // 歌名都对不上，不优先
+                if (!artistKey.isEmpty() && !ak.isEmpty()) {
+                    if (ak.equals(artistKey) || ak.contains(artistKey) || artistKey.contains(ak)) sc += 5;
+                    else sc -= 2;
+                }
+                sc -= i * 0.05;
+                ranked.add(new Object[]{id, sc, sg});
+            }
+            ranked.sort((a, b) -> Double.compare((Double) b[1], (Double) a[1]));
+            int tries = Math.min(4, ranked.size());
+            for (int r = 0; r < tries; r++) {
+                // 歌名明显对不上的候选（得分很低）不浪费请求
+                if ((Double) ranked.get(r)[1] < 2.0 && r > 0) break;
+                long id = (Long) ranked.get(r)[0];
+                JSONObject sg = (JSONObject) ranked.get(r)[2];
                 String lyr = okhttp3Get("https://music.163.com/api/song/lyric?id=" + id
                         + "&lv=-1&kv=-1&tv=-1&yv=1", "https://music.163.com/", "os=pc; appver=2.0.2");
                 if (lyr == null) continue;
@@ -929,7 +1150,9 @@ public class MusicApi {
                 okhttp3.Request req = new okhttp3.Request.Builder()
                         .url(api)
                         .header("User-Agent", ua)
-                        .header("Referer", "http://m.kuwo.cn/")
+                        // 实测 http://m.kuwo.cn/ 这个 Referer 会让部分歌（起风了/孤勇者）回 301 空歌词；
+                        // https://www.kuwo.cn/ 搭配 http/https 两个 host 都能拿到完整 LRC。
+                        .header("Referer", "https://www.kuwo.cn/")
                         .build();
                 try (okhttp3.Response resp = HTTP.newCall(req).execute()) {
                     if (!resp.isSuccessful() || resp.body() == null) continue;

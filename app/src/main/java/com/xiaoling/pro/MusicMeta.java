@@ -50,9 +50,10 @@ public class MusicMeta {
     public static void init(Context c) {
         if (dir == null && c != null) {
             appCtx = c.getApplicationContext();
-            // 缓存格式/歌词质量升级：目录加版本号，旧版缓存（含以前跨源自动移植逐字时间的歌词）
-            // 直接作废，升级后第一次播放自动重拉；12.26.49 起只缓存各源原生歌词。
-            dir = new File(c.getApplicationContext().getFilesDir(), "meta_v4");
+            // 缓存格式/歌词质量升级：目录加版本号，旧版缓存（12.26.49 只缓存原生逐字源、
+            // 以及更早未做自动对齐的歌词）直接作废，升级后第一次播放自动重拉；
+            // 12.26.50 起缓存「酷我原版行时间轴 + KRC/YRC 自动移植逐字」的合成歌词。
+            dir = new File(c.getApplicationContext().getFilesDir(), "meta_v5");
             if (!dir.exists()) dir.mkdirs();
         }
     }
