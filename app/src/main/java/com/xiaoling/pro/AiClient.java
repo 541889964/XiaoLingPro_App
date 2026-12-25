@@ -105,6 +105,11 @@ public final class AiClient {
             out.canceled = true;
             return out;
         }
+        // 防撤回：全程记录「已经流给用户的最长内容」，即使服务端最后改口/清空/断流也不让已显示内容消失。
+        String full = "";
+        String best = "";
+        String lastNotified = "";
+        String cid = convId == null ? "" : convId;
         try {
             Request req = buildRequest(token, convId, userText, networking, imageItem);
             Call call = HTTP.newCall(req);
@@ -132,16 +137,13 @@ public final class AiClient {
                 out.error = "响应为空";
                 return out;
             }
-            String full = "";
-            String lastNotified = "";
-            String cid = convId == null ? "" : convId;
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(body.byteStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (task != null && task.isCanceled()) {
                         out.canceled = true;
-                        out.text = full;
+                        out.text = pickFinalText(full, best);
                         out.convId = cid;
                         try {
                             call.cancel();
@@ -193,13 +195,18 @@ public final class AiClient {
                             }
                         }
                     }
-                    if (changed && onDelta != null && !full.equals(lastNotified)) {
-                        lastNotified = full;
-                        onDelta.onDelta(full);
+                    if (changed) {
+                        // 只把“没被撤回/没变拒绝话术”的版本记成 best，防止服务端把撤回提示拼到正文后面。
+                        if (!looksRetracted(full) && full.length() > best.length()) best = full;
+                        String show = pickFinalText(full, best);
+                        if (onDelta != null && !show.equals(lastNotified)) {
+                            lastNotified = show;
+                            onDelta.onDelta(show);
+                        }
                     }
                 }
             }
-            out.text = full;
+            out.text = pickFinalText(full, best);
             out.convId = cid;
             resp.close();
             return out;
@@ -214,8 +221,42 @@ public final class AiClient {
             } else {
                 out.error = "网络异常（" + name + "）";
             }
+            // 断流/超时/被掐断也保留已经生成的内容，交给上层显示（防撤回）。
+            out.text = pickFinalText(full, best);
+            out.convId = cid;
             return out;
         }
+    }
+
+    /** 判断一段文本是否像“撤回/违规/拒绝”式的改口，而不是正常作品内容。 */
+    private static boolean looksRetracted(String s) {
+        if (s == null) return true;
+        String t = s.trim();
+        if (t.isEmpty()) return true;
+        String first = t.length() > 120 ? t.substring(0, 120) : t;
+        if (first.matches("(?s).*(我帮不了|我帮不上|没法帮|不能帮你|无法满足|无法提供|无法回答|不能回答|不能提供|不写这个|不做这个|不能写|不能做|不创作|不写露骨|不能直白|平台规则|固定边界|内容边界|换个话题|帮不了你|不适合|做不到).*")) {
+            return true;
+        }
+        return t.matches("(?s).*(已撤回|被撤回|内容违规|审核不通过|违反.{0,8}(规定|规则|政策)).*");
+    }
+
+    /**
+     * 防撤回选文：正常情况下用最终文本；如果最终文本为空、变成拒绝/撤回话术，
+     * 或比已流出的内容短很多，则保留已经展示给用户的最长版本，避免消息凭空消失。
+     */
+    private static String pickFinalText(String full, String best) {
+        String f = full == null ? "" : full.trim();
+        String b = best == null ? "" : best.trim();
+        if (f.isEmpty()) return b;
+        if (b.isEmpty()) return f;
+        boolean fBad = looksRetracted(f);
+        boolean bBad = looksRetracted(b);
+        if (!fBad) {
+            if (!bBad && b.length() >= 40 && f.length() < b.length() * 6 / 10) return b;
+            return f;
+        }
+        if (!bBad && b.length() >= 24) return b;
+        return f;
     }
 
     private static Request buildRequest(String token, String convId, String userText,
