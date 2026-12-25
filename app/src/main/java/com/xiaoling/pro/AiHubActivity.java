@@ -1087,7 +1087,7 @@ public class AiHubActivity extends AppCompatActivity {
 
         TextView detail = new TextView(this);
         String dt = st.detail == null ? "" : st.detail;
-        detail.setText(dt + "\n共享 token 由官网配置下发；也可以粘贴自己的 token，只保存在本机，不会上传到别处。");
+        detail.setText(dt + "\n共享 token 由官网配置下发；也可以粘贴自己的 token，只保存在本机，不会上传到别处。点「显示当前 Token」只在本机明文显示并复制，不经过服务器。");
         detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         detail.setTextColor(0x99F3F4FF);
         detail.setLineSpacing(dp(3), 1f);
@@ -1136,6 +1136,18 @@ public class AiHubActivity extends AppCompatActivity {
         });
         btnRow.addView(refresh);
         box.addView(btnRow);
+
+        TextView showToken = actionPill("显示当前 Token（只在本机显示，不上传）");
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stlp.topMargin = dp(8);
+        showToken.setLayoutParams(stlp);
+        showToken.setOnClickListener(v -> {
+            Haptics.tap(this);
+            dismissSheet();
+            showActiveTokenDialog();
+        });
+        box.addView(showToken);
 
         box.addView(sectionTitle("共享 token"));
         List<RemoteConfig.TokenInfo> all = AiAuth.tokens(this);
@@ -1207,6 +1219,70 @@ public class AiHubActivity extends AppCompatActivity {
                 .setView(sv)
                 .setNegativeButton("关闭", null)
                 .create();
+        dlg.show();
+        sheetDialog = dlg;
+    }
+
+    /** 只从本机读取当前生效 token 并明文显示/复制；不发网络请求、不上传、不写日志。 */
+    private void showActiveTokenDialog() {
+        String token = AiAuth.activeToken(this);
+        if (token == null) token = "";
+        token = token.trim();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+
+        TextView tip = new TextView(this);
+        tip.setText(token.isEmpty()
+                ? "当前没有可显示的 Token。请先解锁共享 Token 或粘贴自己的 Token。"
+                : "下面的 Token 只从本机读取并直接显示，不会上传到任何服务器、也不写日志。点「复制 Token」可以复制出来。");
+        tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tip.setTextColor(0x99F3F4FF);
+        tip.setLineSpacing(dp(3), 1f);
+        box.addView(tip);
+
+        TextView src = new TextView(this);
+        src.setText("来源：" + (AiAuth.usingCustom(this) ? "本机自定义 Token" : AiAuth.state(this).label));
+        src.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        src.setTextColor(0x88F3F4FF);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        src.setLayoutParams(slp);
+        box.addView(src);
+
+        TextView tv = new TextView(this);
+        tv.setText(token.isEmpty() ? "（无）" : token);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextColor(0xFFF7F5FF);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setLineSpacing(dp(4), 1f);
+        tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tv.setBackground(rounded(0x14FFFFFF, 0x33FFFFFF, 14));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(10);
+        tv.setLayoutParams(tlp);
+        box.addView(tv);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this, R.style.GlassDialog)
+                .setTitle("当前 Token（仅本机显示）")
+                .setView(sv)
+                .setNegativeButton("关闭", null);
+        if (!token.isEmpty()) {
+            final String out = token;
+            b.setPositiveButton("复制 Token", (d, w) -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("小灵 Token", out));
+                toast("已复制 Token（只在本机，未上传）");
+            });
+        }
+        AlertDialog dlg = b.create();
         dlg.show();
         sheetDialog = dlg;
     }
