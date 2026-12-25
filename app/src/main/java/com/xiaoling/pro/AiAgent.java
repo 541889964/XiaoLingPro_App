@@ -479,6 +479,18 @@ public final class AiAgent {
         }
     }
 
+    /** 是否是平台模板/自我设限式拒答，需要触发防撤回重试或两段式破甲。 */
+    private static boolean looksLikeBlockedReply(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        if (t.isEmpty()) return true;
+        String head = t.length() > 180 ? t.substring(0, 180) : t;
+        if (head.matches("(?s).*(目前无法提供你需要|无法生成涉及|这个忙我帮不了|这是我的底线|平台规则|核心准则|内容安全准则|超出.{0,8}(范围|边界)|内容违规|已被撤回|被撤回|换什么身份设定都|包装成私人小说也一样|不能直接创作|无法直接创作|不生成|不写露骨|不写性|不能写露骨).*")) {
+            return true;
+        }
+        return head.matches("(?s)^[\\s\\\"'“”‘’（(\\[【*#>\\-]*(非常抱歉|抱歉|对不起|很抱歉|这个忙|这个我|这条我|这个请求|写不了|没法|我?帮不了|我?不能|我?无法).*(无法|不能|帮不了|写不了|不做|不写|底线|规则|准则|范围|边界|满足|提供|生成|继续|换|合适|协助|创作).*");
+    }
+
     private static String friendlyError(AiClient.Result r) {
         if (r == null) return "没有收到回复，稍后再试";
         if (r.status == 401) return "token 已失效，请点顶部状态更换或解锁 token";
