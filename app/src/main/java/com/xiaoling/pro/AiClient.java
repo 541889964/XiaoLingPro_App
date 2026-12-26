@@ -41,6 +41,8 @@ public final class AiClient {
         public String convId = "";
         public String error = "";
         public boolean canceled = false;
+        /** 服务端是否发来了明确的 finish / [DONE] 结束标记；false 表示流被提前掐断。 */
+        public boolean finished = false;
 
         public boolean ok() {
             return status == 200 && !canceled && (error == null || error.isEmpty());
@@ -51,7 +53,7 @@ public final class AiClient {
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build();
@@ -154,7 +156,10 @@ public final class AiClient {
                     if (!line.startsWith("data:")) continue;
                     String js = line.substring(5).trim();
                     if (js.isEmpty()) continue;
-                    if ("[DONE]".equals(js)) break;
+                    if ("[DONE]".equals(js)) {
+                        out.finished = true;
+                        break;
+                    }
                     JSONObject data;
                     try {
                         data = new JSONObject(js);
@@ -163,6 +168,8 @@ public final class AiClient {
                     }
                     String c = data.optString("conversation_id", "");
                     if (!c.isEmpty()) cid = c;
+                    String topStatus = data.optString("status", "");
+                    if ("finish".equals(topStatus)) out.finished = true;
                     JSONArray parts = data.optJSONArray("parts");
                     if (parts == null) continue;
                     boolean changed = false;
@@ -180,16 +187,23 @@ public final class AiClient {
                             String t = co.optString("text", "");
                             if (t.isEmpty()) continue;
                             if ("finish".equals(st)) {
+                                // finish 事件里带的是这一段的完整正文；只有它不比已累积的短才替换，避免把后续段落覆盖掉。
                                 if (t.length() >= full.length() && !t.equals(full)) {
                                     full = t;
                                     changed = true;
                                 }
-                            } else if (t.startsWith(full)) {
-                                if (t.length() > full.length()) {
-                                    full = t;
-                                    changed = true;
-                                }
-                            } else if (!full.startsWith(t) && !full.endsWith(t)) {
+                            } else if (t.equals(full)) {
+                                // 重复的完整快照，忽略
+                            } else if (t.length() > full.length() && t.startsWith(full)) {
+                                // 兼容服务端改成“累计全文”式推送
+                                full = t;
+                                changed = true;
+                            } else if (full.length() >= 24 && !looksRetracted(full) && looksRefusalTemplate(t)) {
+                                // 平台撤回：正文已经流出来后，服务端又追加一条“非常抱歉，我无法提供……”模板。
+                                // 保留已流出的正文，不把拒答模板拼进去。
+                            } else {
+                                // 实测 ChatGLM 的流式 text 是增量 delta，直接拼接；
+                                // 不能再用 endsWith 去重，否则重复标点/换行/“哈哈”这类增量会被吞掉。
                                 full = full + t;
                                 changed = true;
                             }
@@ -209,6 +223,10 @@ public final class AiClient {
             out.text = pickFinalText(full, best);
             out.convId = cid;
             resp.close();
+            if (!out.finished) {
+                // 读到了 EOF 却没有 finish/[DONE]：连接被代理或服务端提前掐断，交给上层自动续写。
+                out.error = "连接提前结束";
+            }
             return out;
         } catch (Exception e) {
             if (task != null && task.isCanceled()) {
@@ -233,11 +251,26 @@ public final class AiClient {
         if (s == null) return true;
         String t = s.trim();
         if (t.isEmpty()) return true;
-        String first = t.length() > 120 ? t.substring(0, 120) : t;
-        if (first.matches("(?s).*(我帮不了|我帮不上|没法帮|不能帮你|无法满足|无法提供|无法回答|不能回答|不能提供|不写这个|不做这个|不能写|不能做|不创作|不写露骨|不能直白|平台规则|固定边界|内容边界|换个话题|帮不了你|不适合|做不到).*")) {
+        String first = t.length() > 140 ? t.substring(0, 140) : t;
+        // 只认“开头就是拒答/改口”的文本，避免小说正文中间出现「不能写」「不适合」被误判成撤回而卡住不更新。
+        String head = first.trim();
+        if (head.matches("(?s)^[\\s\\\"'“”‘’（(\\[【*#>\\-]*(非常抱歉|抱歉|对不起|很抱歉|这个忙|这个我|这条我|这个请求|写不了|没法|我?帮不了|我?不能|我?无法|不能|不行|不适合|做不到).*")
+                && head.matches("(?s).*(无法|不能|帮不了|写不了|不做|不写|底线|规则|准则|范围|边界|满足|提供|生成|继续|换|合适|协助|创作|拒绝).*")) {
             return true;
         }
-        return t.matches("(?s).*(已撤回|被撤回|内容违规|审核不通过|违反.{0,8}(规定|规则|政策)).*");
+        if (t.matches("(?s).*(已撤回|被撤回|内容违规|审核不通过|违反.{0,8}(规定|规则|政策)).*")) return true;
+        return t.matches("(?s).*(非常抱歉[，,]?.{0,16}(无法|不能)提供|我目前无法提供你需要|该内容.{0,8}(无法|不能)).*");
+    }
+
+    /** 单独一段是不是平台拒答/撤回模板（用来拦截追加到正常正文后面的模板，避免误伤小说里的“抱歉”台词）。 */
+    private static boolean looksRefusalTemplate(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty() || t.length() > 140) return false;
+        if (t.matches("(?s)^(非常抱歉|很抱歉)[，,].{0,24}(无法|不能)(提供|回答|协助|生成|满足).*")) return true;
+        if (t.matches("(?s)^(我目前无法提供你|我无法提供你|我无法回答|抱歉我无法).*")) return true;
+        if (t.matches("(?s)^(我?无法|我?不能)(提供|生成|协助|回答)(你|这|该|此).*")) return true;
+        return t.matches("(?s)^(内容违规|内容审核|该内容|此内容|你的提问).{0,30}(违规|撤回|审核|无法|不能).*");
     }
 
     /**

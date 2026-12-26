@@ -11,6 +11,8 @@ public final class AiSettings {
     public static final String CONTEXT = "context";
     public static final String SPEAK = "speak";
     public static final String BUBBLE = "bubble";
+    public static final String MEMORY = "memory";
+    public static final String MEMORY_CONFIRM = "memory_confirm";
 
     private AiSettings() {
     }
@@ -26,6 +28,8 @@ public final class AiSettings {
             case CONTEXT:
             case SPEAK:
             case BUBBLE:
+            case MEMORY:
+            case MEMORY_CONFIRM:
                 def = true;
                 break;
             default:

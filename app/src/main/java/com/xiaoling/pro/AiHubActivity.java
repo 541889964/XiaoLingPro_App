@@ -453,6 +453,12 @@ public class AiHubActivity extends AppCompatActivity {
         bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels
                 * Math.min(0.92f, 0.80f * Math.max(1f, cs))));
         bubble.setMinWidth(dp(54));
+        try {
+            // 流式中文长文本用简单断行，避免高质量排版每 40ms 重排整段造成掉帧
+            bubble.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+            bubble.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+        } catch (Throwable ignored) {
+        }
 
         float r = dp(21);
         float rs = dp(7);
@@ -492,8 +498,15 @@ public class AiHubActivity extends AppCompatActivity {
 
     private void scrollBottom(boolean smooth) {
         chatScroll.post(() -> {
-            if (smooth) chatScroll.smoothScrollTo(0, msgList.getHeight() + dp(400));
-            else chatScroll.scrollTo(0, msgList.getHeight() + dp(400));
+            View child = chatScroll.getChildAt(0);
+            int max = child == null ? 0 : Math.max(0, child.getHeight() - chatScroll.getHeight());
+            if (smooth) {
+                chatScroll.smoothScrollTo(0, max);
+            } else {
+                // 流式跟随：只在用户本来就贴在底部时跟着滚；用户上滑看上文时不强行拽回来
+                if (max - chatScroll.getScrollY() > dp(180)) return;
+                chatScroll.scrollTo(0, max);
+            }
         });
     }
 
@@ -591,6 +604,7 @@ public class AiHubActivity extends AppCompatActivity {
             return;
         }
 
+        AiLocalMemory.autoCapture(this, t);
         String convId = AiChatStore.current(this).convId;
         String protocol = AiAgent.buildProtocol(this);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
@@ -625,8 +639,8 @@ public class AiHubActivity extends AppCompatActivity {
                     public void onDelta(String textSoFar) {
                         if (typingBubble == null) return;
                         if (typing) stopTyping();
-                        typingBubble.setText(textSoFar);
-                        scrollBottom(true);
+                        StreamText.update(typingBubble, textSoFar);
+                        scrollBottom(false);
                     }
 
                     @Override
@@ -639,20 +653,21 @@ public class AiHubActivity extends AppCompatActivity {
                         String out = reply == null ? "" : reply.trim();
                         if (out.isEmpty()) out = "好的。";
                         AiChatStore.append(AiHubActivity.this, "assistant", out);
-                        if (typingBubble != null) typingBubble.setText(out);
+                        if (typingBubble != null) { StreamText.release(typingBubble); typingBubble.setText(out); }
                         typingBubble = null;
                         busy = false;
                         currentTask = null;
                         updateSendButton();
                         scrollBottom(true);
                         voiceTurn = false;
+                        ui.postDelayed(() -> askPendingMemories(), 320);
                     }
 
                     @Override
                     public void onError(String msg) {
                         if (currentTask == null) return;
                         stopTyping();
-                        if (typingBubble != null) typingBubble.setText("⚠ " + msg);
+                        if (typingBubble != null) { StreamText.release(typingBubble); typingBubble.setText("⚠ " + msg); }
                         typingBubble = null;
                         busy = false;
                         currentTask = null;
@@ -703,6 +718,7 @@ public class AiHubActivity extends AppCompatActivity {
         final String ask = (prompt == null || prompt.trim().isEmpty()) ? shotPrompt : prompt.trim();
         if (shotBubble != null) shotBubble.setText("🖼 已截好，正在看清楚屏幕内容…");
         scrollBottom(true);
+        AiLocalMemory.autoCapture(this, ask);
         String convId = AiChatStore.current(this).convId;
         String protocol = AiAgent.buildProtocol(this);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
@@ -721,8 +737,8 @@ public class AiHubActivity extends AppCompatActivity {
                     public void onDelta(String textSoFar) {
                         if (shotBubble == null) return;
                         if (typing) stopTyping();
-                        shotBubble.setText(textSoFar);
-                        scrollBottom(true);
+                        StreamText.update(shotBubble, textSoFar);
+                        scrollBottom(false);
                     }
 
                     @Override
@@ -735,7 +751,7 @@ public class AiHubActivity extends AppCompatActivity {
                         String out = reply == null ? "" : reply.trim();
                         if (out.isEmpty()) out = "我看过截图啦。";
                         AiChatStore.append(AiHubActivity.this, "assistant", out);
-                        if (shotBubble != null) shotBubble.setText(out);
+                        if (shotBubble != null) { StreamText.release(shotBubble); shotBubble.setText(out); }
                         shotBubble = null;
                         typingBubble = null;
                         currentTask = null;
@@ -743,13 +759,14 @@ public class AiHubActivity extends AppCompatActivity {
                         updateSendButton();
                         scrollBottom(true);
                         voiceTurn = false;
+                        ui.postDelayed(() -> askPendingMemories(), 320);
                     }
 
                     @Override
                     public void onError(String msg) {
                         if (currentTask == null) return;
                         stopTyping();
-                        if (shotBubble != null) shotBubble.setText("⚠ " + msg);
+                        if (shotBubble != null) { StreamText.release(shotBubble); shotBubble.setText("⚠ " + msg); }
                         shotBubble = null;
                         typingBubble = null;
                         currentTask = null;
@@ -1348,6 +1365,10 @@ public class AiHubActivity extends AppCompatActivity {
                 AiSettings.WEB));
         box.addView(settingSwitchRow("读取播放上下文", "让 AI 知道你正在听什么、最近喜欢什么",
                 AiSettings.CONTEXT));
+        box.addView(settingSwitchRow("本地长期记忆", "把名字、喜好、关系、小说设定等存在手机本地，每轮自动带给 AI；官方云端删记忆也不受影响。关闭后完全不读不写本地记忆",
+                AiSettings.MEMORY));
+        box.addView(settingSwitchRow("加入记忆前先问我", "开启：小灵想把新信息写进本地记忆时，先弹窗让你选「记住」或「不记」；关闭：自动保存。你自己明确说「记住…」的仍然直接保存",
+                AiSettings.MEMORY_CONFIRM));
         box.addView(settingSwitchRow("可爱大肥鱼桌宠", "默认自动开启，内置高准确度语音识别：点一下直接说话、停顿自动发送，再点一下/按住松开发送；官方高清立绘，拖动会做出被拎起、撒娇、Q弹落地动作，不打开聊天窗、不打开输入法",
                 AiSettings.BUBBLE));
         box.addView(settingLinkRow("桌宠大小", "当前：" + AiBubbleService.sizeName(this) + "（点击循环 小 / 中 / 大 / 特大）",
@@ -1395,13 +1416,14 @@ public class AiHubActivity extends AppCompatActivity {
         div.setLayoutParams(divLp);
         box.addView(div);
 
-        int noteCount = AiChatStore.memories(this).size();
+        int noteCount = AiLocalMemory.count(this);
         int musicCount = AiMemory.list(this).size();
-        box.addView(settingLinkRow("记忆与偏好",
-                noteCount + " 条长期偏好 · " + musicCount + " 条本机听歌记忆", () -> {
-                    dismissSheet();
-                    showMemoryDialog();
-                }));
+        String memLine = (AiSettings.on(this, AiSettings.MEMORY) ? noteCount + " 条本地长期记忆" : "本地记忆已关闭 · 存了 " + noteCount + " 条")
+                + " · " + musicCount + " 条听歌记忆";
+        box.addView(settingLinkRow("记忆与偏好", memLine, () -> {
+            dismissSheet();
+            showMemoryDialog();
+        }));
         box.addView(settingLinkRow("AI 连接",
                 AiAuth.state(this).label + " · 解锁共享 token 或粘贴自己的 token", () -> {
                     dismissSheet();
@@ -1552,6 +1574,10 @@ public class AiHubActivity extends AppCompatActivity {
                 }
             } else {
                 AiSettings.set(this, key, checked);
+                if (AiSettings.MEMORY_CONFIRM.equals(key) && !checked) {
+                    int n = AiLocalMemory.approvePending(this);
+                    if (n > 0) toast("已把 " + n + " 条待确认记忆自动存到本地");
+                }
             }
         });
         row.addView(sw);
@@ -1606,23 +1632,24 @@ public class AiHubActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18), dp(4), dp(18), dp(8));
 
-        box.addView(sectionTitle("它记住的长期偏好"));
-        List<String> notes = AiChatStore.memories(this);
+        boolean memOn = AiSettings.on(this, AiSettings.MEMORY);
+        box.addView(sectionTitle("本地长期记忆（存在手机里，云端删不掉）"));
+        List<AiLocalMemory.Entry> notes = AiLocalMemory.all(this);
         if (notes.isEmpty()) {
             TextView none = new TextView(this);
-            none.setText("还没有偏好记忆。聊天时明确说「记住我喜欢…」或「以后别推荐…」，小灵就会记住。");
+            none.setText("还没有本地记忆。聊天时说一句「记住…」，或者直接聊你的喜好、关系和小说设定，小灵会问你要不要记到手机本地。存储只在本机，不上传，官方云端删不掉。");
             none.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             none.setTextColor(0x99FFFFFF);
             none.setLineSpacing(dp(3), 1f);
             box.addView(none);
         } else {
-            for (final String note : notes) {
+            for (final AiLocalMemory.Entry note : notes) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(0, dp(7), 0, dp(7));
                 TextView t = new TextView(this);
-                t.setText("• " + note);
+                t.setText("• " + AiLocalMemory.format(note));
                 t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 t.setTextColor(0xFFF3F1FF);
                 t.setLineSpacing(dp(2), 1f);
@@ -1637,26 +1664,59 @@ public class AiHubActivity extends AppCompatActivity {
                 del.setPadding(dp(10), dp(4), 0, dp(4));
                 del.setOnClickListener(v -> {
                     Haptics.tap(this);
-                    AiChatStore.removeMemory(this, note);
+                    AiLocalMemory.forgetById(this, note.id);
                     dismissSheet();
                     showMemoryDialog();
                 });
                 row.addView(del);
                 box.addView(row);
             }
-            TextView clear = actionPill("清空长期偏好");
+            TextView clear = actionPill("清空本地长期记忆");
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             clp.topMargin = dp(8);
             clear.setLayoutParams(clp);
             clear.setOnClickListener(v -> {
                 Haptics.tap(this);
-                AiChatStore.clearMemories(this);
-                toast("已清空长期偏好");
-                dismissSheet();
-                showMemoryDialog();
+                new AlertDialog.Builder(AiHubActivity.this, R.style.GlassDialog)
+                        .setTitle("清空本地长期记忆")
+                        .setMessage("会删除手机本地保存的全部长期记忆，不影响聊天记录和听歌记忆。")
+                        .setPositiveButton("清空", (d, w) -> {
+                            AiLocalMemory.clear(AiHubActivity.this);
+                            toast("已清空本地长期记忆");
+                            dismissSheet();
+                            showMemoryDialog();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
             });
             box.addView(clear);
+        }
+        if (!memOn) {
+            TextView offTip = new TextView(this);
+            offTip.setText("本地记忆开关现在是关闭的：不会读取或写入记忆，下面只是之前存下的内容。可在 AI 设置里重新打开。");
+            offTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            offTip.setTextColor(0xFFFFD58A);
+            offTip.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            olp.topMargin = dp(6);
+            offTip.setLayoutParams(olp);
+            box.addView(offTip);
+        }
+        final List<AiLocalMemory.Pending> pendings = AiLocalMemory.pending(this);
+        if (!pendings.isEmpty()) {
+            TextView p = actionPill("有 " + pendings.size() + " 条新记忆待你确认 · 点这里选择");
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.topMargin = dp(8);
+            p.setLayoutParams(plp);
+            p.setOnClickListener(v -> {
+                Haptics.tap(this);
+                dismissSheet();
+                ui.postDelayed(() -> askPendingMemories(), 250);
+            });
+            box.addView(p);
         }
 
         box.addView(sectionTitle("本机听歌记忆"));
@@ -1720,6 +1780,39 @@ public class AiHubActivity extends AppCompatActivity {
                 .create();
         dlg.show();
         sheetDialog = dlg;
+    }
+
+    private boolean memoryAskShowing = false;
+
+    /** 弹窗让用户选择是否把候选记忆加入本地长期记忆（只有点「记住」才保存）。 */
+    private void askPendingMemories() {
+        if (memoryAskShowing || isFinishing() || isDestroyed()) return;
+        if (!AiSettings.on(this, AiSettings.MEMORY)) return;
+        if (!AiSettings.on(this, AiSettings.MEMORY_CONFIRM)) return;
+        final List<AiLocalMemory.Pending> list = AiLocalMemory.pending(this);
+        if (list.isEmpty()) return;
+        memoryAskShowing = true;
+        StringBuilder sb = new StringBuilder();
+        sb.append("小灵想把下面的信息存进手机本地的长期记忆（只存本机，云端删不掉），由你决定存不存：\n\n");
+        for (AiLocalMemory.Pending x : list) {
+            sb.append("• [").append(x.cat).append("] ").append(x.text).append('\n');
+        }
+        sb.append("\n点「记住」才会保存；点「不记」直接丢弃。");
+        new AlertDialog.Builder(this, R.style.GlassDialog)
+                .setTitle("要加入本地记忆吗？")
+                .setMessage(sb.toString())
+                .setPositiveButton("记住", (d, w) -> {
+                    int n = AiLocalMemory.approvePending(this);
+                    toast(n > 0 ? "已加入本地长期记忆：" + n + " 条" : "这些已经记住过了");
+                    ui.postDelayed(() -> askPendingMemories(), 450);
+                })
+                .setNegativeButton("不记", (d, w) -> {
+                    AiLocalMemory.discardPending(this);
+                    toast("好，不保存");
+                })
+                .setOnCancelListener(d -> memoryAskShowing = false)
+                .setOnDismissListener(d -> memoryAskShowing = false)
+                .show();
     }
 
     // ==================== 会话记录 ====================
@@ -2071,6 +2164,7 @@ public class AiHubActivity extends AppCompatActivity {
             startTyping();
         }
         updateStatus();
+        ui.postDelayed(() -> askPendingMemories(), 500);
         // 默认自动开启桌宠和语音：缺少权限时只做一次自动引导，不会再把开关偷偷关掉
         PetBootstrap.onForeground(this);
     }

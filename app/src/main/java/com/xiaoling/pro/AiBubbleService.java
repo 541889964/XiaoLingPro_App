@@ -1676,6 +1676,11 @@ public class AiBubbleService extends Service {
                 Math.round(dp(13) * cs), Math.round(dp(10) * cs));
         bubble.setTextColor(user ? 0xFF1B1210 : 0xFFF7F3FF);
         bubble.setMaxWidth((int) Math.min(getResources().getDisplayMetrics().widthPixels * 0.76f, dp(360) * Math.max(1f, cs)));
+        try {
+            bubble.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+            bubble.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+        } catch (Throwable ignored) {
+        }
 
         if (user) {
             GradientDrawable g = new GradientDrawable();
@@ -1716,8 +1721,12 @@ public class AiBubbleService extends Service {
             if (msgScroll == null) return;
             View child = msgScroll.getChildAt(0);
             int max = child == null ? 0 : Math.max(0, child.getHeight() - msgScroll.getHeight());
-            if (smooth) msgScroll.smoothScrollTo(0, max);
-            else msgScroll.scrollTo(0, max);
+            if (smooth) {
+                msgScroll.smoothScrollTo(0, max);
+            } else {
+                if (max - msgScroll.getScrollY() > dp(160)) return;
+                msgScroll.scrollTo(0, max);
+            }
         });
     }
 
@@ -1803,6 +1812,7 @@ public class AiBubbleService extends Service {
         if (listening) cancelListening();
         setPetSpeaking(false);
 
+        AiLocalMemory.autoCapture(this, t);
         String convId = AiChatStore.current(this).convId;
         String protocol = AiAgent.buildProtocol(this);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
@@ -1838,8 +1848,8 @@ public class AiBubbleService extends Service {
                     public void onDelta(String textSoFar) {
                         if (streamingBubble != null) {
                             if (typing) stopTyping();
-                            streamingBubble.setText(textSoFar);
-                            scrollBottom(true);
+                            StreamText.update(streamingBubble, textSoFar);
+                            scrollBottom(false);
                         }
                         if (!panelOpen && !destroyed && textSoFar != null) {
                             String live = textSoFar.trim();
@@ -1857,7 +1867,7 @@ public class AiBubbleService extends Service {
                         String out = reply == null ? "" : reply.trim();
                         if (out.isEmpty()) out = "好的。";
                         AiChatStore.append(AiBubbleService.this, "assistant", out);
-                        if (streamingBubble != null) streamingBubble.setText(out);
+                        if (streamingBubble != null) { StreamText.release(streamingBubble); streamingBubble.setText(out); }
                         streamingBubble = null;
                         busy = false;
                         currentTask = null;
@@ -1874,6 +1884,11 @@ public class AiBubbleService extends Service {
                         } else if (!panelOpen && !destroyed && !out.isEmpty()) {
                             showCaption("🐳 " + previewText(out, 300), 6000);
                         }
+                        if (AiSettings.on(AiBubbleService.this, AiSettings.MEMORY)
+                                && AiSettings.on(AiBubbleService.this, AiSettings.MEMORY_CONFIRM)
+                                && AiLocalMemory.pendingCount(AiBubbleService.this) > 0) {
+                            toast("小灵有信息想记住，打开聊天页选择是否加入本地记忆");
+                        }
                         scheduleResumeMusic();
                     }
 
@@ -1882,7 +1897,7 @@ public class AiBubbleService extends Service {
                         AiAgent.clearSilentReply();
                         if (currentTask == null) return;
                         stopTyping();
-                        if (streamingBubble != null) streamingBubble.setText("⚠ " + msg);
+                        if (streamingBubble != null) { StreamText.release(streamingBubble); streamingBubble.setText("⚠ " + msg); }
                         streamingBubble = null;
                         busy = false;
                         currentTask = null;
@@ -1994,6 +2009,7 @@ public class AiBubbleService extends Service {
         if (streamingBubble != null && panelOpen) streamingBubble.setText("🖼 已截好，正在看懂屏幕内容…");
         else if (!panelOpen && !destroyed) showCaption("🖼 已截好，小灵正在看懂屏幕…", 0);
         scrollBottom(true);
+        AiLocalMemory.autoCapture(this, ask);
         String convId = AiChatStore.current(this).convId;
         String protocol = AiAgent.buildProtocol(this);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
@@ -2013,8 +2029,8 @@ public class AiBubbleService extends Service {
                     @Override
                     public void onDelta(String textSoFar) {
                         if (streamingBubble != null && panelOpen) {
-                            streamingBubble.setText(textSoFar);
-                            scrollBottom(true);
+                            StreamText.update(streamingBubble, textSoFar);
+                            scrollBottom(false);
                         } else if (!panelOpen && !destroyed && textSoFar != null) {
                             showCaption(textSoFar.trim(), 0);
                         }
@@ -2030,7 +2046,7 @@ public class AiBubbleService extends Service {
                         String out = reply == null ? "" : reply.trim();
                         if (out.isEmpty()) out = "我看过截图啦。";
                         AiChatStore.append(AiBubbleService.this, "assistant", out);
-                        if (streamingBubble != null && panelOpen) streamingBubble.setText(out);
+                        if (streamingBubble != null && panelOpen) { StreamText.release(streamingBubble); streamingBubble.setText(out); }
                         streamingBubble = null;
                         busy = false;
                         currentTask = null;
@@ -2052,7 +2068,7 @@ public class AiBubbleService extends Service {
                         if (currentTask == null) return;
                         AiAgent.clearSilentReply();
                         stopTyping();
-                        if (streamingBubble != null && panelOpen) streamingBubble.setText("⚠ " + msg);
+                        if (streamingBubble != null && panelOpen) { StreamText.release(streamingBubble); streamingBubble.setText("⚠ " + msg); }
                         streamingBubble = null;
                         busy = false;
                         currentTask = null;
