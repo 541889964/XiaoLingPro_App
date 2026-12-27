@@ -569,7 +569,96 @@ public final class AiLocalMemory {
             included++;
         }
         int omitted = list.size() - included;
-        if (omitted > 0) sb.append("- （另有 ").append(omitted).append(" 条更早的本地记忆未注入，可让用户点名查看）\n");
+        if (omitted > 0) sb.append("- （另有 ").append(omitted)
+                .append(" 条更早的本地记忆未注入；需要时直接输出 [MEMORY_READ]关键词[/MEMORY_READ] 读取，不要问用户）\n");
+        return sb.toString();
+    }
+
+    /**
+     * 按编号（M3 / 3）或关键词搜索本地长期记忆；关键词多个用空格/逗号隔开（命中任一即可，命中越多排越前）。
+     * 空 / 全部 / 所有 / * 返回最近 30 条。
+     */
+    public static List<Entry> search(Context c, String query) {
+        List<Entry> all = all(c);
+        List<Entry> out = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty() || q.matches("(?is)^(全部|所有|全|all|\\*)$")) {
+            for (int i = all.size() - 1; i >= 0 && out.size() < 30; i--) out.add(all.get(i));
+            return out;
+        }
+        final java.util.Map<Entry, Integer> scoreMap = new java.util.HashMap<>();
+        String[] terms = q.toLowerCase(Locale.ROOT).split("[\\s,，、;；/|]+");
+        int limit = Math.min(16, Math.max(1, terms.length));
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Entry e = all.get(i);
+            String text = e.text == null ? "" : e.text.toLowerCase(Locale.ROOT);
+            String cat = e.cat == null ? "" : e.cat.toLowerCase(Locale.ROOT);
+            int score = 0;
+            int used = 0;
+            for (String term : terms) {
+                if (term == null || term.isEmpty()) continue;
+                if (used >= limit) break;
+                used++;
+                String idTok = term.startsWith("m") ? term.substring(1) : term;
+                if (idTok.matches("\\d{1,9}") && e.id == Integer.parseInt(idTok)) {
+                    score += 5;
+                } else if (text.contains(term)) {
+                    score += 3;
+                } else if (cat.contains(term)) {
+                    score += 1;
+                }
+            }
+            if (score > 0) {
+                scoreMap.put(e, score);
+                out.add(e);
+            }
+        }
+        if (out.size() > 1) {
+            final java.util.Map<Entry, Integer> sm = scoreMap;
+            java.util.Collections.sort(out, (a, b) -> {
+                int sa = sm.getOrDefault(a, 0);
+                int sb = sm.getOrDefault(b, 0);
+                if (sa != sb) return sb - sa;
+                return b.id - a.id;
+            });
+        }
+        if (out.size() > 12) out = new ArrayList<>(out.subList(0, 12));
+        return out;
+    }
+
+    /** 给 AI 的本地记忆检索结果文本；找不到时提示换关键词或读全部。 */
+    public static String searchText(Context c, String query) {
+        if (!AiSettings.on(c, AiSettings.MEMORY)) return "本地长期记忆已关闭，无法读取。";
+        int total = count(c);
+        if (total == 0) return "本地长期记忆还是空的，没有存过任何内容。";
+        String q = query == null ? "" : query.trim();
+        boolean allMode = q.isEmpty() || q.matches("(?is)^(全部|所有|全|all|\\*)$");
+        List<Entry> hits = search(c, q);
+        if (hits.isEmpty()) {
+            return "本地长期记忆里没有找到与「" + q + "」匹配的内容（总共存了 " + total + " 条）。"
+                    + "可以换更短的关键词再读，或输出 [MEMORY_READ]全部[/MEMORY_READ] 读取全部记忆。";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("本地长期记忆读取结果");
+        if (!allMode) sb.append("（关键词：").append(q).append("）");
+        sb.append("：列出 ").append(hits.size()).append(" 条 / 总共 ").append(total).append(" 条\n");
+        int chars = 0;
+        int shown = 0;
+        for (Entry e : hits) {
+            String line = "- [M" + e.id + "][" + e.cat + "] " + e.text + "\n";
+            if (chars > 0 && chars + line.length() > 7000) break;
+            sb.append(line);
+            chars += line.length();
+            shown++;
+        }
+        if (total > shown) {
+            if (allMode) {
+                sb.append("（以上是最近的 ").append(shown).append(" 条，共 ").append(total)
+                        .append(" 条；可以缩小关键词再查，或按编号 M# 精确读取）\n");
+            } else {
+                sb.append("（还有 ").append(total - shown).append(" 条未列出；可以换更短的关键词再查，或用 [MEMORY_READ]全部[/MEMORY_READ] 查看最近的记忆）\n");
+            }
+        }
         return sb.toString();
     }
 

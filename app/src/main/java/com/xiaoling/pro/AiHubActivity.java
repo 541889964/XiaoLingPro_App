@@ -606,7 +606,7 @@ public class AiHubActivity extends AppCompatActivity {
 
         AiLocalMemory.autoCapture(this, t);
         String convId = AiChatStore.current(this).convId;
-        String protocol = AiAgent.buildProtocol(this);
+        String protocol = AiAgent.buildProtocol(this, t);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
         boolean networking = AiSettings.on(this, AiSettings.WEB);
 
@@ -720,7 +720,7 @@ public class AiHubActivity extends AppCompatActivity {
         scrollBottom(true);
         AiLocalMemory.autoCapture(this, ask);
         String convId = AiChatStore.current(this).convId;
-        String protocol = AiAgent.buildProtocol(this);
+        String protocol = AiAgent.buildProtocol(this, ask);
         String recent = convId == null || convId.isEmpty() ? AiAgent.recentForPrompt(this) : "";
         boolean networking = AiSettings.on(this, AiSettings.WEB);
         currentTask = AiAgent.startWithImage(this, ask, path, protocol, convId, recent, networking,
